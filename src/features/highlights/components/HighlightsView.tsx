@@ -10,7 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import {
-  useDeferredValue,
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -30,6 +31,7 @@ import {
   useSearchHighlightsFts,
   useUpdateHighlight,
 } from '@/features/library/hooks/useLibraryData';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   formatHighlightAsMarkdown,
   HIGHLIGHT_BORDER_CLASS,
@@ -50,6 +52,10 @@ interface HighlightsViewProps {
   onOpenInReader: (itemId: string, page?: number) => void;
 }
 
+const RESOURCE_TITLE_COLLATOR = new Intl.Collator('es', {
+  sensitivity: 'base',
+});
+
 const HIGHLIGHTS_LOADING_SKELETON = (
   <div
     role="status"
@@ -62,13 +68,145 @@ const HIGHLIGHTS_LOADING_SKELETON = (
   </div>
 );
 
+interface HighlightItemCardProps {
+  entry: HighlightWithItem;
+  isCopied: boolean;
+  onOpenItem: (itemId: string) => void;
+  onOpenInReader: (itemId: string, page?: number) => void;
+  onCopy: (entry: HighlightWithItem) => void;
+  onEdit: (id: string) => void;
+  onDelete: (entry: HighlightWithItem) => void;
+}
+
+const HighlightItemCard = memo(function HighlightItemCard({
+  entry,
+  isCopied,
+  onOpenItem,
+  onOpenInReader,
+  onCopy,
+  onEdit,
+  onDelete,
+}: HighlightItemCardProps) {
+  const canOpenLocally = isItemReadableLocally(
+    entry.item_file_path,
+    entry.item_file_format,
+  );
+  const unitLabel = entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
+
+  return (
+    <article
+      className={cn(
+        'rounded-xl border border-border border-l-2 bg-card p-5 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_190px] hover:border-border/80',
+        HIGHLIGHT_BORDER_CLASS[entry.color],
+      )}
+    >
+      <blockquote className="font-serif text-[17px] leading-relaxed text-foreground">
+        &ldquo;{entry.quote_text}&rdquo;
+      </blockquote>
+
+      {entry.note_markdown ? (
+        <div className="mt-3 border-t border-border/60 pt-3">
+          <MarkdownPreview content={entry.note_markdown} />
+        </div>
+      ) : null}
+
+      <footer className="mt-4 flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              canOpenLocally
+                ? onOpenInReader(entry.item_id, entry.page_number ?? undefined)
+                : onOpenItem(entry.item_id)
+            }
+            title={
+              canOpenLocally
+                ? `Abrir en el lector ${entry.item_file_format.toUpperCase()}`
+                : 'Abrir ficha del recurso'
+            }
+            className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-sm text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-accent-brand focus-visible:text-accent-brand focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {canOpenLocally ? (
+              <BookOpen className="size-3.5 shrink-0 text-accent-brand" />
+            ) : null}
+            <span className="truncate">{entry.item_title}</span>
+            {entry.item_author ? (
+              <span className="hidden truncate font-serif italic sm:inline">
+                — {entry.item_author}
+              </span>
+            ) : null}
+            {entry.page_number ? (
+              <span className="ml-1 shrink-0 font-mono text-[11px] text-muted-foreground/80">
+                {unitLabel} {entry.page_number}
+              </span>
+            ) : null}
+          </button>
+
+          {canOpenLocally ? (
+            <button
+              type="button"
+              onClick={() => onOpenItem(entry.item_id)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <FileText className="size-2.5" />
+              <span>Ficha</span>
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Copiar subrayado como Markdown"
+            title="Copiar como Markdown"
+            onClick={() => onCopy(entry)}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            {isCopied ? (
+              <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <Copy className="size-3.5" />
+            )}
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Editar subrayado"
+            title="Editar cita o nota"
+            onClick={() => onEdit(entry.id)}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <Pencil className="size-3.5" />
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Eliminar subrayado"
+            title="Eliminar subrayado"
+            onClick={() => onDelete(entry)}
+            className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+        </div>
+      </footer>
+    </article>
+  );
+});
+
 export function HighlightsView({
   onOpenItem,
   onOpenInReader,
 }: HighlightsViewProps) {
   const [searchText, setSearchText] = useState('');
-  const deferredQuery = useDeferredValue(searchText);
-  const trimmedQuery = deferredQuery.trim();
+  const debouncedQuery = useDebouncedValue(searchText, 150);
+  const trimmedQuery = debouncedQuery.trim();
   const isFtsActive = trimmedQuery.length > 0;
 
   const allHighlightsQuery = useHighlightsList(true);
@@ -103,7 +241,7 @@ export function HighlightsView({
       }
     }
     return Array.from(byId.values()).sort((a, b) =>
-      a.title.localeCompare(b.title, 'es', { sensitivity: 'base' }),
+      RESOURCE_TITLE_COLLATOR.compare(a.title, b.title),
     );
   }, [allHighlights]);
 
@@ -134,7 +272,7 @@ export function HighlightsView({
     setItemFilter('all');
   }
 
-  async function handleCopyMarkdown(entry: HighlightWithItem) {
+  const handleCopyMarkdown = useCallback((entry: HighlightWithItem) => {
     const markdown = formatHighlightAsMarkdown({
       quote: entry.quote_text,
       note: entry.note_markdown,
@@ -143,20 +281,30 @@ export function HighlightsView({
       pageNumber: entry.page_number,
     });
 
-    try {
-      await navigator.clipboard.writeText(markdown);
-      setCopiedId(entry.id);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedId(null);
-        copyTimerRef.current = null;
-      }, 1600);
-    } catch {
-      // Silenciar si el portapapeles no está disponible.
-    }
-  }
+    void navigator.clipboard
+      .writeText(markdown)
+      .then(() => {
+        setCopiedId(entry.id);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedId(null);
+          copyTimerRef.current = null;
+        }, 1600);
+      })
+      .catch(() => {
+        // Silenciar si el portapapeles no está disponible.
+      });
+  }, []);
+
+  const handleStartEdit = useCallback((id: string) => {
+    setEditingId(id);
+  }, []);
+
+  const handleRequestDelete = useCallback((entry: HighlightWithItem) => {
+    setHighlightToDelete(entry);
+  }, []);
 
   if (allHighlightsQuery.isLoading) {
     return HIGHLIGHTS_LOADING_SKELETON;
@@ -336,121 +484,17 @@ export function HighlightsView({
               );
             }
 
-            const canOpenLocally = isItemReadableLocally(
-              entry.item_file_path,
-              entry.item_file_format,
-            );
-            const unitLabel =
-              entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
-
             return (
-              <article
+              <HighlightItemCard
                 key={entry.id}
-                className={cn(
-                  'rounded-xl border border-border border-l-2 bg-card p-5 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_190px] hover:border-border/80',
-                  HIGHLIGHT_BORDER_CLASS[entry.color],
-                )}
-              >
-                <blockquote className="font-serif text-[17px] leading-relaxed text-foreground">
-                  &ldquo;{entry.quote_text}&rdquo;
-                </blockquote>
-
-                {entry.note_markdown ? (
-                  <div className="mt-3 border-t border-border/60 pt-3">
-                    <MarkdownPreview content={entry.note_markdown} />
-                  </div>
-                ) : null}
-
-                <footer className="mt-4 flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        canOpenLocally
-                          ? onOpenInReader(
-                              entry.item_id,
-                              entry.page_number ?? undefined,
-                            )
-                          : onOpenItem(entry.item_id)
-                      }
-                      title={
-                        canOpenLocally
-                          ? `Abrir en el lector ${entry.item_file_format.toUpperCase()}`
-                          : 'Abrir ficha del recurso'
-                      }
-                      className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-sm text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-accent-brand focus-visible:text-accent-brand focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      {canOpenLocally ? (
-                        <BookOpen className="size-3.5 shrink-0 text-accent-brand" />
-                      ) : null}
-                      <span className="truncate">{entry.item_title}</span>
-                      {entry.item_author ? (
-                        <span className="hidden truncate font-serif italic sm:inline">
-                          — {entry.item_author}
-                        </span>
-                      ) : null}
-                      {entry.page_number ? (
-                        <span className="ml-1 shrink-0 font-mono text-[11px] text-muted-foreground/80">
-                          {unitLabel} {entry.page_number}
-                        </span>
-                      ) : null}
-                    </button>
-
-                    {canOpenLocally ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenItem(entry.item_id)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                      >
-                        <FileText className="size-2.5" />
-                        <span>Ficha</span>
-                      </button>
-                    ) : null}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Copiar subrayado como Markdown"
-                      title="Copiar como Markdown"
-                      onClick={() => void handleCopyMarkdown(entry)}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      {copiedId === entry.id ? (
-                        <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <Copy className="size-3.5" />
-                      )}
-                    </Button>
-
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Editar subrayado"
-                      title="Editar cita o nota"
-                      onClick={() => setEditingId(entry.id)}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      <Pencil className="size-3.5" />
-                    </Button>
-
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Eliminar subrayado"
-                      title="Eliminar subrayado"
-                      onClick={() => setHighlightToDelete(entry)}
-                      className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </div>
-                </footer>
-              </article>
+                entry={entry}
+                isCopied={copiedId === entry.id}
+                onOpenItem={onOpenItem}
+                onOpenInReader={onOpenInReader}
+                onCopy={handleCopyMarkdown}
+                onEdit={handleStartEdit}
+                onDelete={handleRequestDelete}
+              />
             );
           })}
         </div>

@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useActivityStats } from '@/features/stats/hooks/useReadingStats';
 import { cn } from '@/lib/utils';
 import type { ActivityBucket, ActivityRange } from '@/types/domain';
+
+const NUMBER_FMT = new Intl.NumberFormat('es');
 
 const RANGE_OPTIONS: Array<{ value: ActivityRange; label: string }> = [
   { value: '6m', label: '6m' },
@@ -81,100 +83,52 @@ function formatBucketDetail(bucket: ActivityBucket): string {
 }
 
 /**
- * Stacked bar activity chart with numeric Y-axis, 6m/30d/7d toggles, and breakdown table.
+ * Isolated stacked bar chart + hover caption so hovering bars never re-renders
+ * the header range toggles or bottom breakdown table.
  */
-export function ActivityChartCard() {
-  const [range, setRange] = useState<ActivityRange>('30d');
+const ActivityStackedChart = memo(function ActivityStackedChart({
+  buckets,
+  range,
+}: {
+  buckets: ActivityBucket[];
+  range: ActivityRange;
+}) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
-  const activityQuery = useActivityStats(range, true);
+  useEffect(() => {
+    setHoveredIndex(null);
+  }, [range]);
 
-  const { yMax, ticks } = useMemo(() => {
-    const buckets = activityQuery.data?.buckets ?? [];
-    const maxTotal = Math.max(
-      0,
-      ...buckets.map(
-        (b) =>
-          b.addedCount + b.finishedCount + b.highlightsCount + b.notesCount,
-      ),
-    );
-    return computeNiceYAxis(maxTotal);
-  }, [activityQuery.data?.buckets]);
+  const { preparedBuckets, yMax, ticks } = useMemo(() => {
+    let maxTotal = 0;
+    const prepared = buckets.map((bucket) => {
+      const total =
+        bucket.addedCount +
+        bucket.finishedCount +
+        bucket.highlightsCount +
+        bucket.notesCount;
+      if (total > maxTotal) maxTotal = total;
+      return {
+        bucket,
+        total,
+        detail: formatBucketDetail(bucket),
+      };
+    });
+    const axis = computeNiceYAxis(maxTotal);
+    return {
+      preparedBuckets: prepared,
+      yMax: axis.yMax,
+      ticks: axis.ticks,
+    };
+  }, [buckets]);
 
-  if (activityQuery.isLoading) {
-    return (
-      <section className="rounded-xl border border-border bg-card p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <Skeleton className="h-5 w-36" />
-          <Skeleton className="h-7 w-28 rounded-lg" />
-        </div>
-        <Skeleton className="h-48 w-full rounded-lg" />
-        <Skeleton className="h-24 w-full rounded-lg" />
-      </section>
-    );
-  }
-
-  const snapshot = activityQuery.data;
-  if (!snapshot) return null;
-
-  const { buckets, totals } = snapshot;
-  const hoveredBucket =
-    hoveredIndex !== null ? (buckets[hoveredIndex] ?? null) : null;
-
-  const seriesCounts: Record<(typeof SERIES_META)[number]['key'], number> = {
-    addedCount: totals.added,
-    finishedCount: totals.finished,
-    highlightsCount: totals.highlights,
-    notesCount: totals.notes,
-  };
+  const hoveredDetail =
+    hoveredIndex !== null
+      ? (preparedBuckets[hoveredIndex]?.detail ?? null)
+      : null;
 
   return (
-    <section
-      aria-label="Actividad de lectura y notas"
-      className="rounded-xl border border-border bg-card p-5 space-y-4"
-    >
-      {/* Header + range pills */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">
-            Actividad
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Recursos añadidos, terminados, subrayados y notas creadas.
-          </p>
-        </div>
-
-        <div
-          role="group"
-          aria-label="Periodo de actividad"
-          className="inline-flex items-center gap-0.5 rounded-lg border border-border/60 bg-secondary/50 p-0.5"
-        >
-          {RANGE_OPTIONS.map((opt) => {
-            const active = range === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  setRange(opt.value);
-                  setHoveredIndex(null);
-                }}
-                className={cn(
-                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  active
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Stacked bar chart */}
+    <>
       <div className="space-y-1.5 pt-1">
         <div className="flex items-stretch gap-2">
           {/* Y-axis numeric ticks */}
@@ -217,19 +171,10 @@ export function ActivityChartCard() {
                 range === '30d' ? 'gap-1 sm:gap-1.5' : 'gap-3 sm:gap-5',
               )}
             >
-              {buckets.map((bucket, idx) => {
-                const bucketTotal =
-                  bucket.addedCount +
-                  bucket.finishedCount +
-                  bucket.highlightsCount +
-                  bucket.notesCount;
+              {preparedBuckets.map(({ bucket, total, detail }, idx) => {
                 const totalHeightPct =
-                  bucketTotal > 0
-                    ? Math.max(2.5, (bucketTotal / yMax) * 100)
-                    : 0;
-                const detail = formatBucketDetail(bucket);
-                const dimmed =
-                  hoveredIndex !== null && hoveredIndex !== idx;
+                  total > 0 ? Math.max(2.5, (total / yMax) * 100) : 0;
+                const dimmed = hoveredIndex !== null && hoveredIndex !== idx;
 
                 return (
                   <button
@@ -245,7 +190,7 @@ export function ActivityChartCard() {
                       dimmed ? 'opacity-45' : 'opacity-100',
                     )}
                   >
-                    {bucketTotal > 0 ? (
+                    {total > 0 ? (
                       <div
                         className="flex w-full max-w-10 flex-col-reverse overflow-hidden rounded-t-[4px] transition-[height]"
                         style={{ height: `${Math.min(100, totalHeightPct)}%` }}
@@ -258,7 +203,7 @@ export function ActivityChartCard() {
                               key={series.key}
                               className={cn('w-full', series.barClass)}
                               style={{
-                                height: `${(count / bucketTotal) * 100}%`,
+                                height: `${(count / total) * 100}%`,
                               }}
                             />
                           );
@@ -283,8 +228,8 @@ export function ActivityChartCard() {
               range === '30d' ? 'gap-1 sm:gap-1.5' : 'gap-3 sm:gap-5',
             )}
           >
-            {buckets.map((bucket, idx) => {
-              const show = shouldShowXLabel(idx, buckets.length, range);
+            {preparedBuckets.map(({ bucket }, idx) => {
+              const show = shouldShowXLabel(idx, preparedBuckets.length, range);
               return (
                 <div
                   key={bucket.key}
@@ -304,17 +249,100 @@ export function ActivityChartCard() {
 
       {/* Hover detail line */}
       <p className="min-h-4 text-[11px] text-muted-foreground">
-        {hoveredBucket
-          ? formatBucketDetail(hoveredBucket)
-          : 'Pasa el cursor por una barra para ver el detalle del periodo.'}
+        {hoveredDetail ??
+          'Pasa el cursor por una barra para ver el detalle del periodo.'}
       </p>
+    </>
+  );
+});
+
+/**
+ * Stacked bar activity chart with numeric Y-axis, 6m/30d/7d toggles, and breakdown table.
+ */
+export function ActivityChartCard() {
+  const [range, setRange] = useState<ActivityRange>('30d');
+
+  const activityQuery = useActivityStats(range, true);
+
+  if (activityQuery.isLoading) {
+    return (
+      <section className="space-y-4 rounded-xl border border-border bg-card p-5">
+        <div className="flex items-center justify-between">
+          <Skeleton className="h-5 w-36" />
+          <Skeleton className="h-7 w-28 rounded-lg" />
+        </div>
+        <Skeleton className="h-48 w-full rounded-lg" />
+        <Skeleton className="h-24 w-full rounded-lg" />
+      </section>
+    );
+  }
+
+  const snapshot = activityQuery.data;
+  if (!snapshot) return null;
+
+  const { buckets, totals } = snapshot;
+
+  const seriesCounts: Record<(typeof SERIES_META)[number]['key'], number> = {
+    addedCount: totals.added,
+    finishedCount: totals.finished,
+    highlightsCount: totals.highlights,
+    notesCount: totals.notes,
+  };
+
+  return (
+    <section
+      aria-label="Actividad de lectura y notas"
+      className="space-y-4 rounded-xl border border-border bg-card p-5"
+    >
+      {/* Header + range pills */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold tracking-tight text-foreground">
+            Actividad
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Recursos añadidos, terminados, subrayados y notas creadas.
+          </p>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Periodo de actividad"
+          className="inline-flex items-center gap-0.5 rounded-lg border border-border/60 bg-secondary/50 p-0.5"
+        >
+          {RANGE_OPTIONS.map((opt) => {
+            const active = range === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setRange(opt.value)}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  active
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Stacked bar chart + hover caption */}
+      <ActivityStackedChart buckets={buckets} range={range} />
 
       {/* Bottom breakdown table */}
       <div className="divide-y divide-border/50 border-t border-border/60 pt-1">
         {SERIES_META.map((series) => {
           const count = seriesCounts[series.key];
           const pct =
-            totals.total > 0 ? ((count / totals.total) * 100).toFixed(1) : '0.0';
+            totals.total > 0
+              ? ((count / totals.total) * 100).toFixed(1)
+              : '0.0';
           const unit = count === 1 ? series.unitSingular : series.unitPlural;
 
           return (
@@ -325,14 +353,17 @@ export function ActivityChartCard() {
               <span className="flex items-center gap-2.5 text-foreground">
                 <span
                   aria-hidden="true"
-                  className={cn('size-2.5 shrink-0 rounded-[3px]', series.barClass)}
+                  className={cn(
+                    'size-2.5 shrink-0 rounded-[3px]',
+                    series.barClass,
+                  )}
                 />
                 <span className="font-medium">{series.label}</span>
               </span>
 
               <div className="flex items-center gap-4 tabular-nums">
                 <span className="font-mono text-[11.5px] text-muted-foreground">
-                  {count.toLocaleString('es')} {unit}
+                  {NUMBER_FMT.format(count)} {unit}
                 </span>
                 <span className="w-12 text-right font-mono text-xs font-medium text-foreground">
                   {pct}%

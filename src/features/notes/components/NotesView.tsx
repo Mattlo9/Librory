@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Bold,
   BookOpen,
@@ -28,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -61,7 +63,10 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useItemHighlights } from '@/features/library/hooks/useLibraryData';
+import {
+  libraryKeys,
+  useItemHighlights,
+} from '@/features/library/hooks/useLibraryData';
 import {
   useCreateNote,
   useDeleteNote,
@@ -76,6 +81,7 @@ import {
   formatHighlightAsMarkdown,
 } from '@/features/notes/lib/obsidianExport';
 import { usePomodoroBookOptions } from '@/features/stats/hooks/useStudyStats';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { cn } from '@/lib/utils';
 import { normalizeNoteTags } from '@/services/noteRepository';
 import type { NoteWithItem, UpdateNoteInput } from '@/types/domain';
@@ -97,6 +103,15 @@ interface NoteDraft {
   itemId: string | null;
 }
 
+const SNIPPET_HEAD_CHARS = 300;
+const CODE_BLOCK_RE = /```[\s\S]*?```/g;
+const MARKDOWN_SYNTAX_RE = /[#>*`~[\]]/g;
+const WHITESPACE_RE = /\s+/g;
+const CHECKLIST_LINE_RE = /^(\s*[-*]\s+\[)[ xX](\])/;
+// Excludes `[` inside brackets so unclosed `[[[` runs fail in O(1) without ReDoS backtracking.
+const WIKILINK_RE = /\[\[([^[\]\n]+)\]\]/g;
+
+const FOLDER_COLLATOR = new Intl.Collator('es');
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('es', {
   day: 'numeric',
   month: 'short',
@@ -109,19 +124,21 @@ function formatShortDate(iso: string): string {
 }
 
 function buildSnippet(content: string): string {
-  const clean = content
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/[#>*`~\[\]]/g, '')
-    .replace(/\s+/g, ' ')
+  const head =
+    content.length > SNIPPET_HEAD_CHARS
+      ? content.slice(0, SNIPPET_HEAD_CHARS)
+      : content;
+  const clean = head
+    .replace(CODE_BLOCK_RE, ' ')
+    .replace(MARKDOWN_SYNTAX_RE, '')
+    .replace(WHITESPACE_RE, ' ')
     .trim();
   return clean || 'Nota vacía';
 }
 
 function extractWikilinkTargets(content: string): string[] {
   const targets: string[] = [];
-  // Excludes `[` inside brackets so unclosed `[[[` runs fail in O(1) without ReDoS backtracking.
-  const regex = /\[\[([^[\]\n]+)\]\]/g;
-  for (const match of content.matchAll(regex)) {
+  for (const match of content.matchAll(WIKILINK_RE)) {
     const inner = match[1] ?? '';
     const pipeIdx = inner.indexOf('|');
     const target = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).trim();
@@ -132,11 +149,174 @@ function extractWikilinkTargets(content: string): string[] {
   return targets;
 }
 
+interface NoteSidebarRowProps {
+  note: NoteWithItem;
+  isSelected: boolean;
+  displayTitle: string;
+  snippet: string;
+  dateLabel: string;
+  displayFolder: string;
+  linkedBookId: string | null;
+  onSelect: (id: string) => void;
+  onTogglePin: (note: NoteWithItem) => void;
+  onRename: (note: NoteWithItem) => void;
+  onDuplicate: (note: NoteWithItem) => void;
+  onExportSingle: (note: NoteWithItem) => void;
+  onCopyMarkdown: (note: NoteWithItem) => void;
+  onOpenReader: (itemId: string) => void;
+  onOpenItem: (itemId: string) => void;
+  onRequestDelete: (note: NoteWithItem) => void;
+}
+
+const NoteSidebarRow = memo(function NoteSidebarRow({
+  note,
+  isSelected,
+  displayTitle,
+  snippet,
+  dateLabel,
+  displayFolder,
+  linkedBookId,
+  onSelect,
+  onTogglePin,
+  onRename,
+  onDuplicate,
+  onExportSingle,
+  onCopyMarkdown,
+  onOpenReader,
+  onOpenItem,
+  onRequestDelete,
+}: NoteSidebarRowProps) {
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <button
+          type="button"
+          onClick={() => onSelect(note.id)}
+          className={cn(
+            'w-full rounded-lg border px-3 py-2.5 text-left outline-none transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_76px] focus-visible:ring-2 focus-visible:ring-ring',
+            isSelected
+              ? 'border-accent-brand/40 bg-accent-brand/10'
+              : 'border-transparent hover:bg-secondary/60',
+          )}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <p className="truncate text-xs font-semibold text-foreground">
+              {displayTitle}
+            </p>
+            <div className="flex shrink-0 items-center gap-1">
+              {note.is_pinned === 1 ? (
+                <Pin className="size-3 text-accent-brand" />
+              ) : null}
+              <span className="font-mono text-[10px] text-muted-foreground">
+                {dateLabel}
+              </span>
+            </div>
+          </div>
+
+          <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">
+            {snippet}
+          </p>
+
+          {displayFolder || note.item_title ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {displayFolder ? (
+                <span className="inline-flex max-w-[120px] items-center gap-1 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <Folder className="size-2.5 shrink-0" />
+                  <span className="truncate">{displayFolder}</span>
+                </span>
+              ) : null}
+              {note.item_title ? (
+                <span className="inline-flex max-w-[130px] items-center gap-1 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <BookOpen className="size-2.5 shrink-0" />
+                  <span className="truncate">{note.item_title}</span>
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </button>
+      </ContextMenuTrigger>
+
+      <ContextMenuContent
+        className="w-56"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <ContextMenuItem
+          className="text-xs"
+          onSelect={() => onTogglePin(note)}
+        >
+          <Pin className="size-3.5" />
+          <span>{note.is_pinned === 1 ? 'Desfijar nota' : 'Fijar nota'}</span>
+        </ContextMenuItem>
+        <ContextMenuItem className="text-xs" onSelect={() => onRename(note)}>
+          <Pencil className="size-3.5" />
+          <span>Renombrar</span>
+        </ContextMenuItem>
+        <ContextMenuItem
+          className="text-xs"
+          onSelect={() => onDuplicate(note)}
+        >
+          <CopyPlus className="size-3.5" />
+          <span>Duplicar</span>
+        </ContextMenuItem>
+
+        <ContextMenuSeparator />
+
+        <ContextMenuItem
+          className="text-xs"
+          onSelect={() => onExportSingle(note)}
+        >
+          <FileDown className="size-3.5" />
+          <span>Exportar nota (.md)</span>
+        </ContextMenuItem>
+        <ContextMenuItem
+          className="text-xs"
+          onSelect={() => onCopyMarkdown(note)}
+        >
+          <Copy className="size-3.5" />
+          <span>Copiar Markdown (Obsidian)</span>
+        </ContextMenuItem>
+
+        {linkedBookId ? (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              className="text-xs"
+              onSelect={() => onOpenReader(linkedBookId)}
+            >
+              <BookOpen className="size-3.5" />
+              <span>Leer libro vinculado</span>
+            </ContextMenuItem>
+            <ContextMenuItem
+              className="text-xs"
+              onSelect={() => onOpenItem(linkedBookId)}
+            >
+              <Eye className="size-3.5" />
+              <span>Ver ficha del libro</span>
+            </ContextMenuItem>
+          </>
+        ) : null}
+
+        <ContextMenuSeparator />
+
+        <ContextMenuItem
+          variant="destructive"
+          className="text-xs"
+          onSelect={() => onRequestDelete(note)}
+        >
+          <Trash2 className="size-3.5" />
+          <span>Eliminar</span>
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+});
+
 /**
  * Obsidian-style Markdown notes workspace with FTS5 search, wikilinks, highlight insertion,
  * and single-note / full-vault `.md` export with YAML frontmatter.
  */
 export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
+  const queryClient = useQueryClient();
   const notesQuery = useNotesList(true);
   const bookOptionsQuery = usePomodoroBookOptions(true);
   const createNoteMutation = useCreateNote();
@@ -144,9 +324,9 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const deleteNoteMutation = useDeleteNote();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const deferredSearch = useDeferredValue(searchQuery);
-  const isSearching = deferredSearch.trim().length > 0;
-  const searchNotesQuery = useSearchNotesFts(deferredSearch, isSearching);
+  const debouncedSearch = useDebouncedValue(searchQuery, 150);
+  const isSearching = debouncedSearch.trim().length > 0;
+  const searchNotesQuery = useSearchNotesFts(debouncedSearch, isSearching);
 
   const [folderFilter, setFolderFilter] = useState<string>('all');
   const [bookFilterId, setBookFilterId] = useState<string>('all');
@@ -162,14 +342,43 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const dirtyRef = useRef<{ id: string; patch: UpdateNoteInput } | null>(null);
+  const draftRef = useRef<NoteDraft | null>(null);
+  const selectedNoteIdRef = useRef<string | null>(null);
+  const dirtyByIdRef = useRef<Map<string, UpdateNoteInput>>(new Map());
   const autosaveTimerRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const updateMutateAsyncRef = useRef(updateNoteMutation.mutateAsync);
+  const createMutateAsyncRef = useRef(createNoteMutation.mutateAsync);
+
+  const allNotes = notesQuery.data ?? [];
+  const bookOptions = bookOptionsQuery.data ?? [];
+
+  const allNotesRef = useRef(allNotes);
+  const bookOptionsRef = useRef(bookOptions);
 
   useEffect(() => {
     updateMutateAsyncRef.current = updateNoteMutation.mutateAsync;
   }, [updateNoteMutation.mutateAsync]);
+
+  useEffect(() => {
+    createMutateAsyncRef.current = createNoteMutation.mutateAsync;
+  }, [createNoteMutation.mutateAsync]);
+
+  useEffect(() => {
+    allNotesRef.current = allNotes;
+  }, [allNotes]);
+
+  useEffect(() => {
+    bookOptionsRef.current = bookOptions;
+  }, [bookOptions]);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  useEffect(() => {
+    selectedNoteIdRef.current = selectedNoteId;
+  }, [selectedNoteId]);
 
   const showFeedback = useCallback((message: string) => {
     setFeedbackMessage(message);
@@ -182,27 +391,90 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     }, 4000);
   }, []);
 
+  const applyOptimisticCachePatch = useCallback(
+    (noteId: string, patch: UpdateNoteInput) => {
+      const updatedAt = new Date().toISOString();
+      const matchedBook =
+        patch.item_id !== undefined && patch.item_id !== null
+          ? bookOptionsRef.current.find((b) => b.id === patch.item_id) ?? null
+          : null;
+
+      queryClient.setQueryData<NoteWithItem[]>(libraryKeys.notes, (prev) => {
+        if (!prev) return prev;
+        return prev.map((note) => {
+          if (note.id !== noteId) return note;
+          const nextItemId =
+            patch.item_id !== undefined ? patch.item_id : note.item_id;
+          return {
+            ...note,
+            ...(patch.title !== undefined ? { title: patch.title } : {}),
+            ...(patch.content !== undefined ? { content: patch.content } : {}),
+            ...(patch.folder !== undefined ? { folder: patch.folder } : {}),
+            ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+            item_id: nextItemId,
+            item_title:
+              patch.item_id === undefined
+                ? note.item_title
+                : nextItemId === note.item_id
+                  ? note.item_title
+                  : (matchedBook?.title ?? null),
+            item_author:
+              patch.item_id === undefined
+                ? note.item_author
+                : nextItemId === note.item_id
+                  ? note.item_author
+                  : (matchedBook?.author ?? null),
+            updated_at: updatedAt,
+          };
+        });
+      });
+    },
+    [queryClient],
+  );
+
+  const applyOptimisticCachePatchRef = useRef(applyOptimisticCachePatch);
+  useEffect(() => {
+    applyOptimisticCachePatchRef.current = applyOptimisticCachePatch;
+  }, [applyOptimisticCachePatch]);
+
   const flushPendingSave = useCallback(async () => {
     if (autosaveTimerRef.current !== null) {
       window.clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = null;
     }
-    const pending = dirtyRef.current;
-    if (!pending) return;
 
-    dirtyRef.current = null;
-    setSaveStatus('saving');
-    try {
-      await updateMutateAsyncRef.current({
-        id: pending.id,
-        patch: pending.patch,
-      });
-      setSaveStatus((prev) => (prev === 'saving' ? 'saved' : prev));
-    } catch (error) {
-      console.error('Error guardando nota:', error);
-      setSaveStatus('pending');
+    if (dirtyByIdRef.current.size === 0) return;
+
+    const batch = Array.from(dirtyByIdRef.current.entries());
+    dirtyByIdRef.current.clear();
+
+    for (const [noteId, patch] of batch) {
+      applyOptimisticCachePatch(noteId, patch);
     }
-  }, []);
+
+    setSaveStatus('saving');
+    let hadError = false;
+
+    for (const [noteId, patch] of batch) {
+      try {
+        await updateMutateAsyncRef.current({ id: noteId, patch });
+      } catch (error) {
+        hadError = true;
+        console.error('Error guardando nota:', error);
+        const newerPatch = dirtyByIdRef.current.get(noteId);
+        dirtyByIdRef.current.set(
+          noteId,
+          newerPatch ? { ...patch, ...newerPatch } : patch,
+        );
+      }
+    }
+
+    if (hadError || dirtyByIdRef.current.size > 0) {
+      setSaveStatus('pending');
+    } else {
+      setSaveStatus((prev) => (prev === 'saving' ? 'saved' : prev));
+    }
+  }, [applyOptimisticCachePatch]);
 
   useEffect(() => {
     return () => {
@@ -212,19 +484,20 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       if (autosaveTimerRef.current !== null) {
         window.clearTimeout(autosaveTimerRef.current);
       }
-      const pending = dirtyRef.current;
-      if (pending) {
-        dirtyRef.current = null;
-        void updateMutateAsyncRef.current({
-          id: pending.id,
-          patch: pending.patch,
-        });
+      if (dirtyByIdRef.current.size > 0) {
+        const batch = Array.from(dirtyByIdRef.current.entries());
+        dirtyByIdRef.current.clear();
+        for (const [noteId, patch] of batch) {
+          applyOptimisticCachePatchRef.current(noteId, patch);
+          void updateMutateAsyncRef.current({ id: noteId, patch }).catch(
+            (error) => {
+              console.error('Error guardando nota al salir:', error);
+            },
+          );
+        }
       }
     };
   }, []);
-
-  const allNotes = notesQuery.data ?? [];
-  const bookOptions = bookOptionsQuery.data ?? [];
 
   const uniqueFolders = useMemo(() => {
     const folderSet = new Set<string>();
@@ -232,7 +505,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       const f = note.folder.trim();
       if (f) folderSet.add(f);
     }
-    return Array.from(folderSet).sort((a, b) => a.localeCompare(b, 'es'));
+    return Array.from(folderSet).sort(FOLDER_COLLATOR.compare);
   }, [allNotes]);
 
   const titleLookup = useMemo(() => {
@@ -256,6 +529,27 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     }
     return allNotes;
   }, [isSearching, searchNotesQuery.data, allNotes]);
+
+  const noteMetaById = useMemo(() => {
+    const map = new Map<string, { snippet: string; dateLabel: string }>();
+    for (const note of allNotes) {
+      map.set(note.id, {
+        snippet: buildSnippet(note.content),
+        dateLabel: formatShortDate(note.updated_at),
+      });
+    }
+    if (isSearching && searchNotesQuery.data) {
+      for (const note of searchNotesQuery.data) {
+        if (!map.has(note.id)) {
+          map.set(note.id, {
+            snippet: buildSnippet(note.content),
+            dateLabel: formatShortDate(note.updated_at),
+          });
+        }
+      }
+    }
+    return map;
+  }, [allNotes, isSearching, searchNotesQuery.data]);
 
   const filteredNotes = useMemo(() => {
     return sourcePool.filter((note) => {
@@ -302,27 +596,37 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     [allNotes, selectedNoteId],
   );
 
+  const selectedNoteRef = useRef<NoteWithItem | null>(selectedNote);
+  useEffect(() => {
+    selectedNoteRef.current = selectedNote;
+  }, [selectedNote]);
+
   // Sync local draft only when switching to a different note ID so typing isn't clobbered.
   useEffect(() => {
     if (!selectedNote) {
+      draftRef.current = null;
       setDraft(null);
       return;
     }
-    setDraft((prev) => {
-      if (prev && prev.id === selectedNote.id) {
-        return prev;
-      }
-      setTagInput('');
-      setSaveStatus('saved');
-      return {
-        id: selectedNote.id,
-        title: selectedNote.title,
-        content: selectedNote.content,
-        folder: selectedNote.folder,
-        tags: selectedNote.tags,
-        itemId: selectedNote.item_id,
-      };
-    });
+    if (draftRef.current && draftRef.current.id === selectedNote.id) {
+      return;
+    }
+    const pendingPatch = dirtyByIdRef.current.get(selectedNote.id);
+    const nextDraft: NoteDraft = {
+      id: selectedNote.id,
+      title: pendingPatch?.title ?? selectedNote.title,
+      content: pendingPatch?.content ?? selectedNote.content,
+      folder: pendingPatch?.folder ?? selectedNote.folder,
+      tags: pendingPatch?.tags ?? selectedNote.tags,
+      itemId:
+        pendingPatch?.item_id !== undefined
+          ? pendingPatch.item_id
+          : selectedNote.item_id,
+    };
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    setTagInput('');
+    setSaveStatus(pendingPatch ? 'pending' : 'saved');
   }, [selectedNote]);
 
   const activeItemId = draft?.itemId ?? selectedNote?.item_id ?? null;
@@ -330,6 +634,11 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const linkedHighlights = linkedHighlightsQuery.data ?? [];
 
   const deferredPreviewContent = useDeferredValue(draft?.content ?? '');
+
+  const selectedDraftSnippet = useMemo(
+    () => (draft ? buildSnippet(draft.content) : ''),
+    [draft?.content],
+  );
 
   const wikilinksByNoteId = useMemo(() => {
     const map = new Map<string, Set<string>>();
@@ -353,46 +662,41 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
 
   const selectNote = useCallback(
     (nextId: string) => {
-      if (nextId === selectedNoteId) return;
+      if (nextId === selectedNoteIdRef.current) return;
       void flushPendingSave();
       setSelectedNoteId(nextId);
     },
-    [selectedNoteId, flushPendingSave],
+    [flushPendingSave],
   );
 
   const scheduleDraftPatch = useCallback(
     (patch: Partial<Omit<NoteDraft, 'id'>>) => {
-      setDraft((prev) => {
-        if (!prev) return prev;
-        const next: NoteDraft = { ...prev, ...patch };
-        const noteId = prev.id;
-        const repoPatch: UpdateNoteInput = {
-          ...(patch.title !== undefined ? { title: patch.title } : {}),
-          ...(patch.content !== undefined ? { content: patch.content } : {}),
-          ...(patch.folder !== undefined ? { folder: patch.folder } : {}),
-          ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
-          ...(patch.itemId !== undefined ? { item_id: patch.itemId } : {}),
-        };
+      const current = draftRef.current;
+      if (!current) return;
 
-        const existingDirty =
-          dirtyRef.current && dirtyRef.current.id === noteId
-            ? dirtyRef.current.patch
-            : {};
-        dirtyRef.current = {
-          id: noteId,
-          patch: { ...existingDirty, ...repoPatch },
-        };
-        setSaveStatus('pending');
+      const next: NoteDraft = { ...current, ...patch };
+      draftRef.current = next;
+      setDraft(next);
 
-        if (autosaveTimerRef.current !== null) {
-          window.clearTimeout(autosaveTimerRef.current);
-        }
-        autosaveTimerRef.current = window.setTimeout(() => {
-          void flushPendingSave();
-        }, 600);
+      const noteId = current.id;
+      const repoPatch: UpdateNoteInput = {
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.content !== undefined ? { content: patch.content } : {}),
+        ...(patch.folder !== undefined ? { folder: patch.folder } : {}),
+        ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+        ...(patch.itemId !== undefined ? { item_id: patch.itemId } : {}),
+      };
 
-        return next;
-      });
+      const existingDirty = dirtyByIdRef.current.get(noteId) ?? {};
+      dirtyByIdRef.current.set(noteId, { ...existingDirty, ...repoPatch });
+      setSaveStatus('pending');
+
+      if (autosaveTimerRef.current !== null) {
+        window.clearTimeout(autosaveTimerRef.current);
+      }
+      autosaveTimerRef.current = window.setTimeout(() => {
+        void flushPendingSave();
+      }, 600);
     },
     [flushPendingSave],
   );
@@ -409,7 +713,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
           ? bookFilterId
           : null;
 
-      const created = await createNoteMutation.mutateAsync({
+      const created = await createMutateAsyncRef.current({
         title: prefillTitle?.trim() || 'Nueva nota',
         content: prefillTitle?.trim() ? `# ${prefillTitle.trim()}\n\n` : '',
         folder: defaultFolder,
@@ -424,16 +728,10 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         textareaRef.current?.focus();
       }, 30);
     },
-    [
-      flushPendingSave,
-      folderFilter,
-      bookFilterId,
-      createNoteMutation,
-      viewMode,
-    ],
+    [flushPendingSave, folderFilter, bookFilterId, viewMode],
   );
 
-  const handleWikilinkClick = useCallback(
+  const handleWikilinkClickImpl = useCallback(
     async (target: string) => {
       const match = titleLookup.map.get(target.trim().toLowerCase());
       if (match) {
@@ -446,15 +744,26 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     [titleLookup.map, selectNote, handleCreateNote, showFeedback],
   );
 
+  const handleWikilinkClickRef = useRef(handleWikilinkClickImpl);
+  useEffect(() => {
+    handleWikilinkClickRef.current = handleWikilinkClickImpl;
+  }, [handleWikilinkClickImpl]);
+
+  // Permanent callback identity so MarkdownPreview stays memoized while typing.
+  const handleWikilinkClick = useCallback((target: string) => {
+    void handleWikilinkClickRef.current(target);
+  }, []);
+
   const handleToggleChecklist = useCallback(
     (lineIndex: number, checked: boolean) => {
-      if (!draft) return;
-      const lines = draft.content.split(/\r?\n/);
+      const current = draftRef.current;
+      if (!current) return;
+      const lines = current.content.split(/\r?\n/);
       const targetLine = lines[lineIndex];
       if (targetLine === undefined) return;
 
       const updatedLine = targetLine.replace(
-        /^(\s*[-*]\s+\[)[ xX](\])/,
+        CHECKLIST_LINE_RE,
         `$1${checked ? 'x' : ' '}$2`,
       );
       if (updatedLine === targetLine) return;
@@ -462,24 +771,25 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       lines[lineIndex] = updatedLine;
       scheduleDraftPatch({ content: lines.join('\n') });
     },
-    [draft, scheduleDraftPatch],
+    [scheduleDraftPatch],
   );
 
   const insertTextAtCursor = useCallback(
     (snippet: string, wrapSelection?: { before: string; after: string }) => {
-      if (!draft) return;
+      const current = draftRef.current;
+      if (!current) return;
       const textarea = textareaRef.current;
 
       if (!textarea) {
         const prefix =
-          draft.content && !draft.content.endsWith('\n') ? '\n\n' : '';
-        scheduleDraftPatch({ content: `${draft.content}${prefix}${snippet}` });
+          current.content && !current.content.endsWith('\n') ? '\n\n' : '';
+        scheduleDraftPatch({ content: `${current.content}${prefix}${snippet}` });
         return;
       }
 
-      const start = textarea.selectionStart ?? draft.content.length;
-      const end = textarea.selectionEnd ?? draft.content.length;
-      const selected = draft.content.slice(start, end);
+      const start = textarea.selectionStart ?? current.content.length;
+      const end = textarea.selectionEnd ?? current.content.length;
+      const selected = current.content.slice(start, end);
 
       let nextContent: string;
       let nextCursorStart: number;
@@ -488,16 +798,16 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       if (wrapSelection) {
         const inner = selected || snippet;
         nextContent =
-          draft.content.slice(0, start) +
+          current.content.slice(0, start) +
           wrapSelection.before +
           inner +
           wrapSelection.after +
-          draft.content.slice(end);
+          current.content.slice(end);
         nextCursorStart = start + wrapSelection.before.length;
         nextCursorEnd = nextCursorStart + inner.length;
       } else {
         nextContent =
-          draft.content.slice(0, start) + snippet + draft.content.slice(end);
+          current.content.slice(0, start) + snippet + current.content.slice(end);
         nextCursorStart = start + snippet.length;
         nextCursorEnd = nextCursorStart;
       }
@@ -510,43 +820,41 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         textareaRef.current.setSelectionRange(nextCursorStart, nextCursorEnd);
       });
     },
-    [draft, scheduleDraftPatch],
+    [scheduleDraftPatch],
   );
 
-  const resolveNoteSnapshot = useCallback(
-    (note: NoteWithItem): NoteWithItem => {
-      if (!draft || draft.id !== note.id) {
-        return note;
-      }
-      const matchedBook = draft.itemId
-        ? bookOptions.find((b) => b.id === draft.itemId)
-        : null;
+  const resolveNoteSnapshot = useCallback((note: NoteWithItem): NoteWithItem => {
+    const currentDraft = draftRef.current;
+    if (!currentDraft || currentDraft.id !== note.id) {
+      return note;
+    }
+    const matchedBook = currentDraft.itemId
+      ? bookOptionsRef.current.find((b) => b.id === currentDraft.itemId)
+      : null;
 
-      return {
-        ...note,
-        title: draft.title.trim() || 'Nota sin título',
-        content: draft.content,
-        folder: draft.folder.trim(),
-        tags: draft.tags,
-        item_id: draft.itemId,
-        item_title:
-          draft.itemId === note.item_id
-            ? note.item_title
-            : (matchedBook?.title ?? null),
-        item_author:
-          draft.itemId === note.item_id
-            ? note.item_author
-            : (matchedBook?.author ?? null),
-      };
-    },
-    [draft, bookOptions],
-  );
+    return {
+      ...note,
+      title: currentDraft.title.trim() || 'Nota sin título',
+      content: currentDraft.content,
+      folder: currentDraft.folder.trim(),
+      tags: currentDraft.tags,
+      item_id: currentDraft.itemId,
+      item_title:
+        currentDraft.itemId === note.item_id
+          ? note.item_title
+          : (matchedBook?.title ?? null),
+      item_author:
+        currentDraft.itemId === note.item_id
+          ? note.item_author
+          : (matchedBook?.author ?? null),
+    };
+  }, []);
 
   const handleExportSingle = useCallback(
     async (targetNote?: NoteWithItem) => {
-      const target = targetNote ?? selectedNote;
+      const target = targetNote ?? selectedNoteRef.current;
       if (!target) return;
-      if (!targetNote || target.id === selectedNoteId) {
+      if (!targetNote || target.id === selectedNoteIdRef.current) {
         await flushPendingSave();
       }
       const noteToExport = resolveNoteSnapshot(target);
@@ -561,18 +869,12 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         );
       }
     },
-    [
-      selectedNote,
-      selectedNoteId,
-      flushPendingSave,
-      resolveNoteSnapshot,
-      showFeedback,
-    ],
+    [flushPendingSave, resolveNoteSnapshot, showFeedback],
   );
 
   const handleCopyMarkdown = useCallback(
     async (targetNote?: NoteWithItem) => {
-      const target = targetNote ?? selectedNote;
+      const target = targetNote ?? selectedNoteRef.current;
       if (!target) return;
       const noteToCopy = resolveNoteSnapshot(target);
       try {
@@ -582,14 +884,14 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         showFeedback('No se pudo copiar al portapapeles.');
       }
     },
-    [selectedNote, resolveNoteSnapshot, showFeedback],
+    [resolveNoteSnapshot, showFeedback],
   );
 
   const handleTogglePinNote = useCallback(
     async (note: NoteWithItem) => {
       const nextPinned = note.is_pinned !== 1;
       try {
-        await updateNoteMutation.mutateAsync({
+        await updateMutateAsyncRef.current({
           id: note.id,
           patch: { is_pinned: nextPinned },
         });
@@ -602,17 +904,17 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         );
       }
     },
-    [updateNoteMutation, showFeedback],
+    [showFeedback],
   );
 
   const handleDuplicateNote = useCallback(
     async (note: NoteWithItem) => {
-      if (note.id === selectedNoteId) {
+      if (note.id === selectedNoteIdRef.current) {
         await flushPendingSave();
       }
       const snap = resolveNoteSnapshot(note);
       try {
-        const created = await createNoteMutation.mutateAsync({
+        const created = await createMutateAsyncRef.current({
           title: `${snap.title} (copia)`,
           content: snap.content,
           folder: snap.folder,
@@ -630,13 +932,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         );
       }
     },
-    [
-      selectedNoteId,
-      flushPendingSave,
-      resolveNoteSnapshot,
-      createNoteMutation,
-      showFeedback,
-    ],
+    [flushPendingSave, resolveNoteSnapshot, showFeedback],
   );
 
   const handleRenameNote = useCallback(
@@ -650,9 +946,44 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     [selectNote],
   );
 
+  const handleRequestDeleteNote = useCallback((note: NoteWithItem) => {
+    setNotePendingDelete(note);
+  }, []);
+
+  const handleRowTogglePin = useCallback(
+    (note: NoteWithItem) => {
+      void handleTogglePinNote(note);
+    },
+    [handleTogglePinNote],
+  );
+
+  const handleRowDuplicate = useCallback(
+    (note: NoteWithItem) => {
+      void handleDuplicateNote(note);
+    },
+    [handleDuplicateNote],
+  );
+
+  const handleRowExportSingle = useCallback(
+    (note: NoteWithItem) => {
+      void handleExportSingle(note);
+    },
+    [handleExportSingle],
+  );
+
+  const handleRowCopyMarkdown = useCallback(
+    (note: NoteWithItem) => {
+      void handleCopyMarkdown(note);
+    },
+    [handleCopyMarkdown],
+  );
+
   const handleExportVault = useCallback(async () => {
     await flushPendingSave();
-    const notesSnapshot = notesQuery.data ?? [];
+    const cachedNotes =
+      queryClient.getQueryData<NoteWithItem[]>(libraryKeys.notes) ??
+      allNotesRef.current;
+    const notesSnapshot = cachedNotes.map((note) => resolveNoteSnapshot(note));
     if (notesSnapshot.length === 0) {
       showFeedback('No hay notas para exportar.');
       return;
@@ -671,45 +1002,47 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
           : 'No se pudo exportar la bóveda.',
       );
     }
-  }, [flushPendingSave, notesQuery.data, showFeedback]);
+  }, [flushPendingSave, queryClient, resolveNoteSnapshot, showFeedback]);
 
   const handleAddTag = useCallback(
     (rawValue: string) => {
-      if (!draft) return;
+      const current = draftRef.current;
+      if (!current) return;
       const parts = rawValue
         .split(',')
         .map((p) => p.trim())
         .filter(Boolean);
       if (parts.length === 0) return;
 
-      const merged = normalizeNoteTags([...draft.tags, ...parts]);
+      const merged = normalizeNoteTags([...current.tags, ...parts]);
       scheduleDraftPatch({ tags: merged });
       setTagInput('');
     },
-    [draft, scheduleDraftPatch],
+    [scheduleDraftPatch],
   );
 
   const handleRemoveTag = useCallback(
     (tagToRemove: string) => {
-      if (!draft) return;
+      const current = draftRef.current;
+      if (!current) return;
       scheduleDraftPatch({
-        tags: draft.tags.filter((t) => t !== tagToRemove),
+        tags: current.tags.filter((t) => t !== tagToRemove),
       });
     },
-    [draft, scheduleDraftPatch],
+    [scheduleDraftPatch],
   );
 
   if (notesQuery.isLoading) {
     return (
       <div className="flex h-full min-h-0 flex-1 overflow-hidden">
-        <div className="w-72 shrink-0 border-r border-border p-4 space-y-3">
+        <div className="w-72 shrink-0 space-y-3 border-r border-border p-4">
           <Skeleton className="h-8 w-full" />
           <Skeleton className="h-8 w-full" />
           {Array.from({ length: 5 }, (_, idx) => (
             <Skeleton key={idx} className="h-16 w-full rounded-lg" />
           ))}
         </div>
-        <div className="flex-1 p-6 space-y-4">
+        <div className="flex-1 space-y-4 p-6">
           <Skeleton className="h-8 w-64" />
           <Skeleton className="h-64 w-full rounded-lg" />
         </div>
@@ -856,141 +1189,38 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
           ) : (
             filteredNotes.map((note) => {
               const isSelected = note.id === selectedNoteId;
-              const displayTitle =
-                isSelected && draft ? draft.title || 'Nota sin título' : note.title;
-              const displayContent =
-                isSelected && draft ? draft.content : note.content;
-              const displayFolder =
-                isSelected && draft ? draft.folder : note.folder;
-              const linkedBookId = isSelected && draft ? draft.itemId : note.item_id;
+              const useDraft = isSelected && draft !== null;
+              const meta = noteMetaById.get(note.id);
+              const displayTitle = useDraft
+                ? draft.title || 'Nota sin título'
+                : note.title;
+              const snippet = useDraft
+                ? selectedDraftSnippet
+                : (meta?.snippet ?? 'Nota vacía');
+              const dateLabel = meta?.dateLabel ?? '';
+              const displayFolder = useDraft ? draft.folder : note.folder;
+              const linkedBookId = useDraft ? draft.itemId : note.item_id;
 
               return (
-                <ContextMenu key={note.id}>
-                  <ContextMenuTrigger asChild>
-                    <button
-                      type="button"
-                      onClick={() => selectNote(note.id)}
-                      className={cn(
-                        'w-full rounded-lg border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-                        isSelected
-                          ? 'border-accent-brand/40 bg-accent-brand/10'
-                          : 'border-transparent hover:bg-secondary/60',
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="truncate text-xs font-semibold text-foreground">
-                          {displayTitle}
-                        </p>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {note.is_pinned === 1 ? (
-                            <Pin className="size-3 text-accent-brand" />
-                          ) : null}
-                          <span className="font-mono text-[10px] text-muted-foreground">
-                            {formatShortDate(note.updated_at)}
-                          </span>
-                        </div>
-                      </div>
-
-                      <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">
-                        {buildSnippet(displayContent)}
-                      </p>
-
-                      {displayFolder || note.item_title ? (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          {displayFolder ? (
-                            <span className="inline-flex max-w-[120px] items-center gap-1 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                              <Folder className="size-2.5 shrink-0" />
-                              <span className="truncate">{displayFolder}</span>
-                            </span>
-                          ) : null}
-                          {note.item_title ? (
-                            <span className="inline-flex max-w-[130px] items-center gap-1 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                              <BookOpen className="size-2.5 shrink-0" />
-                              <span className="truncate">{note.item_title}</span>
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </button>
-                  </ContextMenuTrigger>
-
-                  <ContextMenuContent
-                    className="w-56"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <ContextMenuItem
-                      className="text-xs"
-                      onSelect={() => void handleTogglePinNote(note)}
-                    >
-                      <Pin className="size-3.5" />
-                      <span>
-                        {note.is_pinned === 1 ? 'Desfijar nota' : 'Fijar nota'}
-                      </span>
-                    </ContextMenuItem>
-                    <ContextMenuItem
-                      className="text-xs"
-                      onSelect={() => handleRenameNote(note)}
-                    >
-                      <Pencil className="size-3.5" />
-                      <span>Renombrar</span>
-                    </ContextMenuItem>
-                    <ContextMenuItem
-                      className="text-xs"
-                      onSelect={() => void handleDuplicateNote(note)}
-                    >
-                      <CopyPlus className="size-3.5" />
-                      <span>Duplicar</span>
-                    </ContextMenuItem>
-
-                    <ContextMenuSeparator />
-
-                    <ContextMenuItem
-                      className="text-xs"
-                      onSelect={() => void handleExportSingle(note)}
-                    >
-                      <FileDown className="size-3.5" />
-                      <span>Exportar nota (.md)</span>
-                    </ContextMenuItem>
-                    <ContextMenuItem
-                      className="text-xs"
-                      onSelect={() => void handleCopyMarkdown(note)}
-                    >
-                      <Copy className="size-3.5" />
-                      <span>Copiar Markdown (Obsidian)</span>
-                    </ContextMenuItem>
-
-                    {linkedBookId ? (
-                      <>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem
-                          className="text-xs"
-                          onSelect={() => onOpenReader(linkedBookId)}
-                        >
-                          <BookOpen className="size-3.5" />
-                          <span>Leer libro vinculado</span>
-                        </ContextMenuItem>
-                        <ContextMenuItem
-                          className="text-xs"
-                          onSelect={() => onOpenItem(linkedBookId)}
-                        >
-                          <Eye className="size-3.5" />
-                          <span>Ver ficha del libro</span>
-                        </ContextMenuItem>
-                      </>
-                    ) : null}
-
-                    <ContextMenuSeparator />
-
-                    <ContextMenuItem
-                      variant="destructive"
-                      className="text-xs"
-                      onSelect={() => setNotePendingDelete(note)}
-                    >
-                      <Trash2 className="size-3.5" />
-                      <span>Eliminar</span>
-                    </ContextMenuItem>
-                  </ContextMenuContent>
-                </ContextMenu>
+                <NoteSidebarRow
+                  key={note.id}
+                  note={note}
+                  isSelected={isSelected}
+                  displayTitle={displayTitle}
+                  snippet={snippet}
+                  dateLabel={dateLabel}
+                  displayFolder={displayFolder}
+                  linkedBookId={linkedBookId}
+                  onSelect={selectNote}
+                  onTogglePin={handleRowTogglePin}
+                  onRename={handleRenameNote}
+                  onDuplicate={handleRowDuplicate}
+                  onExportSingle={handleRowExportSingle}
+                  onCopyMarkdown={handleRowCopyMarkdown}
+                  onOpenReader={onOpenReader}
+                  onOpenItem={onOpenItem}
+                  onRequestDelete={handleRequestDeleteNote}
+                />
               );
             })
           )}
@@ -1493,9 +1723,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
                           content={deferredPreviewContent}
                           variant="document"
                           existingNoteTitles={titleLookup.titles}
-                          onWikilinkClick={(target) =>
-                            void handleWikilinkClick(target)
-                          }
+                          onWikilinkClick={handleWikilinkClick}
                           onToggleChecklist={handleToggleChecklist}
                         />
                       ) : (
@@ -1536,7 +1764,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
           <div
             role="status"
             aria-live="polite"
-            className="absolute right-5 bottom-5 z-20 rounded-lg border border-border bg-popover px-3.5 py-2 text-xs text-popover-foreground shadow-md"
+            className="absolute bottom-5 left-5 z-20 rounded-lg border border-border bg-popover px-3.5 py-2 text-xs text-popover-foreground shadow-md"
           >
             {feedbackMessage}
           </div>
@@ -1560,12 +1788,13 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         onConfirm={async () => {
           if (!notePendingDelete) return;
           const deleteId = notePendingDelete.id;
-          if (dirtyRef.current?.id === deleteId) {
-            dirtyRef.current = null;
-            if (autosaveTimerRef.current !== null) {
-              window.clearTimeout(autosaveTimerRef.current);
-              autosaveTimerRef.current = null;
-            }
+          dirtyByIdRef.current.delete(deleteId);
+          if (
+            dirtyByIdRef.current.size === 0 &&
+            autosaveTimerRef.current !== null
+          ) {
+            window.clearTimeout(autosaveTimerRef.current);
+            autosaveTimerRef.current = null;
           }
           await deleteNoteMutation.mutateAsync(deleteId);
           setNotePendingDelete(null);

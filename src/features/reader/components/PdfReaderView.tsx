@@ -1,3 +1,4 @@
+import './pdf-reader.css';
 import { PDFViewer, type Viewer, type ViewerConfig } from '@embedpdf/viewer-react';
 import {
   ArrowLeft,
@@ -9,7 +10,15 @@ import {
   NotebookPen,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -23,8 +32,11 @@ import {
   useOpenBookExternally,
   useSaveReadingProgress,
 } from '@/features/library/hooks/useLibraryData';
-import { useNotesList } from '@/features/notes/hooks/useNotes';
-import type { ReaderHighlightDraft } from '@/features/reader/components/ReaderHighlightsPanel';
+import { useItemNotesCount } from '@/features/notes/hooks/useNotes';
+import {
+  createHighlightDraftId,
+  type ReaderHighlightDraft,
+} from '@/features/reader/components/ReaderHighlightsPanel';
 import type { ReaderNoteQuoteInsert } from '@/features/reader/components/ReaderNotesSection';
 import {
   ReaderSidePanel,
@@ -52,6 +64,13 @@ interface PdfReaderViewProps {
   initialPage?: number;
   onClose: () => void;
 }
+
+const PROGRESS_DEBOUNCE_MS = 1500;
+
+const VIEWER_STYLE: CSSProperties = {
+  width: '100%',
+  height: '100%',
+};
 
 const EMBEDPDF_LIGHT_TOKENS = {
   accent: '#4f46e5',
@@ -101,6 +120,32 @@ const EMBEDPDF_PLUGINS: NonNullable<ViewerConfig['plugins']> = {
   },
 };
 
+interface MemoizedPdfViewerProps {
+  src: Uint8Array;
+  theme: NonNullable<ViewerConfig['theme']>;
+  onReady: (instance: Viewer) => void;
+}
+
+const MemoizedPdfViewer = memo(function MemoizedPdfViewer({
+  src,
+  theme,
+  onReady,
+}: MemoizedPdfViewerProps) {
+  return (
+    <PDFViewer
+      src={src}
+      locale="es"
+      theme={theme}
+      features={EMBEDPDF_FEATURES}
+      plugins={EMBEDPDF_PLUGINS}
+      warnBeforeLeaving={false}
+      onReady={onReady}
+      className="block h-full w-full"
+      style={VIEWER_STYLE}
+    />
+  );
+});
+
 function clampPage(page: number, numPages: number): number {
   if (numPages <= 0) return 1;
   return Math.min(numPages, Math.max(1, Math.floor(page)));
@@ -113,7 +158,7 @@ export function PdfReaderView({
 }: PdfReaderViewProps) {
   const detailQuery = useItemDetail(itemId);
   const highlightsQuery = useItemHighlights(itemId);
-  const notesQuery = useNotesList(true);
+  const notesCountQuery = useItemNotesCount(itemId);
   const saveReadingProgress = useSaveReadingProgress();
   const createHighlight = useCreateHighlight();
   const openBookExternally = useOpenBookExternally();
@@ -126,10 +171,8 @@ export function PdfReaderView({
     isReadablePdf && item ? item.file_path : null,
   );
   const highlights = highlightsQuery.data ?? [];
-  const bookNotesCount = useMemo(
-    () => (notesQuery.data ?? []).filter((n) => n.item_id === itemId).length,
-    [notesQuery.data, itemId],
-  );
+  const bookNotesCount = notesCountQuery.data ?? 0;
+
   const theme = useUiStore((s) => s.theme);
   const embedPdfTheme = useMemo<NonNullable<ViewerConfig['theme']>>(
     () => ({
@@ -165,17 +208,45 @@ export function PdfReaderView({
   );
   const saveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const selectionSeqRef = useRef(0);
+  const composerDraftRef = useRef<ReaderHighlightDraft | null>(null);
   const saveMutateRef = useRef(saveReadingProgress.mutate);
   const persistedProgressRef = useRef<{
     itemId: string;
     page: number;
     pageCount: number;
-  } | null>(null);
+  } | null>(
+    item && item.last_opened_at !== null && item.page_count > 0
+      ? {
+          itemId: item.id,
+          page: item.current_page,
+          pageCount: item.page_count,
+        }
+      : null,
+  );
   const pendingProgressRef = useRef<SaveReadingProgressInput | null>(null);
 
   useEffect(() => {
     saveMutateRef.current = saveReadingProgress.mutate;
   }, [saveReadingProgress.mutate]);
+
+  // Seed persistedProgressRef once the item record loads so opening an already-started book
+  // does not trigger a redundant write.
+  useEffect(() => {
+    if (
+      item &&
+      item.last_opened_at !== null &&
+      item.page_count > 0 &&
+      (persistedProgressRef.current === null ||
+        persistedProgressRef.current.itemId !== item.id)
+    ) {
+      persistedProgressRef.current = {
+        itemId: item.id,
+        page: item.current_page,
+        pageCount: item.page_count,
+      };
+    }
+  }, [item]);
 
   useEffect(() => {
     if (!initialRestoreDoneRef.current) {
@@ -275,6 +346,7 @@ export function PdfReaderView({
         return `${range.start.page.objectNumber}:${range.start.index}-${range.end.page.objectNumber}:${range.end.index}`;
       },
       (rangeKey) => {
+        const seq = ++selectionSeqRef.current;
         if (!rangeKey) {
           setSelectionPrompt(null);
           return;
@@ -299,7 +371,7 @@ export function PdfReaderView({
         void sel
           .readText()
           .then((raw) => {
-            if (cancelled) return;
+            if (cancelled || selectionSeqRef.current !== seq) return;
             const normalized = raw.replace(/\s+/g, ' ').trim();
             setSelectionPrompt(
               normalized.length >= 2
@@ -308,7 +380,7 @@ export function PdfReaderView({
             );
           })
           .catch(() => {
-            if (!cancelled) {
+            if (!cancelled && selectionSeqRef.current === seq) {
               setSelectionPrompt(null);
             }
           });
@@ -317,6 +389,7 @@ export function PdfReaderView({
 
     return () => {
       cancelled = true;
+      selectionSeqRef.current += 1;
       unsubUiAdapter?.();
       unsubOpen();
       unwatchStage();
@@ -345,6 +418,19 @@ export function PdfReaderView({
   // Guarda el progreso de lectura en SQLite con debounce y flush al salir.
   useEffect(() => {
     if (!item || !isReadablePdf || !documentReady || numPages <= 0) return;
+
+    if (
+      item.last_opened_at !== null &&
+      item.page_count > 0 &&
+      (persistedProgressRef.current === null ||
+        persistedProgressRef.current.itemId !== item.id)
+    ) {
+      persistedProgressRef.current = {
+        itemId: item.id,
+        page: item.current_page,
+        pageCount: item.page_count,
+      };
+    }
 
     const needsImmediateSync =
       item.last_opened_at === null ||
@@ -398,7 +484,7 @@ export function PdfReaderView({
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
       flushNow();
-    }, 500);
+    }, PROGRESS_DEBOUNCE_MS);
 
     return () => {
       if (saveTimerRef.current !== null) {
@@ -466,6 +552,7 @@ export function PdfReaderView({
 
       if (event.key === 'Escape') {
         if (selectionPrompt) {
+          selectionSeqRef.current += 1;
           viewer?.tryGet('selection')?.clear();
           setSelectionPrompt(null);
           return;
@@ -497,7 +584,7 @@ export function PdfReaderView({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleClose, selectionPrompt, viewer]);
 
-  function showToastMessage(message: string) {
+  const showToastMessage = useCallback((message: string) => {
     setQuickToast(message);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -506,28 +593,61 @@ export function PdfReaderView({
       setQuickToast(null);
       toastTimerRef.current = null;
     }, 2400);
-  }
+  }, []);
 
-  async function paintEmbedPdfHighlight(color: HighlightColor) {
-    const annotation = viewer?.tryGet('annotation');
-    if (!annotation) {
-      viewer?.tryGet('selection')?.clear();
-      return;
-    }
-
-    try {
-      const result = await annotation.createFromSelection('highlight', {
-        clear: true,
-      });
-      const hexColor = HIGHLIGHT_HEX[color];
-      for (const created of result.annotations) {
-        await annotation.update(created.ref, { color: hexColor });
+  const paintEmbedPdfHighlight = useCallback(
+    async (color: HighlightColor) => {
+      const annotation = viewer?.tryGet('annotation');
+      if (!annotation) {
+        viewer?.tryGet('selection')?.clear();
+        return;
       }
-    } catch {
-      // Si el PDF restringe escritura de anotaciones, se conserva al menos el highlight en SQLite.
-      viewer?.tryGet('selection')?.clear();
-    }
-  }
+
+      try {
+        const result = await annotation.createFromSelection('highlight', {
+          clear: true,
+        });
+        const hexColor = HIGHLIGHT_HEX[color];
+        for (const created of result.annotations) {
+          await annotation.update(created.ref, { color: hexColor });
+        }
+      } catch {
+        // Si el PDF restringe escritura de anotaciones, se conserva al menos el highlight en SQLite.
+        viewer?.tryGet('selection')?.clear();
+      }
+    },
+    [viewer],
+  );
+
+  const handleDraftChange = useCallback(
+    (nextDraft: ReaderHighlightDraft | null) => {
+      const prev = composerDraftRef.current;
+      if (prev?.fromSelection && nextDraft === null) {
+        selectionSeqRef.current += 1;
+        viewer?.tryGet('selection')?.clear();
+      }
+      composerDraftRef.current = nextDraft;
+      setComposerDraft(nextDraft);
+    },
+    [viewer],
+  );
+
+  const handleHighlightCreated = useCallback(
+    async (color: HighlightColor, fromSelection: boolean) => {
+      if (fromSelection) {
+        await paintEmbedPdfHighlight(color);
+      }
+    },
+    [paintEmbedPdfHighlight],
+  );
+
+  const handleConsumeQuoteInsert = useCallback(() => {
+    setPendingNoteQuote(null);
+  }, []);
+
+  const handleCloseSidePanel = useCallback(() => {
+    setSidePanelTab(null);
+  }, []);
 
   async function handleQuickHighlight(
     quote: string,
@@ -535,8 +655,8 @@ export function PdfReaderView({
     color: HighlightColor,
   ) {
     if (!item) return;
+    selectionSeqRef.current += 1;
     setSelectionPrompt(null);
-    await paintEmbedPdfHighlight(color);
 
     try {
       await createHighlight.mutateAsync({
@@ -545,8 +665,10 @@ export function PdfReaderView({
         color,
         page_number: pageNumber,
       });
+      await paintEmbedPdfHighlight(color);
       showToastMessage('Subrayado guardado en Highlights');
     } catch (err) {
+      viewer?.tryGet('selection')?.clear();
       showToastMessage(
         err instanceof Error ? err.message : 'No se pudo guardar el subrayado.',
       );
@@ -558,17 +680,22 @@ export function PdfReaderView({
     pageNumber: number,
     color: HighlightColor,
   ) {
+    selectionSeqRef.current += 1;
     setSelectionPrompt(null);
-    void paintEmbedPdfHighlight(color);
-    setComposerDraft({
+    const nextDraft: ReaderHighlightDraft = {
+      id: createHighlightDraftId(),
       quote_text: quote,
       color,
       page_number: pageNumber,
-    });
+      fromSelection: true,
+    };
+    composerDraftRef.current = nextDraft;
+    setComposerDraft(nextDraft);
     setSidePanelTab('highlights');
   }
 
   function handleSendSelectionToNote(quote: string, pageNumber: number) {
+    selectionSeqRef.current += 1;
     viewer?.tryGet('selection')?.clear();
     setSelectionPrompt(null);
     setPendingNoteQuote({
@@ -712,14 +839,24 @@ export function PdfReaderView({
             variant={isFinished ? 'secondary' : 'outline'}
             size="xs"
             disabled={saveReadingProgress.isPending || totalPages === 0}
-            onClick={() =>
+            onClick={() => {
+              if (saveTimerRef.current !== null) {
+                window.clearTimeout(saveTimerRef.current);
+                saveTimerRef.current = null;
+              }
+              pendingProgressRef.current = null;
+              persistedProgressRef.current = {
+                itemId: item.id,
+                page: currentPage,
+                pageCount: totalPages,
+              };
               saveReadingProgress.mutate({
                 itemId: item.id,
                 currentPage,
                 pageCount: totalPages,
                 markFinished: !isFinished,
-              })
-            }
+              });
+            }}
             className={cn(
               isFinished
                 ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
@@ -827,16 +964,10 @@ export function PdfReaderView({
           </div>
         ) : pdfBytesState.bytes ? (
           <div className="relative min-w-0 flex-1 overflow-hidden">
-            <PDFViewer
+            <MemoizedPdfViewer
               src={pdfBytesState.bytes}
-              locale="es"
               theme={embedPdfTheme}
-              features={EMBEDPDF_FEATURES}
-              plugins={EMBEDPDF_PLUGINS}
-              warnBeforeLeaving={false}
               onReady={handleViewerReady}
-              className="block h-full w-full"
-              style={{ width: '100%', height: '100%' }}
             />
 
             {selectionPrompt ? (
@@ -915,6 +1046,7 @@ export function PdfReaderView({
                   type="button"
                   aria-label="Descartar selección"
                   onClick={() => {
+                    selectionSeqRef.current += 1;
                     viewer?.tryGet('selection')?.clear();
                     setSelectionPrompt(null);
                   }}
@@ -962,11 +1094,12 @@ export function PdfReaderView({
             highlights={highlights}
             notesCount={bookNotesCount}
             draft={composerDraft}
-            onDraftChange={setComposerDraft}
+            onDraftChange={handleDraftChange}
+            onHighlightCreated={handleHighlightCreated}
             onJumpToPage={goToPage}
             pendingQuoteInsert={pendingNoteQuote}
-            onConsumeQuoteInsert={() => setPendingNoteQuote(null)}
-            onClose={() => setSidePanelTab(null)}
+            onConsumeQuoteInsert={handleConsumeQuoteInsert}
+            onClose={handleCloseSidePanel}
           />
         ) : null}
       </div>
