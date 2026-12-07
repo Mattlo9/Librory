@@ -158,7 +158,7 @@ function renderInline(
       }
     } else if (token.startsWith('#')) {
       const prevChar = index > 0 ? (text[index - 1] ?? '') : '';
-      if (index === 0 || /\s/.test(prevChar)) {
+      if (index === 0 || WHITESPACE_CHAR_REGEX.test(prevChar)) {
         nodes.push(
           <span
             key={key}
@@ -184,8 +184,13 @@ function renderInline(
   return nodes;
 }
 
+const WHITESPACE_CHAR_REGEX = /\s/;
+const LINE_BREAK_REGEX = /\r?\n/;
 const CHECKLIST_REGEX = /^[-*]\s+\[([ xX])\]\s*(.*)$/;
 const HR_REGEX = /^(-{3,}|\*{3,}|_{3,})$/;
+const UNORDERED_LIST_PREFIX_REGEX = /^[-*]\s+/;
+const ORDERED_LIST_PREFIX_REGEX = /^\d+\.\s+/;
+const BLOCKQUOTE_PREFIX_REGEX = /^>\s?/;
 
 function isBlockStarter(candidate: string): boolean {
   return (
@@ -197,8 +202,8 @@ function isBlockStarter(candidate: string): boolean {
     candidate.startsWith('#### ') ||
     candidate.startsWith('>') ||
     HR_REGEX.test(candidate) ||
-    /^[-*]\s+/.test(candidate) ||
-    /^\d+\.\s+/.test(candidate)
+    UNORDERED_LIST_PREFIX_REGEX.test(candidate) ||
+    ORDERED_LIST_PREFIX_REGEX.test(candidate)
   );
 }
 
@@ -223,7 +228,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
     existingNoteTitles,
   };
 
-  const lines = content.split(/\r?\n/);
+  const lines = content.split(LINE_BREAK_REGEX);
   const blocks: ReactNode[] = [];
   let i = 0;
 
@@ -342,7 +347,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       const quoteLines: string[] = [];
       const start = i;
       while (i < lines.length && (lines[i] ?? '').trim().startsWith('>')) {
-        quoteLines.push((lines[i] ?? '').trim().replace(/^>\s?/, ''));
+        quoteLines.push((lines[i] ?? '').trim().replace(BLOCKQUOTE_PREFIX_REGEX, ''));
         i += 1;
       }
       blocks.push(
@@ -387,6 +392,13 @@ export const MarkdownPreview = memo(function MarkdownPreview({
                 type="checkbox"
                 checked={item.checked}
                 disabled={!onToggleChecklist}
+                aria-label={
+                  item.text
+                    ? `${item.checked ? 'Marcar como pendiente' : 'Marcar como completada'}: ${item.text}`
+                    : item.checked
+                      ? 'Tarea completada'
+                      : 'Tarea pendiente'
+                }
                 onChange={(e) =>
                   onToggleChecklist?.(item.lineIndex, e.target.checked)
                 }
@@ -406,15 +418,15 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       continue;
     }
 
-    if (/^[-*]\s+/.test(trimmedLine)) {
+    if (UNORDERED_LIST_PREFIX_REGEX.test(trimmedLine)) {
       const items: string[] = [];
       const start = i;
       while (i < lines.length) {
         const candidate = (lines[i] ?? '').trim();
-        if (!/^[-*]\s+/.test(candidate) || CHECKLIST_REGEX.test(candidate)) {
+        if (!UNORDERED_LIST_PREFIX_REGEX.test(candidate) || CHECKLIST_REGEX.test(candidate)) {
           break;
         }
-        items.push(candidate.replace(/^[-*]\s+/, ''));
+        items.push(candidate.replace(UNORDERED_LIST_PREFIX_REGEX, ''));
         i += 1;
       }
       blocks.push(
@@ -427,11 +439,11 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       continue;
     }
 
-    if (/^\d+\.\s+/.test(trimmedLine)) {
+    if (ORDERED_LIST_PREFIX_REGEX.test(trimmedLine)) {
       const items: string[] = [];
       const start = i;
-      while (i < lines.length && /^\d+\.\s+/.test((lines[i] ?? '').trim())) {
-        items.push((lines[i] ?? '').trim().replace(/^\d+\.\s+/, ''));
+      while (i < lines.length && ORDERED_LIST_PREFIX_REGEX.test((lines[i] ?? '').trim())) {
+        items.push((lines[i] ?? '').trim().replace(ORDERED_LIST_PREFIX_REGEX, ''));
         i += 1;
       }
       blocks.push(

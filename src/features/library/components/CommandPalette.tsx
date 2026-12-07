@@ -21,7 +21,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import {
   Command,
@@ -47,11 +47,12 @@ import {
   useSearchItemsFts,
   useSeedSampleLibrary,
 } from '@/features/library/hooks/useLibraryData';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { isItemReadableLocally } from '@/lib/highlights';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
 import { ITEM_TYPE_SINGULAR, normalizeForSearch } from '@/lib/text';
 import { useUiStore } from '@/store/uiStore';
-import type { ShelfWithCount, TagWithCount } from '@/types/domain';
+import type { ItemStatus, ShelfWithCount, TagWithCount } from '@/types/domain';
 
 interface CommandPaletteProps {
   shelves: ShelfWithCount[];
@@ -70,6 +71,9 @@ interface QuickActionItem {
   icon: ReactNode;
   run: () => void;
 }
+
+const MAX_MATCHED_RESULTS = 20;
+const FTS_DEBOUNCE_MS = 150;
 
 const ACTION_ICONS = {
   inbox: <Inbox className="size-4" />,
@@ -92,16 +96,15 @@ const ACTION_ICONS = {
   importFiles: <Upload className="size-4" />,
 } as const;
 
-export function CommandPalette({
+function CommandPaletteContent({
   shelves,
   tags,
   hasSample,
   onCreateShelf,
   onCreateTag,
   onImportFiles,
-}: CommandPaletteProps) {
-  const open = useUiStore((s) => s.commandPaletteOpen);
-  const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  onClose,
+}: CommandPaletteProps & { onClose: () => void }) {
   const activeSection = useUiStore((s) => s.activeSection);
   const navigate = useUiStore((s) => s.navigate);
   const activeStatusFilter = useUiStore((s) => s.activeStatusFilter);
@@ -116,9 +119,10 @@ export function CommandPalette({
 
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
+  const debouncedQuery = useDebouncedValue(query, FTS_DEBOUNCE_MS);
 
-  const searchQuery = useSearchItemsFts(deferredQuery, open);
-  const highlightsSearchQuery = useSearchHighlightsFts(deferredQuery, open);
+  const searchQuery = useSearchItemsFts(debouncedQuery, true);
+  const highlightsSearchQuery = useSearchHighlightsFts(debouncedQuery, true);
   const { mutateAsync: seedSampleAsync } = useSeedSampleLibrary();
   const { mutateAsync: clearSampleAsync } = useClearSampleLibrary();
 
@@ -136,21 +140,52 @@ export function CommandPalette({
     });
   }, [shelves]);
 
+  const indexedTags = useMemo(
+    () =>
+      tags.map((tag) => ({
+        tag,
+        normalizedName: normalizeForSearch(tag.name),
+      })),
+    [tags],
+  );
+
   const matchingShelves = useMemo(() => {
     if (!normalizedQuery) return indexedShelves.slice(0, 6);
-    return indexedShelves.filter((entry) =>
-      entry.normalizedBreadcrumb.includes(normalizedQuery),
-    );
+    const matches: typeof indexedShelves = [];
+    for (const entry of indexedShelves) {
+      if (entry.normalizedBreadcrumb.includes(normalizedQuery)) {
+        matches.push(entry);
+        if (matches.length >= MAX_MATCHED_RESULTS) break;
+      }
+    }
+    return matches;
   }, [indexedShelves, normalizedQuery]);
 
   const matchingTags = useMemo(() => {
-    if (!normalizedQuery) return tags.slice(0, 6);
-    return tags.filter((tag) =>
-      normalizeForSearch(tag.name).includes(normalizedQuery),
-    );
-  }, [normalizedQuery, tags]);
+    if (!normalizedQuery) return indexedTags.slice(0, 6);
+    const matches: typeof indexedTags = [];
+    for (const entry of indexedTags) {
+      if (entry.normalizedName.includes(normalizedQuery)) {
+        matches.push(entry);
+        if (matches.length >= MAX_MATCHED_RESULTS) break;
+      }
+    }
+    return matches;
+  }, [indexedTags, normalizedQuery]);
 
   const allQuickActions = useMemo<QuickActionItem[]>(() => {
+    const applyStatusFilter = (status: ItemStatus) => {
+      if (
+        activeSection === 'highlights' ||
+        activeSection === 'inbox' ||
+        activeSection === 'notes' ||
+        activeSection === 'stats'
+      ) {
+        navigate('all');
+      }
+      setActiveStatusFilter(status);
+    };
+
     const items: Array<{
       id: string;
       label: string;
@@ -286,64 +321,28 @@ export function CommandPalette({
         label: 'Filtrar estado: Leyendo',
         keywords: 'filtrar estado leyendo reading progreso',
         icon: ACTION_ICONS.statusFilter,
-        run: () => {
-          if (
-            activeSection === 'highlights' ||
-            activeSection === 'inbox' ||
-            activeSection === 'stats'
-          ) {
-            navigate('all');
-          }
-          setActiveStatusFilter('reading');
-        },
+        run: () => applyStatusFilter('reading'),
       },
       {
         id: 'status-filter-to-read',
         label: 'Filtrar estado: Por leer',
         keywords: 'filtrar estado por leer to read pendiente',
         icon: ACTION_ICONS.statusFilter,
-        run: () => {
-          if (
-            activeSection === 'highlights' ||
-            activeSection === 'inbox' ||
-            activeSection === 'stats'
-          ) {
-            navigate('all');
-          }
-          setActiveStatusFilter('to_read');
-        },
+        run: () => applyStatusFilter('to_read'),
       },
       {
         id: 'status-filter-finished',
         label: 'Filtrar estado: Terminado',
         keywords: 'filtrar estado terminado finished completado',
         icon: ACTION_ICONS.statusFilter,
-        run: () => {
-          if (
-            activeSection === 'highlights' ||
-            activeSection === 'inbox' ||
-            activeSection === 'stats'
-          ) {
-            navigate('all');
-          }
-          setActiveStatusFilter('finished');
-        },
+        run: () => applyStatusFilter('finished'),
       },
       {
         id: 'status-filter-reference',
         label: 'Filtrar estado: Referencia',
         keywords: 'filtrar estado referencia reference consulta',
         icon: ACTION_ICONS.statusFilter,
-        run: () => {
-          if (
-            activeSection === 'highlights' ||
-            activeSection === 'inbox' ||
-            activeSection === 'stats'
-          ) {
-            navigate('all');
-          }
-          setActiveStatusFilter('reference');
-        },
+        run: () => applyStatusFilter('reference'),
       },
       ...(activeStatusFilter !== 'all'
         ? [
@@ -363,7 +362,11 @@ export function CommandPalette({
             keywords: 'limpiar ejemplo sample demo borrar',
             icon: ACTION_ICONS.sample,
             run: () => {
-              void clearSampleAsync();
+              void clearSampleAsync().catch((err) => {
+                if (import.meta.env.DEV) {
+                  console.error('Error limpiando colección de ejemplo:', err);
+                }
+              });
             },
           }
         : {
@@ -372,7 +375,11 @@ export function CommandPalette({
             keywords: 'cargar ejemplo sample demo libros',
             icon: ACTION_ICONS.sample,
             run: () => {
-              void seedSampleAsync();
+              void seedSampleAsync().catch((err) => {
+                if (import.meta.env.DEV) {
+                  console.error('Error cargando colección de ejemplo:', err);
+                }
+              });
             },
           },
     ];
@@ -410,20 +417,17 @@ export function CommandPalette({
     );
   }, [allQuickActions, normalizedQuery]);
 
-  function handleOpenChange(nextOpen: boolean) {
-    setOpen(nextOpen);
-    if (!nextOpen) {
-      setQuery('');
-    }
-  }
-
   function runAndClose(action: () => void) {
-    handleOpenChange(false);
+    onClose();
     action();
   }
 
-  const ftsResults = searchQuery.data ?? [];
-  const highlightsFtsResults = highlightsSearchQuery.data ?? [];
+  const trimmedQuery = query.trim();
+  const trimmedDebounced = debouncedQuery.trim();
+  const isDebouncingFts = trimmedQuery !== trimmedDebounced;
+  const ftsResults = trimmedDebounced.length > 0 ? (searchQuery.data ?? []) : [];
+  const highlightsFtsResults =
+    trimmedDebounced.length > 0 ? (highlightsSearchQuery.data ?? []) : [];
   const hasAnyResults =
     ftsResults.length > 0 ||
     highlightsFtsResults.length > 0 ||
@@ -432,221 +436,238 @@ export function CommandPalette({
     quickActions.length > 0;
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        showCloseButton={false}
-        className="overflow-hidden border-border bg-popover p-0 sm:max-w-[600px]"
+    <DialogContent
+      showCloseButton={false}
+      className="overflow-hidden border-border bg-popover p-0 sm:max-w-[600px]"
+    >
+      <DialogHeader className="sr-only">
+        <DialogTitle>Paleta de comandos</DialogTitle>
+        <DialogDescription>
+          Busca libros y subrayados por texto completo FTS5, estanterías, etiquetas o acciones.
+        </DialogDescription>
+      </DialogHeader>
+
+      <Command
+        shouldFilter={false}
+        className="**:data-[slot=command-input-wrapper]:h-12 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-2 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2"
       >
-        <DialogHeader className="sr-only">
-          <DialogTitle>Paleta de comandos</DialogTitle>
-          <DialogDescription>
-            Busca libros y subrayados por texto completo FTS5, estanterías, etiquetas o acciones.
-          </DialogDescription>
-        </DialogHeader>
-
-        <Command
-          shouldFilter={false}
-          className="**:data-[slot=command-input-wrapper]:h-12 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-2 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2"
-        >
-          <div className="relative flex items-center">
-            <div className="w-full">
-              <CommandInput
-                autoFocus
-                maxLength={256}
-                value={query}
-                onValueChange={setQuery}
-                placeholder="Buscar títulos, autores, subrayados (FTS5), estanterías o comandos..."
-              />
-            </div>
-            <Kbd
-              aria-hidden="true"
-              className="pointer-events-none absolute right-3 border border-border bg-secondary px-1.5 font-mono text-[10px]"
-            >
-              ESC
-            </Kbd>
+        <div className="relative flex items-center">
+          <div className="w-full">
+            <CommandInput
+              autoFocus
+              maxLength={256}
+              value={query}
+              onValueChange={setQuery}
+              placeholder="Buscar títulos, autores, subrayados (FTS5), estanterías o comandos..."
+            />
           </div>
+          <Kbd
+            aria-hidden="true"
+            className="pointer-events-none absolute right-3 border border-border bg-secondary px-1.5 font-mono text-[10px]"
+          >
+            ESC
+          </Kbd>
+        </div>
 
-          <CommandList className="scrollbar-subtle max-h-[380px] p-1">
-            {!hasAnyResults &&
-            !searchQuery.isFetching &&
-            !highlightsSearchQuery.isFetching ? (
-              <CommandEmpty className="py-8 text-center text-xs text-muted-foreground">
-                Sin coincidencias para &ldquo;{query}&rdquo;.
-              </CommandEmpty>
-            ) : null}
+        <CommandList className="scrollbar-subtle max-h-[380px] p-1">
+          {!hasAnyResults &&
+          !isDebouncingFts &&
+          !searchQuery.isFetching &&
+          !highlightsSearchQuery.isFetching ? (
+            <CommandEmpty className="py-8 text-center text-xs text-muted-foreground">
+              Sin coincidencias para &ldquo;{query}&rdquo;.
+            </CommandEmpty>
+          ) : null}
 
-            {deferredQuery.trim().length > 0 ? (
-              <CommandGroup heading="Biblioteca (FTS5)">
-                {searchQuery.isFetching && ftsResults.length === 0 ? (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="px-3 py-2 text-xs text-muted-foreground"
-                  >
-                    Buscando en índice FTS5...
-                  </div>
-                ) : null}
-                {ftsResults.map(({ item }) => (
-                  <CommandItem
-                    key={item.id}
-                    value={`item:${item.id}`}
-                    onSelect={() =>
-                      runAndClose(() => setSelectedItemId(item.id))
-                    }
-                    className="cursor-pointer justify-between gap-3"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <BookOpen className="size-4 shrink-0 text-accent-brand" />
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-foreground">
-                          {item.title}
+          {trimmedQuery.length > 0 ? (
+            <CommandGroup heading="Biblioteca (FTS5)">
+              {(isDebouncingFts || searchQuery.isFetching) &&
+              ftsResults.length === 0 ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="px-3 py-2 text-xs text-muted-foreground"
+                >
+                  Buscando en índice FTS5...
+                </div>
+              ) : null}
+              {ftsResults.map(({ item }) => (
+                <CommandItem
+                  key={item.id}
+                  value={`item:${item.id}`}
+                  onSelect={() =>
+                    runAndClose(() => setSelectedItemId(item.id))
+                  }
+                  className="cursor-pointer justify-between gap-3"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <BookOpen className="size-4 shrink-0 text-accent-brand" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-foreground">
+                        {item.title}
+                      </p>
+                      {item.author ? (
+                        <p className="truncate font-serif text-xs italic text-muted-foreground">
+                          {item.author}
                         </p>
-                        {item.author ? (
-                          <p className="truncate font-serif text-xs italic text-muted-foreground">
-                            {item.author}
-                          </p>
-                        ) : null}
-                      </div>
+                      ) : null}
                     </div>
-                    <Badge
-                      variant="secondary"
-                      className="shrink-0 rounded-md font-mono text-[10px] font-normal"
+                  </div>
+                  <Badge
+                    variant="secondary"
+                    className="shrink-0 rounded-md font-mono text-[10px] font-normal"
+                  >
+                    {ITEM_TYPE_SINGULAR[item.type]}
+                  </Badge>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ) : null}
+
+          {trimmedDebounced.length > 0 && highlightsFtsResults.length > 0 ? (
+            <>
+              <CommandSeparator />
+              <CommandGroup heading="Subrayados (FTS5)">
+                {highlightsFtsResults.slice(0, 8).map((entry) => {
+                  const canReadLocally = isItemReadableLocally(
+                    entry.item_file_path,
+                    entry.item_file_format,
+                  );
+                  const unitLabel =
+                    entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
+                  return (
+                    <CommandItem
+                      key={entry.id}
+                      value={`highlight:${entry.id}`}
+                      onSelect={() =>
+                        runAndClose(() =>
+                          canReadLocally
+                            ? openReader(
+                                entry.item_id,
+                                entry.page_number ?? undefined,
+                              )
+                            : setSelectedItemId(entry.item_id),
+                        )
+                      }
+                      className="cursor-pointer justify-between gap-3"
                     >
-                      {ITEM_TYPE_SINGULAR[item.type]}
-                    </Badge>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ) : null}
-
-            {deferredQuery.trim().length > 0 && highlightsFtsResults.length > 0 ? (
-              <>
-                <CommandSeparator />
-                <CommandGroup heading="Subrayados (FTS5)">
-                  {highlightsFtsResults.slice(0, 8).map((entry) => {
-                    const canReadLocally = isItemReadableLocally(
-                      entry.item_file_path,
-                      entry.item_file_format,
-                    );
-                    const unitLabel =
-                      entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
-                    return (
-                      <CommandItem
-                        key={entry.id}
-                        value={`highlight:${entry.id}`}
-                        onSelect={() =>
-                          runAndClose(() =>
-                            canReadLocally
-                              ? openReader(
-                                  entry.item_id,
-                                  entry.page_number ?? undefined,
-                                )
-                              : setSelectedItemId(entry.item_id),
-                          )
-                        }
-                        className="cursor-pointer justify-between gap-3"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <Highlighter className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                          <div className="min-w-0">
-                            <p className="truncate font-serif text-[13px] text-foreground">
-                              &ldquo;{entry.quote_text}&rdquo;
-                            </p>
-                            <p className="truncate text-[11px] text-muted-foreground">
-                              {entry.item_title}
-                            </p>
-                          </div>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <Highlighter className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <div className="min-w-0">
+                          <p className="truncate font-serif text-[13px] text-foreground">
+                            &ldquo;{entry.quote_text}&rdquo;
+                          </p>
+                          <p className="truncate text-[11px] text-muted-foreground">
+                            {entry.item_title}
+                          </p>
                         </div>
-                        {entry.page_number ? (
-                          <Badge
-                            variant="outline"
-                            className="shrink-0 rounded-md font-mono text-[10px] font-normal tabular-nums text-muted-foreground"
-                          >
-                            {unitLabel} {entry.page_number}
-                          </Badge>
-                        ) : null}
-                      </CommandItem>
-                    );
-                  })}
-                </CommandGroup>
-              </>
-            ) : null}
+                      </div>
+                      {entry.page_number ? (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 rounded-md font-mono text-[10px] font-normal tabular-nums text-muted-foreground"
+                        >
+                          {unitLabel} {entry.page_number}
+                        </Badge>
+                      ) : null}
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            </>
+          ) : null}
 
-            {matchingShelves.length > 0 ? (
-              <CommandGroup heading="Estanterías">
-                {matchingShelves.map(({ shelf, breadcrumb }) => (
+          {matchingShelves.length > 0 ? (
+            <CommandGroup heading="Estanterías">
+              {matchingShelves.map(({ shelf, breadcrumb }) => (
+                <CommandItem
+                  key={shelf.id}
+                  value={`shelf:${shelf.id}`}
+                  onSelect={() =>
+                    runAndClose(() =>
+                      navigate({ kind: 'shelf', shelfId: shelf.id }),
+                    )
+                  }
+                  className="cursor-pointer justify-between"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <FolderTree className="size-4 shrink-0" />
+                    <span className="truncate">{breadcrumb}</span>
+                  </span>
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    {shelf.item_count}
+                  </span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ) : null}
+
+          {matchingTags.length > 0 ? (
+            <>
+              <CommandSeparator />
+              <CommandGroup heading="Etiquetas">
+                {matchingTags.map(({ tag }) => (
                   <CommandItem
-                    key={shelf.id}
-                    value={`shelf:${shelf.id}`}
+                    key={tag.id}
+                    value={`tag:${tag.id}`}
                     onSelect={() =>
-                      runAndClose(() =>
-                        navigate({ kind: 'shelf', shelfId: shelf.id }),
-                      )
+                      runAndClose(() => navigate({ kind: 'tag', tagId: tag.id }))
                     }
                     className="cursor-pointer justify-between"
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <FolderTree className="size-4 shrink-0" />
-                      <span className="truncate">{breadcrumb}</span>
+                    <span className="flex items-center gap-2">
+                      <Hash className="size-4" />
+                      <span>{tag.name}</span>
                     </span>
                     <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                      {shelf.item_count}
+                      {tag.item_count}
                     </span>
                   </CommandItem>
                 ))}
               </CommandGroup>
-            ) : null}
+            </>
+          ) : null}
 
-            {matchingTags.length > 0 ? (
-              <>
-                <CommandSeparator />
-                <CommandGroup heading="Etiquetas">
-                  {matchingTags.map((tag) => (
-                    <CommandItem
-                      key={tag.id}
-                      value={`tag:${tag.id}`}
-                      onSelect={() =>
-                        runAndClose(() => navigate({ kind: 'tag', tagId: tag.id }))
-                      }
-                      className="cursor-pointer justify-between"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Hash className="size-4" />
-                        <span>{tag.name}</span>
-                      </span>
-                      <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                        {tag.item_count}
-                      </span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              </>
-            ) : null}
-
-            {quickActions.length > 0 ? (
-              <>
-                <CommandSeparator />
-                <CommandGroup heading="Acciones">
-                  {quickActions.map((action) => (
-                    <CommandItem
-                      key={action.id}
-                      value={action.id}
-                      onSelect={() => runAndClose(action.run)}
-                      className="cursor-pointer"
-                    >
-                      {action.icon}
-                      <span>{action.label}</span>
-                      {action.shortcut ? (
-                        <CommandShortcut>{action.shortcut}</CommandShortcut>
-                      ) : null}
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              </>
-            ) : null}
-          </CommandList>
-        </Command>
-      </DialogContent>
-    </Dialog>
+          {quickActions.length > 0 ? (
+            <>
+              <CommandSeparator />
+              <CommandGroup heading="Acciones">
+                {quickActions.map((action) => (
+                  <CommandItem
+                    key={action.id}
+                    value={action.id}
+                    onSelect={() => runAndClose(action.run)}
+                    className="cursor-pointer"
+                  >
+                    {action.icon}
+                    <span>{action.label}</span>
+                    {action.shortcut ? (
+                      <CommandShortcut>{action.shortcut}</CommandShortcut>
+                    ) : null}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </>
+          ) : null}
+        </CommandList>
+      </Command>
+    </DialogContent>
   );
 }
+
+export const CommandPalette = memo(function CommandPalette(
+  props: CommandPaletteProps,
+) {
+  const open = useUiStore((s) => s.commandPaletteOpen);
+  const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
+
+  const handleClose = useCallback(() => {
+    setOpen(false);
+  }, [setOpen]);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      {open ? <CommandPaletteContent {...props} onClose={handleClose} /> : null}
+    </Dialog>
+  );
+});

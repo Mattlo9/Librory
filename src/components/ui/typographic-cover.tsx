@@ -68,7 +68,7 @@ export const TypographicCover = memo(function TypographicCover({
     return (
       <div
         className={cn(
-          'relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md bg-[#ebebf0] text-[#111114] ring-1 ring-inset ring-black/10',
+          '@container relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md bg-[#ebebf0] text-[#111114] ring-1 ring-inset ring-black/10',
           className,
         )}
         style={{ padding: compact ? 4 : STANDARD_PADDING }}
@@ -125,7 +125,7 @@ export const TypographicCover = memo(function TypographicCover({
     return (
       <div
         className={cn(
-          'relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md ring-1 ring-inset ring-white/10',
+          '@container relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md ring-1 ring-inset ring-white/10',
           className,
         )}
         style={{
@@ -175,7 +175,7 @@ export const TypographicCover = memo(function TypographicCover({
     return (
       <div
         className={cn(
-          'relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md bg-[#16161b] text-zinc-100 ring-1 ring-inset ring-white/10',
+          '@container relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md bg-[#16161b] text-zinc-100 ring-1 ring-inset ring-white/10',
           className,
         )}
         style={{ padding: compact ? 4 : STANDARD_PADDING }}
@@ -212,7 +212,7 @@ export const TypographicCover = memo(function TypographicCover({
     return (
       <div
         className={cn(
-          'relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md bg-[#131318] text-zinc-100 ring-1 ring-inset ring-white/10',
+          '@container relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md bg-[#131318] text-zinc-100 ring-1 ring-inset ring-white/10',
           className,
         )}
         style={{ padding: compact ? 4 : STANDARD_PADDING }}
@@ -248,7 +248,7 @@ export const TypographicCover = memo(function TypographicCover({
   return (
     <div
       className={cn(
-        'relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md ring-1 ring-inset ring-white/10',
+        '@container relative flex h-full w-full flex-col justify-between overflow-hidden rounded-md ring-1 ring-inset ring-white/10',
         className,
       )}
       style={{

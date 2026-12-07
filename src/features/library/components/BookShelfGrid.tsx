@@ -1,11 +1,16 @@
 import { ChevronRight } from 'lucide-react';
-import { memo, useMemo, type CSSProperties } from 'react';
+import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { BookCard } from '@/features/library/components/BookCard';
-import type { BookItemActions } from '@/features/library/components/BookItemMenu';
+import {
+  SharedBookContextMenu,
+  type BookContextMenuState,
+  type BookItemActions,
+} from '@/features/library/components/BookItemMenu';
 import {
   groupItemsByShelf,
   shouldGroupByShelf,
+  type ShelfGroup,
 } from '@/features/library/lib/libraryGrouping';
 import { useUiStore } from '@/store/uiStore';
 import type {
@@ -19,6 +24,7 @@ interface BookShelfGridProps {
   shelves: ShelfWithCount[];
   section: NavigationSection;
   groupByShelf: boolean;
+  precomputedGroups?: ShelfGroup[] | null;
   bookActions: BookItemActions;
   selectedIdsSet: ReadonlySet<string>;
   selectionActive: boolean;
@@ -30,6 +36,7 @@ export const BookShelfGrid = memo(function BookShelfGrid({
   shelves,
   section,
   groupByShelf,
+  precomputedGroups = null,
   bookActions,
   selectedIdsSet,
   selectionActive,
@@ -38,6 +45,18 @@ export const BookShelfGrid = memo(function BookShelfGrid({
   const coverSize = useUiStore((s) => s.coverSize);
   const coverFit = useUiStore((s) => s.coverFit);
   const isGrouped = shouldGroupByShelf(section, groupByShelf, shelves);
+  const [contextMenu, setContextMenu] = useState<BookContextMenuState | null>(null);
+
+  const handleOpenContextMenu = useCallback(
+    (item: LibraryItemWithRelations, x: number, y: number) => {
+      setContextMenu({ item, x, y });
+    },
+    [],
+  );
+
+  const handleCloseContextMenu = useCallback(() => {
+    setContextMenu(null);
+  }, []);
 
   const groups = useMemo(() => {
     if (!isGrouped) {
@@ -50,13 +69,16 @@ export const BookShelfGrid = memo(function BookShelfGrid({
         },
       ];
     }
+    if (precomputedGroups) {
+      return precomputedGroups;
+    }
     return groupItemsByShelf(items, shelves, section);
-  }, [isGrouped, items, shelves, section]);
+  }, [isGrouped, precomputedGroups, items, shelves, section]);
 
   const gridStyle = useMemo(
     () =>
       ({
-        '--cover-w': `${coverSize}px`,
+        '--cover-w': `var(--cover-w-live, ${coverSize}px)`,
         gridTemplateColumns: 'repeat(auto-fill, minmax(var(--cover-w), var(--cover-w)))',
       }) as CSSProperties,
     [coverSize],
@@ -124,11 +146,18 @@ export const BookShelfGrid = memo(function BookShelfGrid({
                 coverFit={coverFit}
                 selected={selectedIdsSet.has(item.id)}
                 selectionActive={selectionActive}
+                onOpenContextMenu={handleOpenContextMenu}
               />
             ))}
           </div>
         </section>
       ))}
+
+      <SharedBookContextMenu
+        state={contextMenu}
+        actions={bookActions}
+        onClose={handleCloseContextMenu}
+      />
     </div>
   );
 });

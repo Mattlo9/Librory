@@ -50,6 +50,12 @@ export function useGlobalShortcuts(
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (
+          event.defaultPrevented ||
+          document.querySelector('[role="dialog"], [role="alertdialog"]')
+        ) {
+          return;
+        }
         const state = useUiStore.getState();
         if (
           state.readerTarget === null &&
@@ -97,7 +103,8 @@ export function useGlobalShortcuts(
         event.key.toLowerCase() === 'i' &&
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
-        !event.altKey
+        !event.altKey &&
+        !isEditableElement(event.target)
       ) {
         if (useUiStore.getState().readerTarget !== null) {
           return;

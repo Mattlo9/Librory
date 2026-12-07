@@ -6,7 +6,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useUpdaterStore } from '@/store/updaterStore';
@@ -19,7 +19,9 @@ interface UpdateNoticeBannerProps {
  * Checks for app updates shortly after startup and shows a floating banner
  * when a new version is available, downloading, or encounters an error.
  */
-export function UpdateNoticeBanner({ tauriActive }: UpdateNoticeBannerProps) {
+export const UpdateNoticeBanner = memo(function UpdateNoticeBanner({
+  tauriActive,
+}: UpdateNoticeBannerProps) {
   const status = useUpdaterStore((s) => s.status);
   const availableVersion = useUpdaterStore((s) => s.availableVersion);
   const releaseNotes = useUpdaterStore((s) => s.releaseNotes);
@@ -58,7 +60,7 @@ export function UpdateNoticeBanner({ tauriActive }: UpdateNoticeBannerProps) {
     <div
       role="status"
       aria-live="polite"
-      className="fixed right-5 bottom-5 z-50 w-84 max-w-[calc(100vw-2.5rem)] rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2"
+      className="pointer-events-auto w-84 max-w-[calc(100vw-2.5rem)] rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2"
     >
       <div className="flex items-start gap-2.5">
         <div
@@ -72,7 +74,9 @@ export function UpdateNoticeBanner({ tauriActive }: UpdateNoticeBannerProps) {
           {isError ? (
             <AlertCircle className="size-3.5" />
           ) : isDownloading ? (
-            <Loader2 className="size-3.5 animate-spin" />
+            <span aria-hidden="true" className="inline-flex animate-spin">
+              <Loader2 className="size-3.5" />
+            </span>
           ) : (
             <Sparkles className="size-3.5" />
           )}
@@ -176,4 +180,4 @@ export function UpdateNoticeBanner({ tauriActive }: UpdateNoticeBannerProps) {
       </div>
     </div>
   );
-}
+});

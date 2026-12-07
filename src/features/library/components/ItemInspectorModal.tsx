@@ -10,7 +10,7 @@ import {
   Trash2,
   Type,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -87,14 +87,16 @@ function InspectorBody({
   tags,
   onClose,
   onOpenReader,
+  onPendingChange,
 }: {
   item: LibraryItemWithRelations;
   shelves: ShelfWithCount[];
   tags: TagWithCount[];
   onClose: () => void;
   onOpenReader: (itemId: string, page?: number) => void;
+  onPendingChange: (pending: boolean) => void;
 }) {
-  const assetUrl = useAssetUrl(item.cover_path, item.updated_at);
+  const assetUrl = useAssetUrl(item.cover_path);
   const updateItem = useUpdateItem();
   const deleteItem = useDeleteItem();
   const toggleFavorite = useToggleItemFavorite();
@@ -114,6 +116,8 @@ function InspectorBody({
   const [newTagName, setNewTagName] = useState('');
   const [tagError, setTagError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const savedTimerRef = useRef<number | null>(null);
@@ -124,6 +128,15 @@ function InspectorBody({
     item.page_count > 0 && item.current_page > 0
       ? Math.min(100, Math.round((item.current_page / item.page_count) * 100))
       : 0;
+
+  const isMutating = updateItem.isPending || deleteItem.isPending;
+
+  useEffect(() => {
+    onPendingChange(isMutating);
+    return () => {
+      onPendingChange(false);
+    };
+  }, [isMutating, onPendingChange]);
 
   useEffect(() => {
     return () => {
@@ -156,24 +169,29 @@ function InspectorBody({
     const trimmedTitle = title.trim();
     if (!trimmedTitle) return;
 
-    await updateItem.mutateAsync({
-      id: item.id,
-      patch: {
-        title: trimmedTitle,
-        author: author.trim(),
-        type,
-        status,
-        notes,
-      },
-    });
-    setSavedNotice(true);
-    if (savedTimerRef.current !== null) {
-      window.clearTimeout(savedTimerRef.current);
+    setSaveError(null);
+    try {
+      await updateItem.mutateAsync({
+        id: item.id,
+        patch: {
+          title: trimmedTitle,
+          author: author.trim(),
+          type,
+          status,
+          notes,
+        },
+      });
+      setSavedNotice(true);
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+      savedTimerRef.current = window.setTimeout(() => {
+        setSavedNotice(false);
+        savedTimerRef.current = null;
+      }, 1800);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     }
-    savedTimerRef.current = window.setTimeout(() => {
-      setSavedNotice(false);
-      savedTimerRef.current = null;
-    }, 1800);
   }
 
   async function handleQuickCreateTag() {
@@ -471,12 +489,22 @@ function InspectorBody({
           />
         </div>
 
+        {saveError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {saveError}
+          </p>
+        ) : null}
+
         <div className="flex items-center justify-between pt-1">
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => setConfirmDeleteOpen(true)}
+            disabled={isMutating}
+            onClick={() => {
+              setDeleteError(null);
+              setConfirmDeleteOpen(true);
+            }}
             className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
           >
             <Trash2 className="size-3.5" />
@@ -649,14 +677,25 @@ function InspectorBody({
 
       <ConfirmDialog
         open={confirmDeleteOpen}
-        onOpenChange={setConfirmDeleteOpen}
+        onOpenChange={(open) => {
+          if (!open && !deleteItem.isPending) {
+            setConfirmDeleteOpen(false);
+            setDeleteError(null);
+          }
+        }}
         title="Eliminar recurso"
         description={`Se eliminará "${item.title}" de la biblioteca local y del índice de búsqueda.`}
         isPending={deleteItem.isPending}
+        errorMessage={deleteError}
         onConfirm={async () => {
-          await deleteItem.mutateAsync(item.id);
-          setConfirmDeleteOpen(false);
-          onClose();
+          setDeleteError(null);
+          try {
+            await deleteItem.mutateAsync(item.id);
+            setConfirmDeleteOpen(false);
+            onClose();
+          } catch (err) {
+            setDeleteError(err instanceof Error ? err.message : String(err));
+          }
         }}
       />
     </div>
@@ -666,7 +705,7 @@ function InspectorBody({
 /**
  * Right-side slide-over inspector built on ShadcnSpace sheet-02 primitives.
  */
-export function ItemInspectorModal({
+export const ItemInspectorModal = memo(function ItemInspectorModal({
   itemId,
   shelves,
   tags,
@@ -674,16 +713,28 @@ export function ItemInspectorModal({
   onOpenReader,
 }: ItemInspectorModalProps) {
   const detailQuery = useItemDetail(itemId);
+  const [lastLoadedItem, setLastLoadedItem] =
+    useState<LibraryItemWithRelations | null>(null);
+  const [isPending, setIsPending] = useState(false);
+
+  useEffect(() => {
+    if (detailQuery.data) {
+      setLastLoadedItem(detailQuery.data);
+    }
+  }, [detailQuery.data]);
+
+  const activeItem = itemId ? detailQuery.data : lastLoadedItem;
 
   return (
     <Sheet
       open={Boolean(itemId)}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !isPending) onClose();
       }}
     >
       <SheetContent
         side="right"
+        showCloseButton={!isPending}
         className="w-full gap-0 border-l border-border bg-card p-0 sm:max-w-[460px]"
       >
         <ScrollArea className="h-full">
@@ -696,24 +747,25 @@ export function ItemInspectorModal({
             </SheetDescription>
           </SheetHeader>
 
-          {detailQuery.isLoading ? (
+          {itemId && detailQuery.isLoading ? (
             INSPECTOR_SKELETON
-          ) : detailQuery.data ? (
+          ) : activeItem ? (
             <InspectorBody
-              key={detailQuery.data.id}
-              item={detailQuery.data}
+              key={activeItem.id}
+              item={activeItem}
               shelves={shelves}
               tags={tags}
               onClose={onClose}
               onOpenReader={onOpenReader}
+              onPendingChange={setIsPending}
             />
-          ) : (
+          ) : itemId ? (
             <p className="px-5 py-10 text-center text-xs text-muted-foreground">
               No se encontró el recurso seleccionado.
             </p>
-          )}
+          ) : null}
         </ScrollArea>
       </SheetContent>
     </Sheet>
   );
-}
+});

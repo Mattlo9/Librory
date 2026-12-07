@@ -1,16 +1,23 @@
 import { FolderPlus, Library, Sparkles, Terminal, Upload } from 'lucide-react';
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Button } from '@/components/ui/button';
-import { UpdateNoticeBanner } from '@/components/UpdateNoticeBanner';
-import { PomodoroEngine } from '@/features/pomodoro/components/PomodoroEngine';
-import { PomodoroNoticeBanner } from '@/features/pomodoro/components/PomodoroNoticeBanner';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { Skeleton } from '@/components/ui/skeleton';
+import { UpdateNoticeBanner } from '@/components/UpdateNoticeBanner';
 import type { BookItemActions } from '@/features/library/components/BookItemMenu';
 import { BookShelfGrid } from '@/features/library/components/BookShelfGrid';
-import { BulkActionBar } from '@/features/library/components/BulkActionBar';
 import { ImportDropOverlay } from '@/features/library/components/ImportDropOverlay';
 import { ImportStatusBanner } from '@/features/library/components/ImportStatusBanner';
 import { LibraryHeader } from '@/features/library/components/LibraryHeader';
@@ -31,7 +38,13 @@ import {
   useTypeCounts,
   useUpdateItem,
 } from '@/features/library/hooks/useLibraryData';
-import { getSectionHeading } from '@/features/library/lib/libraryGrouping';
+import {
+  getSectionHeading,
+  groupItemsByShelf,
+  shouldGroupByShelf,
+} from '@/features/library/lib/libraryGrouping';
+import { PomodoroEngine } from '@/features/pomodoro/components/PomodoroEngine';
+import { PomodoroNoticeBanner } from '@/features/pomodoro/components/PomodoroNoticeBanner';
 import { Sidebar } from '@/features/shelves/components/Sidebar';
 import { useShelves, useTags } from '@/features/shelves/hooks/useShelvesAndTags';
 import { useThemeSync } from '@/hooks/useTheme';
@@ -65,6 +78,11 @@ const LazyBookListView = lazy(() =>
     default: m.BookListView,
   })),
 );
+const LazyBulkActionBar = lazy(() =>
+  import('@/features/library/components/BulkActionBar').then((m) => ({
+    default: m.BulkActionBar,
+  })),
+);
 const LazyShelfDialog = lazy(() =>
   import('@/features/shelves/components/ShelfDialog').then((m) => ({
     default: m.ShelfDialog,
@@ -94,6 +112,104 @@ const LazyNotesView = lazy(() =>
 function preloadCommandPalette(): void {
   void loadCommandPalette();
 }
+
+function useLatchedMount(active: boolean): boolean {
+  const [hasActivated, setHasActivated] = useState(active);
+
+  useEffect(() => {
+    if (active) {
+      setHasActivated(true);
+    }
+  }, [active]);
+
+  return active || hasActivated;
+}
+
+const ThemeSync = memo(function ThemeSync() {
+  useThemeSync();
+  return null;
+});
+
+function ConnectedSidebarProvider({ children }: { children: ReactNode }) {
+  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+  const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
+
+  return (
+    <SidebarProvider
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      className="h-screen overflow-hidden"
+    >
+      {children}
+    </SidebarProvider>
+  );
+}
+
+const CommandPaletteHost = memo(function CommandPaletteHost({
+  shelves,
+  tags,
+  hasSample,
+  onCreateShelf,
+  onCreateTag,
+  onImportFiles,
+}: {
+  shelves: ShelfWithCount[];
+  tags: TagWithCount[];
+  hasSample: boolean;
+  onCreateShelf: () => void;
+  onCreateTag: () => void;
+  onImportFiles: () => void;
+}) {
+  const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
+  const shouldMount = useLatchedMount(commandPaletteOpen);
+
+  if (!shouldMount) return null;
+
+  return (
+    <Suspense fallback={null}>
+      <LazyCommandPalette
+        shelves={shelves}
+        tags={tags}
+        hasSample={hasSample}
+        onCreateShelf={onCreateShelf}
+        onCreateTag={onCreateTag}
+        onImportFiles={onImportFiles}
+      />
+    </Suspense>
+  );
+});
+
+const ItemInspectorHost = memo(function ItemInspectorHost({
+  shelves,
+  tags,
+  onOpenReader,
+}: {
+  shelves: ShelfWithCount[];
+  tags: TagWithCount[];
+  onOpenReader: (itemId: string, page?: number) => void;
+}) {
+  const selectedItemId = useUiStore((s) => s.selectedItemId);
+  const setSelectedItemId = useUiStore((s) => s.setSelectedItemId);
+  const shouldMount = useLatchedMount(Boolean(selectedItemId));
+  const handleClose = useCallback(
+    () => setSelectedItemId(null),
+    [setSelectedItemId],
+  );
+
+  if (!shouldMount) return null;
+
+  return (
+    <Suspense fallback={null}>
+      <LazyItemInspectorModal
+        itemId={selectedItemId}
+        shelves={shelves}
+        tags={tags}
+        onClose={handleClose}
+        onOpenReader={onOpenReader}
+      />
+    </Suspense>
+  );
+});
 
 const READER_LOADING_SKELETON = (
   <div className="flex h-screen w-screen flex-col bg-background">
@@ -157,7 +273,6 @@ const LIBRARY_LOADING_SKELETON = (
 );
 
 export function App() {
-  useThemeSync();
   const tauriActive = useIsTauriRuntime();
 
   const activeSection = useUiStore((s) => s.activeSection);
@@ -169,10 +284,6 @@ export function App() {
   const viewMode = useUiStore((s) => s.viewMode);
   const sortBy = useUiStore((s) => s.sortBy);
   const groupByShelf = useUiStore((s) => s.groupByShelf);
-  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
-  const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
-  const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
-  const selectedItemId = useUiStore((s) => s.selectedItemId);
   const setSelectedItemId = useUiStore((s) => s.setSelectedItemId);
   const selectionMode = useUiStore((s) => s.selectionMode);
   const selectedItemIds = useUiStore((s) => s.selectedItemIds);
@@ -196,26 +307,13 @@ export function App() {
   }>({ open: false, editingTag: null });
   const [itemPendingDelete, setItemPendingDelete] =
     useState<LibraryItemWithRelations | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Latch mount state on first activation so overlays split out of initial load
-  // while keeping smooth close transitions after first open.
-  const [hasMountedPalette, setHasMountedPalette] = useState(false);
-  const [hasMountedInspector, setHasMountedInspector] = useState(false);
-  const [hasMountedShelfDialog, setHasMountedShelfDialog] = useState(false);
-  const [hasMountedTagDialog, setHasMountedTagDialog] = useState(false);
+  const shouldMountShelfDialog = useLatchedMount(shelfDialogState.open);
+  const shouldMountTagDialog = useLatchedMount(tagDialogState.open);
+  const shouldMountDeleteDialog = useLatchedMount(Boolean(itemPendingDelete));
 
-  if (commandPaletteOpen && !hasMountedPalette) {
-    setHasMountedPalette(true);
-  }
-  if (selectedItemId && !hasMountedInspector) {
-    setHasMountedInspector(true);
-  }
-  if (shelfDialogState.open && !hasMountedShelfDialog) {
-    setHasMountedShelfDialog(true);
-  }
-  if (tagDialogState.open && !hasMountedTagDialog) {
-    setHasMountedTagDialog(true);
-  }
+  const libraryQueriesEnabled = !readerTarget;
 
   const {
     isDraggingFiles,
@@ -225,12 +323,12 @@ export function App() {
     summary: importSummary,
     importFromDialog,
     dismissSummary,
-  } = useImportBooks(tauriActive);
+  } = useImportBooks(tauriActive && !readerTarget);
 
   const shelvesQuery = useShelves();
   const tagsQuery = useTags();
-  const navCountsQuery = useNavigationCounts();
-  const hasSampleQuery = useHasSampleItems();
+  const navCountsQuery = useNavigationCounts(libraryQueriesEnabled);
+  const hasSampleQuery = useHasSampleItems(libraryQueriesEnabled);
   const seedSample = useSeedSampleLibrary();
   const updateItem = useUpdateItem();
   const deleteItem = useDeleteItem();
@@ -249,11 +347,13 @@ export function App() {
     activeSection,
     shelves,
     activeStatusFilter,
+    libraryQueriesEnabled,
   );
   const statusCountsQuery = useStatusCounts(
     activeSection,
     shelves,
     activeTypeFilter,
+    libraryQueriesEnabled,
   );
   const itemsQuery = useLibraryItems(
     activeSection,
@@ -261,16 +361,45 @@ export function App() {
     activeTypeFilter,
     activeStatusFilter,
     sortBy,
+    libraryQueriesEnabled,
   );
 
   const typeCounts = typeCountsQuery.data ?? EMPTY_TYPE_COUNTS;
   const statusCounts = statusCountsQuery.data ?? EMPTY_STATUS_COUNTS;
   const items = itemsQuery.data ?? EMPTY_ITEMS;
 
-  const orderedItemIds = useMemo(
-    () => items.map((item) => item.id),
-    [items],
+  const isGroupedGrid =
+    viewMode === 'grid' &&
+    shouldGroupByShelf(activeSection, groupByShelf, shelves);
+
+  const shelfGroups = useMemo(
+    () =>
+      isGroupedGrid ? groupItemsByShelf(items, shelves, activeSection) : null,
+    [isGroupedGrid, items, shelves, activeSection],
   );
+
+  const orderedItemIds = useMemo(() => {
+    if (!shelfGroups) {
+      return items.map((item) => item.id);
+    }
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const group of shelfGroups) {
+      for (const item of group.items) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          ids.push(item.id);
+        }
+      }
+    }
+    return ids;
+  }, [items, shelfGroups]);
+
+  const orderedItemIdsRef = useRef(orderedItemIds);
+  useEffect(() => {
+    orderedItemIdsRef.current = orderedItemIds;
+  }, [orderedItemIds]);
+
   const selectedIdsSet = useMemo(
     () => new Set(selectedItemIds),
     [selectedItemIds],
@@ -282,8 +411,8 @@ export function App() {
   const selectionActive = selectionMode || selectedItems.length > 0;
 
   const handleSelectAllVisible = useCallback(() => {
-    selectAllItems(orderedItemIds);
-  }, [orderedItemIds, selectAllItems]);
+    selectAllItems(orderedItemIdsRef.current);
+  }, [selectAllItems]);
 
   useGlobalShortcuts(tauriActive, importFromDialog, handleSelectAllVisible);
   useEnsureStorageDirectories();
@@ -293,7 +422,11 @@ export function App() {
       onSelect: setSelectedItemId,
       onOpenReader: openReader,
       onOpenExternally: (item) => {
-        void openBookExternallyMutateAsync(item);
+        void openBookExternallyMutateAsync(item).catch((err) => {
+          if (import.meta.env.DEV) {
+            console.error('Error abriendo recurso externamente:', err);
+          }
+        });
       },
       onChangeStatus: (item, status) => {
         updateItemMutate({ id: item.id, patch: { status } });
@@ -305,11 +438,12 @@ export function App() {
         });
       },
       onRequestDelete: (item) => {
+        setDeleteError(null);
         setItemPendingDelete(item);
       },
       onToggleSelect: (id, shiftKey) => {
         if (shiftKey) {
-          selectItemRange(orderedItemIds, id);
+          selectItemRange(orderedItemIdsRef.current, id);
         } else {
           toggleItemSelection(id);
         }
@@ -318,7 +452,6 @@ export function App() {
     [
       openBookExternallyMutateAsync,
       openReader,
-      orderedItemIds,
       selectItemRange,
       setSelectedItemId,
       toggleItemFavoriteMutate,
@@ -361,10 +494,7 @@ export function App() {
     [navigate],
   );
 
-  const handleCloseInspector = useCallback(
-    () => setSelectedItemId(null),
-    [setSelectedItemId],
-  );
+  const handleGoToInbox = useCallback(() => navigate('inbox'), [navigate]);
 
   const handleShelfDialogOpenChange = useCallback((open: boolean) => {
     setShelfDialogState((prev) => ({ ...prev, open }));
@@ -374,15 +504,28 @@ export function App() {
     setTagDialogState((prev) => ({ ...prev, open }));
   }, []);
 
+  const handleBulkDeletedIds = useCallback(
+    (ids: string[]) => {
+      const currentSelected = useUiStore.getState().selectedItemId;
+      if (currentSelected && ids.includes(currentSelected)) {
+        setSelectedItemId(null);
+      }
+    },
+    [setSelectedItemId],
+  );
+
   if (!tauriActive) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background p-6">
-        <EmptyState
-          icon={<Terminal className="size-5" />}
-          title="Ejecuta Librory en el runtime de escritorio"
-          description="La base de datos SQLite local y el sistema de archivos requieren Tauri v2. Inicia la aplicación con 'bun run tauri dev'."
-        />
-      </div>
+      <>
+        <ThemeSync />
+        <div className="flex h-screen items-center justify-center bg-background p-6">
+          <EmptyState
+            icon={<Terminal className="size-5" />}
+            title="Ejecuta Librory en el runtime de escritorio"
+            description="La base de datos SQLite local y el sistema de archivos requieren Tauri v2. Inicia la aplicación con 'bun run tauri dev'."
+          />
+        </div>
+      </>
     );
   }
 
@@ -397,9 +540,20 @@ export function App() {
 
   return (
     <>
+      <ThemeSync />
       <PomodoroEngine />
-      <PomodoroNoticeBanner />
-      <UpdateNoticeBanner tauriActive={tauriActive} />
+      <div className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col-reverse items-end gap-2.5">
+        <PomodoroNoticeBanner />
+        <UpdateNoticeBanner tauriActive={tauriActive} />
+        <ImportStatusBanner
+          progress={importProgress}
+          summary={importSummary}
+          showGoToInbox={!readerTarget && activeSection !== 'inbox'}
+          onGoToInbox={handleGoToInbox}
+          onDismiss={dismissSummary}
+        />
+      </div>
+
       {readerTarget ? (
         <div className="h-screen w-screen overflow-hidden bg-background">
           <Suspense fallback={READER_LOADING_SKELETON}>
@@ -412,11 +566,7 @@ export function App() {
           </Suspense>
         </div>
       ) : (
-        <SidebarProvider
-          open={sidebarOpen}
-          onOpenChange={setSidebarOpen}
-          className="h-screen overflow-hidden"
-        >
+        <ConnectedSidebarProvider>
           <Sidebar
             navCounts={navCounts}
             shelves={shelves}
@@ -572,6 +722,7 @@ export function App() {
                   shelves={shelves}
                   section={activeSection}
                   groupByShelf={groupByShelf}
+                  precomputedGroups={shelfGroups}
                   bookActions={bookActions}
                   selectedIdsSet={selectedIdsSet}
                   selectionActive={selectionActive}
@@ -593,43 +744,28 @@ export function App() {
           </SidebarInset>
 
           <ImportDropOverlay visible={isDraggingFiles} fileCount={draggedCount} />
-          <ImportStatusBanner
-            progress={importProgress}
-            summary={importSummary}
-            showGoToInbox={activeSection !== 'inbox'}
-            onGoToInbox={() => navigate('inbox')}
-            onDismiss={dismissSummary}
-          />
-          {!isSecondaryView ? (
-            <BulkActionBar
-              selectedItems={selectedItems}
-              totalVisibleCount={items.length}
-              shelves={shelves}
-              onSelectAll={handleSelectAllVisible}
-              onClear={clearSelection}
-              onDeletedIds={(ids) => {
-                if (selectedItemId && ids.includes(selectedItemId)) {
-                  setSelectedItemId(null);
-                }
-              }}
-            />
+          {!isSecondaryView && selectedItems.length > 0 ? (
+            <Suspense fallback={null}>
+              <LazyBulkActionBar
+                selectedItems={selectedItems}
+                totalVisibleCount={items.length}
+                shelves={shelves}
+                onSelectAll={handleSelectAllVisible}
+                onClear={clearSelection}
+                onDeletedIds={handleBulkDeletedIds}
+              />
+            </Suspense>
           ) : null}
-        </SidebarProvider>
+        </ConnectedSidebarProvider>
       )}
 
-      {hasMountedInspector ? (
-        <Suspense fallback={null}>
-          <LazyItemInspectorModal
-            itemId={selectedItemId}
-            shelves={shelves}
-            tags={tags}
-            onClose={handleCloseInspector}
-            onOpenReader={openReader}
-          />
-        </Suspense>
-      ) : null}
+      <ItemInspectorHost
+        shelves={shelves}
+        tags={tags}
+        onOpenReader={openReader}
+      />
 
-      {hasMountedShelfDialog ? (
+      {shouldMountShelfDialog ? (
         <Suspense fallback={null}>
           <LazyShelfDialog
             open={shelfDialogState.open}
@@ -641,7 +777,7 @@ export function App() {
         </Suspense>
       ) : null}
 
-      {hasMountedTagDialog ? (
+      {shouldMountTagDialog ? (
         <Suspense fallback={null}>
           <LazyTagDialog
             open={tagDialogState.open}
@@ -651,43 +787,48 @@ export function App() {
         </Suspense>
       ) : null}
 
-      {hasMountedPalette ? (
-        <Suspense fallback={null}>
-          <LazyCommandPalette
-            shelves={shelves}
-            tags={tags}
-            hasSample={Boolean(hasSampleQuery.data)}
-            onCreateShelf={handleCreateShelf}
-            onCreateTag={handleCreateTag}
-            onImportFiles={importFromDialog}
-          />
-        </Suspense>
-      ) : null}
-
-      <ConfirmDialog
-        open={Boolean(itemPendingDelete)}
-        onOpenChange={(open) => {
-          if (!open && !deleteItem.isPending) {
-            setItemPendingDelete(null);
-          }
-        }}
-        title="Eliminar recurso"
-        description={
-          itemPendingDelete
-            ? `Se eliminará "${itemPendingDelete.title}" de la biblioteca local y del índice de búsqueda.`
-            : ''
-        }
-        isPending={deleteItem.isPending}
-        onConfirm={async () => {
-          if (!itemPendingDelete) return;
-          const deletedId = itemPendingDelete.id;
-          await deleteItem.mutateAsync(deletedId);
-          setItemPendingDelete(null);
-          if (selectedItemId === deletedId) {
-            setSelectedItemId(null);
-          }
-        }}
+      <CommandPaletteHost
+        shelves={shelves}
+        tags={tags}
+        hasSample={Boolean(hasSampleQuery.data)}
+        onCreateShelf={handleCreateShelf}
+        onCreateTag={handleCreateTag}
+        onImportFiles={importFromDialog}
       />
+
+      {shouldMountDeleteDialog ? (
+        <ConfirmDialog
+          open={Boolean(itemPendingDelete)}
+          onOpenChange={(open) => {
+            if (!open && !deleteItem.isPending) {
+              setItemPendingDelete(null);
+              setDeleteError(null);
+            }
+          }}
+          title="Eliminar recurso"
+          description={
+            itemPendingDelete
+              ? `Se eliminará "${itemPendingDelete.title}" de la biblioteca local y del índice de búsqueda.`
+              : ''
+          }
+          isPending={deleteItem.isPending}
+          errorMessage={deleteError}
+          onConfirm={async () => {
+            if (!itemPendingDelete) return;
+            setDeleteError(null);
+            const deletedId = itemPendingDelete.id;
+            try {
+              await deleteItem.mutateAsync(deletedId);
+              setItemPendingDelete(null);
+              if (useUiStore.getState().selectedItemId === deletedId) {
+                setSelectedItemId(null);
+              }
+            } catch (err) {
+              setDeleteError(err instanceof Error ? err.message : String(err));
+            }
+          }}
+        />
+      ) : null}
     </>
   );
 }

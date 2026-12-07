@@ -6,7 +6,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -43,7 +43,7 @@ interface BulkActionBarProps {
   onDeletedIds: (ids: string[]) => void;
 }
 
-export function BulkActionBar({
+export const BulkActionBar = memo(function BulkActionBar({
   selectedItems,
   totalVisibleCount,
   shelves,
@@ -58,10 +58,19 @@ export function BulkActionBar({
   const regenerateCover = useRegenerateItemCover();
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [regenProgress, setRegenProgress] = useState<{
     current: number;
     total: number;
   } | null>(null);
+  const abortedRef = useRef(false);
+
+  useEffect(() => {
+    abortedRef.current = false;
+    return () => {
+      abortedRef.current = true;
+    };
+  }, []);
 
   const selectedIds = useMemo(
     () => selectedItems.map((item) => item.id),
@@ -72,19 +81,30 @@ export function BulkActionBar({
     [selectedItems],
   );
 
-  const shelfOptions = useMemo(() => {
+  const shelfEntries = useMemo(() => {
     const shelfById = new Map(shelves.map((shelf) => [shelf.id, shelf]));
-    return shelves.map((shelf) => {
-      const allInShelf =
-        selectedItems.length > 0 &&
-        selectedItems.every((item) => item.shelf_ids.includes(shelf.id));
-      return {
-        shelf,
-        label: getShelfBreadcrumb(shelf.id, shelfById).join(' / '),
-        allInShelf,
-      };
-    });
-  }, [selectedItems, shelves]);
+    return shelves.map((shelf) => ({
+      shelf,
+      label: getShelfBreadcrumb(shelf.id, shelfById).join(' / '),
+    }));
+  }, [shelves]);
+
+  const shelfOptions = useMemo(() => {
+    const countsByShelfId = new Map<string, number>();
+    for (const item of selectedItems) {
+      for (const shelfId of item.shelf_ids) {
+        countsByShelfId.set(shelfId, (countsByShelfId.get(shelfId) ?? 0) + 1);
+      }
+    }
+    const totalSelected = selectedItems.length;
+    return shelfEntries.map(({ shelf, label }) => ({
+      shelf,
+      label,
+      allInShelf:
+        totalSelected > 0 &&
+        (countsByShelfId.get(shelf.id) ?? 0) === totalSelected,
+    }));
+  }, [selectedItems, shelfEntries]);
 
   const isBusy =
     bulkUpdateStatus.isPending ||
@@ -95,11 +115,13 @@ export function BulkActionBar({
 
   async function handleBulkRegenerateCovers() {
     if (regeneratableItems.length === 0 || regenProgress !== null) return;
-    const total = regeneratableItems.length;
+    const targets = regeneratableItems;
+    const total = targets.length;
     setRegenProgress({ current: 0, total });
     try {
       for (let i = 0; i < total; i += 1) {
-        const entry = regeneratableItems[i];
+        if (abortedRef.current) break;
+        const entry = targets[i];
         if (!entry) continue;
         setRegenProgress({ current: i + 1, total });
         try {
@@ -109,7 +131,9 @@ export function BulkActionBar({
         }
       }
     } finally {
-      setRegenProgress(null);
+      if (!abortedRef.current) {
+        setRegenProgress(null);
+      }
     }
   }
 
@@ -170,10 +194,16 @@ export function BulkActionBar({
                 key={status}
                 className="text-xs"
                 onSelect={() =>
-                  void bulkUpdateStatus.mutateAsync({
-                    ids: selectedIds,
-                    status,
-                  })
+                  void bulkUpdateStatus
+                    .mutateAsync({
+                      ids: selectedIds,
+                      status,
+                    })
+                    .catch((err) => {
+                      if (import.meta.env.DEV) {
+                        console.error('Error actualizando estado en lote:', err);
+                      }
+                    })
                 }
               >
                 {ITEM_STATUS_LABELS[status]}
@@ -215,15 +245,27 @@ export function BulkActionBar({
                   className="justify-between gap-2 text-xs"
                   onSelect={() => {
                     if (allInShelf) {
-                      void bulkRemoveShelf.mutateAsync({
-                        itemIds: selectedIds,
-                        shelfId: shelf.id,
-                      });
+                      void bulkRemoveShelf
+                        .mutateAsync({
+                          itemIds: selectedIds,
+                          shelfId: shelf.id,
+                        })
+                        .catch((err) => {
+                          if (import.meta.env.DEV) {
+                            console.error('Error quitando estantería en lote:', err);
+                          }
+                        });
                     } else {
-                      void bulkAssignShelf.mutateAsync({
-                        itemIds: selectedIds,
-                        shelfId: shelf.id,
-                      });
+                      void bulkAssignShelf
+                        .mutateAsync({
+                          itemIds: selectedIds,
+                          shelfId: shelf.id,
+                        })
+                        .catch((err) => {
+                          if (import.meta.env.DEV) {
+                            console.error('Error asignando estantería en lote:', err);
+                          }
+                        });
                     }
                   }}
                 >
@@ -261,7 +303,10 @@ export function BulkActionBar({
           variant="destructive"
           size="xs"
           disabled={isBusy}
-          onClick={() => setConfirmDeleteOpen(true)}
+          onClick={() => {
+            setDeleteError(null);
+            setConfirmDeleteOpen(true);
+          }}
           className="gap-1.5"
         >
           <Trash2 className="size-3.5" />
@@ -287,6 +332,7 @@ export function BulkActionBar({
         onOpenChange={(open) => {
           if (!open && !bulkDelete.isPending) {
             setConfirmDeleteOpen(false);
+            setDeleteError(null);
           }
         }}
         title={`Eliminar ${selectedItems.length} ${
@@ -298,13 +344,19 @@ export function BulkActionBar({
             : 'recursos seleccionados'
         } de la biblioteca local y del índice de búsqueda.`}
         isPending={bulkDelete.isPending}
+        errorMessage={deleteError}
         onConfirm={async () => {
-          await bulkDelete.mutateAsync(selectedIds);
-          onDeletedIds(selectedIds);
-          setConfirmDeleteOpen(false);
-          onClear();
+          setDeleteError(null);
+          try {
+            await bulkDelete.mutateAsync(selectedIds);
+            onDeletedIds(selectedIds);
+            setConfirmDeleteOpen(false);
+            onClear();
+          } catch (err) {
+            setDeleteError(err instanceof Error ? err.message : String(err));
+          }
         }}
       />
     </>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { memo, useMemo, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -29,15 +29,23 @@ interface ShelfDialogProps {
   initialParentId?: string | null;
 }
 
+interface ShelfDialogFormProps extends Omit<ShelfDialogProps, 'open'> {
+  isPending: boolean;
+  onSubmitShelf: (payload: {
+    name: string;
+    category: ShelfCategory;
+    parentId: string | null;
+  }) => Promise<void>;
+}
+
 function ShelfDialogForm({
   onOpenChange,
   shelves,
   editingShelf,
   initialParentId,
-}: Omit<ShelfDialogProps, 'open'>) {
-  const createShelf = useCreateShelf();
-  const updateShelf = useUpdateShelf();
-
+  isPending,
+  onSubmitShelf,
+}: ShelfDialogFormProps) {
   const [name, setName] = useState(editingShelf?.name ?? '');
   const [category, setCategory] = useState<ShelfCategory>(
     editingShelf?.category ?? 'custom',
@@ -48,7 +56,6 @@ function ShelfDialogForm({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isEditing = Boolean(editingShelf);
-  const isPending = createShelf.isPending || updateShelf.isPending;
 
   const availableParentOptions = useMemo(() => {
     const blockedIds = editingShelf
@@ -74,22 +81,11 @@ function ShelfDialogForm({
 
     setErrorMsg(null);
     try {
-      if (editingShelf) {
-        await updateShelf.mutateAsync({
-          id: editingShelf.id,
-          patch: {
-            name: trimmed,
-            category,
-            parent_id: parentId || null,
-          },
-        });
-      } else {
-        await createShelf.mutateAsync({
-          name: trimmed,
-          category,
-          parent_id: parentId || null,
-        });
-      }
+      await onSubmitShelf({
+        name: trimmed,
+        category,
+        parentId: parentId || null,
+      });
       onOpenChange(false);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error));
@@ -177,6 +173,7 @@ function ShelfDialogForm({
           type="button"
           variant="outline"
           size="sm"
+          disabled={isPending}
           onClick={() => onOpenChange(false)}
         >
           Cancelar
@@ -193,16 +190,48 @@ function ShelfDialogForm({
   );
 }
 
-export function ShelfDialog({
+export const ShelfDialog = memo(function ShelfDialog({
   open,
   onOpenChange,
   shelves,
   editingShelf = null,
   initialParentId = null,
 }: ShelfDialogProps) {
+  const createShelf = useCreateShelf();
+  const updateShelf = useUpdateShelf();
+  const isPending = createShelf.isPending || updateShelf.isPending;
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && isPending) return;
+    onOpenChange(nextOpen);
+  };
+
+  async function handleSubmitShelf(payload: {
+    name: string;
+    category: ShelfCategory;
+    parentId: string | null;
+  }) {
+    if (editingShelf) {
+      await updateShelf.mutateAsync({
+        id: editingShelf.id,
+        patch: {
+          name: payload.name,
+          category: payload.category,
+          parent_id: payload.parentId,
+        },
+      });
+    } else {
+      await createShelf.mutateAsync({
+        name: payload.name,
+        category: payload.category,
+        parent_id: payload.parentId,
+      });
+    }
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[460px]">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="sm:max-w-[460px]" showCloseButton={!isPending}>
         <DialogHeader>
           <DialogTitle className="tracking-tight">
             {editingShelf ? 'Editar estantería' : 'Nueva estantería'}
@@ -211,16 +240,16 @@ export function ShelfDialog({
             Organiza tus recursos en jerarquías sin duplicar archivos físicos.
           </DialogDescription>
         </DialogHeader>
-        {open ? (
-          <ShelfDialogForm
-            key={`${editingShelf?.id ?? 'new'}:${initialParentId ?? 'root'}`}
-            onOpenChange={onOpenChange}
-            shelves={shelves}
-            editingShelf={editingShelf}
-            initialParentId={initialParentId}
-          />
-        ) : null}
+        <ShelfDialogForm
+          key={`${editingShelf?.id ?? 'new'}:${initialParentId ?? 'root'}`}
+          onOpenChange={handleOpenChange}
+          shelves={shelves}
+          editingShelf={editingShelf}
+          initialParentId={initialParentId}
+          isPending={isPending}
+          onSubmitShelf={handleSubmitShelf}
+        />
       </DialogContent>
     </Dialog>
   );
-}
+});
