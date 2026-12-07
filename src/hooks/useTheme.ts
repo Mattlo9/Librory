@@ -42,15 +42,24 @@ function subscribeSystemTheme(callback: () => void): () => void {
   return () => media.removeListener(callback);
 }
 
+function noopSubscribe(): () => void {
+  return () => {};
+}
+
+function getDarkSnapshot(): ResolvedTheme {
+  return 'dark';
+}
+
 /** Reactively resolves the active theme, updating when preference or OS scheme changes. */
 export function useResolvedTheme(): ResolvedTheme {
   const preference = useUiStore((s) => s.theme);
+  const isSystem = preference === 'system';
   const systemTheme = useSyncExternalStore(
-    subscribeSystemTheme,
-    getSystemTheme,
-    () => 'dark' as const,
+    isSystem ? subscribeSystemTheme : noopSubscribe,
+    isSystem ? getSystemTheme : getDarkSnapshot,
+    getDarkSnapshot,
   );
-  return preference === 'system' ? systemTheme : preference;
+  return isSystem ? systemTheme : preference;
 }
 
 /** Keeps the document root theme attributes synchronized with store & OS changes. */

@@ -56,7 +56,7 @@ import {
   useDeleteShelf,
   useDeleteTag,
 } from '@/features/shelves/hooks/useShelvesAndTags';
-import { buildShelfTree } from '@/lib/shelfTree';
+import { buildShelfTree, collectDescendantShelfIds } from '@/lib/shelfTree';
 import { cn } from '@/lib/utils';
 import { isSameNavigationSection, useUiStore } from '@/store/uiStore';
 import { useUpdaterStore } from '@/store/updaterStore';
@@ -267,6 +267,83 @@ const ShelfTreeItem = memo(function ShelfTreeItem({
   );
 });
 
+interface TagNavItemProps {
+  tag: TagWithCount;
+  onSelect: (tagId: string) => void;
+  onEdit: (tag: TagWithCount) => void;
+  onRequestDelete: (tag: TagWithCount) => void;
+}
+
+const TagNavItem = memo(function TagNavItem({
+  tag,
+  onSelect,
+  onEdit,
+  onRequestDelete,
+}: TagNavItemProps) {
+  const isActive = useUiStore((s) =>
+    isSameNavigationSection(s.activeSection, {
+      kind: 'tag',
+      tagId: tag.id,
+    }),
+  );
+
+  return (
+    <SidebarMenuItem className="group/menu-item">
+      <SidebarMenuButton
+        size="sm"
+        isActive={isActive}
+        aria-current={isActive ? 'page' : undefined}
+        onClick={() => onSelect(tag.id)}
+        className={cn(
+          'h-7 px-2 text-[12.5px]',
+          isActive
+            ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
+            : 'text-sidebar-foreground/80',
+        )}
+      >
+        <Hash className="size-3.5 text-muted-foreground" />
+        {tag.color ? (
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full"
+            style={{ backgroundColor: tag.color }}
+          />
+        ) : null}
+        <span className="truncate">{tag.name}</span>
+      </SidebarMenuButton>
+
+      <SidebarMenuBadge className="font-mono text-[11px] font-normal text-muted-foreground transition-opacity group-hover/menu-item:opacity-0 group-focus-within/menu-item:opacity-0">
+        {tag.item_count}
+      </SidebarMenuBadge>
+
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <SidebarMenuAction
+            showOnHover
+            aria-label={`Opciones de etiqueta ${tag.name}`}
+          >
+            <MoreHorizontal className="size-3.5" />
+          </SidebarMenuAction>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => onEdit(tag)}>
+            <Pencil className="size-3.5" />
+            Editar
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => onRequestDelete(tag)}
+          >
+            <Trash2 className="size-3.5" />
+            Eliminar
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SidebarMenuItem>
+  );
+});
+
 export const Sidebar = memo(function Sidebar({
   navCounts,
   shelves,
@@ -287,7 +364,9 @@ export const Sidebar = memo(function Sidebar({
   const deleteTag = useDeleteTag();
 
   const [shelfToDelete, setShelfToDelete] = useState<ShelfWithCount | null>(null);
+  const [shelfDeleteError, setShelfDeleteError] = useState<string | null>(null);
   const [tagToDelete, setTagToDelete] = useState<TagWithCount | null>(null);
+  const [tagDeleteError, setTagDeleteError] = useState<string | null>(null);
 
   const shelfTree = useMemo(() => buildShelfTree(shelves), [shelves]);
 
@@ -308,6 +387,18 @@ export const Sidebar = memo(function Sidebar({
     (shelfId: string) => navigate({ kind: 'shelf', shelfId }),
     [navigate],
   );
+  const handleSelectTag = useCallback(
+    (tagId: string) => navigate({ kind: 'tag', tagId }),
+    [navigate],
+  );
+  const handleRequestDeleteShelf = useCallback((shelf: ShelfWithCount) => {
+    setShelfDeleteError(null);
+    setShelfToDelete(shelf);
+  }, []);
+  const handleRequestDeleteTag = useCallback((tag: TagWithCount) => {
+    setTagDeleteError(null);
+    setTagToDelete(tag);
+  }, []);
 
   return (
     <>
@@ -446,69 +537,15 @@ export const Sidebar = memo(function Sidebar({
                         </p>
                       ) : (
                         <SidebarMenu className="gap-0.5">
-                          {tags.map((tag) => {
-                            const isActive = isSameNavigationSection(
-                              activeSection,
-                              { kind: 'tag', tagId: tag.id },
-                            );
-                            return (
-                              <SidebarMenuItem key={tag.id} className="group/menu-item">
-                                <SidebarMenuButton
-                                  size="sm"
-                                  isActive={isActive}
-                                  aria-current={isActive ? 'page' : undefined}
-                                  onClick={() =>
-                                    navigate({ kind: 'tag', tagId: tag.id })
-                                  }
-                                  className={cn(
-                                    'h-7 px-2 text-[12.5px]',
-                                    isActive
-                                      ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-                                      : 'text-sidebar-foreground/80',
-                                  )}
-                                >
-                                  <Hash className="size-3.5 text-muted-foreground" />
-                                  {tag.color ? (
-                                    <span
-                                      aria-hidden="true"
-                                      className="size-1.5 shrink-0 rounded-full"
-                                      style={{ backgroundColor: tag.color }}
-                                    />
-                                  ) : null}
-                                  <span className="truncate">{tag.name}</span>
-                                </SidebarMenuButton>
-
-                                <SidebarMenuBadge className="font-mono text-[11px] font-normal text-muted-foreground transition-opacity group-hover/menu-item:opacity-0 group-focus-within/menu-item:opacity-0">
-                                  {tag.item_count}
-                                </SidebarMenuBadge>
-
-                                <DropdownMenu>
-                                  <DropdownMenuTrigger asChild>
-                                    <SidebarMenuAction
-                                      showOnHover
-                                      aria-label={`Opciones de etiqueta ${tag.name}`}
-                                    >
-                                      <MoreHorizontal className="size-3.5" />
-                                    </SidebarMenuAction>
-                                  </DropdownMenuTrigger>
-                                  <DropdownMenuContent align="end">
-                                    <DropdownMenuItem onSelect={() => onEditTag(tag)}>
-                                      <Pencil className="size-3.5" />
-                                      Editar
-                                    </DropdownMenuItem>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem
-                                      variant="destructive"
-                                      onSelect={() => setTagToDelete(tag)}
-                                    >
-                                      <Trash2 className="size-3.5" />
-                                      Eliminar
-                                    </DropdownMenuItem>
-                                  </DropdownMenuContent>
-                                </DropdownMenu>
-                              </SidebarMenuItem>
-                            );
-                          })}
+                          {tags.map((tag) => (
+                            <TagNavItem
+                              key={tag.id}
+                              tag={tag}
+                              onSelect={handleSelectTag}
+                              onEdit={onEditTag}
+                              onRequestDelete={handleRequestDeleteTag}
+                            />
+                          ))}
                         </SidebarMenu>
                       )}
                     </SidebarGroupContent>
@@ -543,7 +580,7 @@ export const Sidebar = memo(function Sidebar({
                           onSelect={handleSelectShelf}
                           onCreateChild={onCreateShelf}
                           onEdit={onEditShelf}
-                          onRequestDelete={setShelfToDelete}
+                          onRequestDelete={handleRequestDeleteShelf}
                         />
                       ))}
                     </SidebarMenu>
@@ -562,7 +599,10 @@ export const Sidebar = memo(function Sidebar({
       <ConfirmDialog
         open={Boolean(shelfToDelete)}
         onOpenChange={(open) => {
-          if (!open) setShelfToDelete(null);
+          if (!open && !deleteShelf.isPending) {
+            setShelfToDelete(null);
+            setShelfDeleteError(null);
+          }
         }}
         title="Eliminar estantería"
         description={
@@ -571,17 +611,25 @@ export const Sidebar = memo(function Sidebar({
             : ''
         }
         isPending={deleteShelf.isPending}
+        errorMessage={shelfDeleteError}
         onConfirm={async () => {
           if (!shelfToDelete) return;
           const deletedId = shelfToDelete.id;
-          await deleteShelf.mutateAsync(deletedId);
-          setShelfToDelete(null);
-          if (
-            typeof activeSection === 'object' &&
-            activeSection.kind === 'shelf' &&
-            activeSection.shelfId === deletedId
-          ) {
-            navigate('all');
+          const deletedIds = new Set(collectDescendantShelfIds(shelves, deletedId));
+          setShelfDeleteError(null);
+          try {
+            await deleteShelf.mutateAsync(deletedId);
+            setShelfToDelete(null);
+            const currentSection = useUiStore.getState().activeSection;
+            if (
+              typeof currentSection === 'object' &&
+              currentSection.kind === 'shelf' &&
+              deletedIds.has(currentSection.shelfId)
+            ) {
+              navigate('all');
+            }
+          } catch (err) {
+            setShelfDeleteError(err instanceof Error ? err.message : String(err));
           }
         }}
       />
@@ -589,7 +637,10 @@ export const Sidebar = memo(function Sidebar({
       <ConfirmDialog
         open={Boolean(tagToDelete)}
         onOpenChange={(open) => {
-          if (!open) setTagToDelete(null);
+          if (!open && !deleteTag.isPending) {
+            setTagToDelete(null);
+            setTagDeleteError(null);
+          }
         }}
         title="Eliminar etiqueta"
         description={
@@ -598,17 +649,24 @@ export const Sidebar = memo(function Sidebar({
             : ''
         }
         isPending={deleteTag.isPending}
+        errorMessage={tagDeleteError}
         onConfirm={async () => {
           if (!tagToDelete) return;
           const deletedId = tagToDelete.id;
-          await deleteTag.mutateAsync(deletedId);
-          setTagToDelete(null);
-          if (
-            typeof activeSection === 'object' &&
-            activeSection.kind === 'tag' &&
-            activeSection.tagId === deletedId
-          ) {
-            navigate('all');
+          setTagDeleteError(null);
+          try {
+            await deleteTag.mutateAsync(deletedId);
+            setTagToDelete(null);
+            const currentSection = useUiStore.getState().activeSection;
+            if (
+              typeof currentSection === 'object' &&
+              currentSection.kind === 'tag' &&
+              currentSection.tagId === deletedId
+            ) {
+              navigate('all');
+            }
+          } catch (err) {
+            setTagDeleteError(err instanceof Error ? err.message : String(err));
           }
         }}
       />
@@ -653,7 +711,9 @@ const SidebarUpdateStatus = memo(function SidebarUpdateStatus() {
           onClick={showBanner}
           className="inline-flex items-center gap-1 text-accent-brand"
         >
-          <Loader2 className="size-2.5 animate-spin" />
+          <span aria-hidden="true" className="inline-flex animate-spin">
+            <Loader2 className="size-2.5" />
+          </span>
           <span>
             {downloadProgress !== null ? `${downloadProgress}%` : 'Bajando'}
           </span>
@@ -672,7 +732,9 @@ const SidebarUpdateStatus = memo(function SidebarUpdateStatus() {
           className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-60"
         >
           {isChecking ? (
-            <Loader2 className="size-2.5 animate-spin" />
+            <span aria-hidden="true" className="inline-flex animate-spin">
+              <Loader2 className="size-2.5" />
+            </span>
           ) : (
             <RefreshCw className="size-2.5" />
           )}

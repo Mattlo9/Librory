@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { formatDurationCompact } from '@/features/pomodoro/lib/formatTime';
 import { cn } from '@/lib/utils';
 import {
@@ -13,6 +13,11 @@ interface StudyHeatmapProps {
   rangeStartDate: string | null;
 }
 
+interface HeatmapCell {
+  day: StudyHeatmapDay;
+  detail: string;
+}
+
 const INTENSITY_CLASSES: Record<0 | 1 | 2 | 3 | 4, string> = {
   0: 'bg-zinc-200/75 dark:bg-zinc-800/75',
   1: 'bg-[#c7dec9] dark:bg-[#1d3b28]',
@@ -21,11 +26,7 @@ const INTENSITY_CLASSES: Record<0 | 1 | 2 | 3 | 4, string> = {
   4: 'bg-[#2d5e3b] dark:bg-[#5cb874]',
 };
 
-const DAY_ROW_LABELS: Array<{ row: number; label: string }> = [
-  { row: 0, label: 'Lun' },
-  { row: 2, label: 'Mié' },
-  { row: 4, label: 'Vie' },
-];
+const DAY_ROW_LABELS: Array<string> = ['Lun', '', 'Mié', '', 'Vie', '', ''];
 
 const SHORT_MONTH_FORMATTER = new Intl.DateTimeFormat('es', { month: 'short' });
 const FULL_DATE_FORMATTER = new Intl.DateTimeFormat('es', {
@@ -51,6 +52,124 @@ function formatDayDetail(day: StudyHeatmapDay): string {
   return `${dateLabel}: ${day.sessions} ${sessionWord} · ${formatDurationCompact(day.focusSeconds)}`;
 }
 
+interface StudyHeatmapGridProps {
+  weeks: HeatmapCell[][];
+  monthLabels: Map<number, string>;
+  todayKey: string;
+  range: StudyStatsRange;
+  rangeStartDate: string | null;
+  onHoverDetail: (detail: string | null) => void;
+}
+
+const StudyHeatmapGrid = memo(function StudyHeatmapGrid({
+  weeks,
+  monthLabels,
+  todayKey,
+  range,
+  rangeStartDate,
+  onHoverDetail,
+}: StudyHeatmapGridProps) {
+  const gridColumnsStyle = useMemo(
+    () => ({
+      gridTemplateColumns: `repeat(${Math.max(1, weeks.length)}, minmax(11px, 1fr))`,
+    }),
+    [weeks.length],
+  );
+
+  return (
+    <div className="scrollbar-subtle overflow-x-auto pb-1">
+      <div className="inline-flex min-w-full flex-col gap-1.5">
+        {/* Month labels row */}
+        <div className="flex items-end gap-2">
+          <div className="w-6 shrink-0" aria-hidden="true" />
+          <div className="grid flex-1 gap-[3px]" style={gridColumnsStyle}>
+            {weeks.map((week, colIndex) => {
+              const label = monthLabels.get(colIndex);
+              return (
+                <div
+                  key={week[0]?.day.date ?? colIndex}
+                  className="relative h-3.5"
+                >
+                  {label ? (
+                    <span className="absolute bottom-0 left-0 whitespace-nowrap text-[10px] leading-none text-muted-foreground">
+                      {label}
+                    </span>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Day labels + 7-row cells */}
+        <div className="flex items-stretch gap-2">
+          <div
+            aria-hidden="true"
+            className="grid w-6 shrink-0 grid-rows-7 gap-[3px] text-[10px] text-muted-foreground"
+          >
+            {DAY_ROW_LABELS.map((label, rowIdx) => (
+              <span key={rowIdx} className="flex items-center leading-none">
+                {label}
+              </span>
+            ))}
+          </div>
+
+          <div
+            className="grid flex-1 gap-[3px]"
+            style={gridColumnsStyle}
+            onMouseLeave={() => onHoverDetail(null)}
+          >
+            {weeks.map((week, colIndex) => (
+              <div
+                key={week[0]?.day.date ?? colIndex}
+                className="grid grid-rows-7 gap-[3px]"
+              >
+                {Array.from({ length: 7 }, (_, rowIdx) => {
+                  const cell = week[rowIdx];
+                  if (!cell) {
+                    return (
+                      <div
+                        key={`empty-${colIndex}-${rowIdx}`}
+                        aria-hidden="true"
+                        className="aspect-square"
+                      />
+                    );
+                  }
+
+                  const { day, detail } = cell;
+                  const isToday = day.date === todayKey;
+                  const isOutOfRange =
+                    range !== 'all' &&
+                    rangeStartDate !== null &&
+                    day.date < rangeStartDate;
+
+                  return (
+                    <button
+                      key={day.date}
+                      type="button"
+                      aria-label={detail}
+                      title={detail}
+                      onMouseEnter={() => onHoverDetail(detail)}
+                      onFocus={() => onHoverDetail(detail)}
+                      onBlur={() => onHoverDetail(null)}
+                      className={cn(
+                        'aspect-square w-full rounded-[3px] transition-opacity outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                        INTENSITY_CLASSES[day.intensity],
+                        isToday && 'ring-1 ring-foreground/45',
+                        isOutOfRange && 'opacity-35',
+                      )}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
 /**
  * 53-week Monday-first calendar heatmap showing daily focused study intensity in 5 green tiers.
  */
@@ -59,20 +178,27 @@ export function StudyHeatmap({
   range,
   rangeStartDate,
 }: StudyHeatmapProps) {
-  const [hoveredDay, setHoveredDay] = useState<StudyHeatmapDay | null>(null);
-  const todayKey = useMemo(() => formatLocalDateKey(new Date()), []);
+  const [hoveredDetail, setHoveredDetail] = useState<string | null>(null);
+  const todayKey =
+    days[days.length - 1]?.date ?? formatLocalDateKey(new Date());
 
   const { weeks, monthLabels } = useMemo(() => {
-    const columns: StudyHeatmapDay[][] = [];
+    const columns: HeatmapCell[][] = [];
     for (let idx = 0; idx < days.length; idx += 7) {
-      columns.push(days.slice(idx, idx + 7));
+      const slice = days.slice(idx, idx + 7);
+      columns.push(
+        slice.map((day) => ({
+          day,
+          detail: formatDayDetail(day),
+        })),
+      );
     }
 
     const candidates: Array<{ col: number; label: string }> = [];
     let prevMonthKey: string | null = null;
 
     columns.forEach((week, colIndex) => {
-      const anchor = week[0];
+      const anchor = week[0]?.day;
       if (!anchor) return;
       const monthKey = anchor.date.slice(0, 7);
       if (monthKey !== prevMonthKey) {
@@ -93,121 +219,21 @@ export function StudyHeatmap({
     return { weeks: columns, monthLabels: filteredLabels };
   }, [days]);
 
-  const gridColumnsStyle = useMemo(
-    () => ({
-      gridTemplateColumns: `repeat(${Math.max(1, weeks.length)}, minmax(11px, 1fr))`,
-    }),
-    [weeks.length],
-  );
-
   return (
     <div className="space-y-2.5">
-      <div className="scrollbar-subtle overflow-x-auto pb-1">
-        <div className="inline-flex min-w-full flex-col gap-1.5">
-          {/* Month labels row */}
-          <div className="flex items-end gap-2">
-            <div className="w-6 shrink-0" aria-hidden="true" />
-            <div
-              className="grid flex-1 gap-[3px]"
-              style={gridColumnsStyle}
-            >
-              {weeks.map((week, colIndex) => {
-                const label = monthLabels.get(colIndex);
-                return (
-                  <div
-                    key={week[0]?.date ?? colIndex}
-                    className="relative h-3.5"
-                  >
-                    {label ? (
-                      <span className="absolute bottom-0 left-0 whitespace-nowrap text-[10px] leading-none text-muted-foreground">
-                        {label}
-                      </span>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Day labels + 7-row cells */}
-          <div className="flex items-stretch gap-2">
-            <div
-              aria-hidden="true"
-              className="grid w-6 shrink-0 grid-rows-7 gap-[3px] text-[10px] text-muted-foreground"
-            >
-              {Array.from({ length: 7 }, (_, rowIdx) => {
-                const entry = DAY_ROW_LABELS.find((d) => d.row === rowIdx);
-                return (
-                  <span
-                    key={rowIdx}
-                    className="flex items-center leading-none"
-                  >
-                    {entry?.label ?? ''}
-                  </span>
-                );
-              })}
-            </div>
-
-            <div
-              className="grid flex-1 gap-[3px]"
-              style={gridColumnsStyle}
-              onMouseLeave={() => setHoveredDay(null)}
-            >
-              {weeks.map((week, colIndex) => (
-                <div
-                  key={week[0]?.date ?? colIndex}
-                  className="grid grid-rows-7 gap-[3px]"
-                >
-                  {Array.from({ length: 7 }, (_, rowIdx) => {
-                    const day = week[rowIdx];
-                    if (!day) {
-                      return (
-                        <div
-                          key={`empty-${colIndex}-${rowIdx}`}
-                          aria-hidden="true"
-                          className="aspect-square"
-                        />
-                      );
-                    }
-
-                    const detail = formatDayDetail(day);
-                    const isToday = day.date === todayKey;
-                    const isOutOfRange =
-                      range !== 'all' &&
-                      rangeStartDate !== null &&
-                      day.date < rangeStartDate;
-
-                    return (
-                      <button
-                        key={day.date}
-                        type="button"
-                        aria-label={detail}
-                        title={detail}
-                        onMouseEnter={() => setHoveredDay(day)}
-                        onFocus={() => setHoveredDay(day)}
-                        onBlur={() => setHoveredDay(null)}
-                        className={cn(
-                          'aspect-square w-full rounded-[3px] transition-opacity outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                          INTENSITY_CLASSES[day.intensity],
-                          isToday && 'ring-1 ring-foreground/45',
-                          isOutOfRange && 'opacity-35',
-                        )}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+      <StudyHeatmapGrid
+        weeks={weeks}
+        monthLabels={monthLabels}
+        todayKey={todayKey}
+        range={range}
+        rangeStartDate={rangeStartDate}
+        onHoverDetail={setHoveredDetail}
+      />
 
       {/* Bottom hover detail + legend */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span className="min-h-4 truncate">
-          {hoveredDay
-            ? formatDayDetail(hoveredDay)
-            : 'Pasa el cursor por un día para ver el detalle'}
+          {hoveredDetail ?? 'Pasa el cursor por un día para ver el detalle'}
         </span>
 
         <div className="flex items-center gap-1.5">

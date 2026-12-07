@@ -36,6 +36,8 @@ const FULL_MONTH_FMT = new Intl.DateTimeFormat('es', {
 });
 
 const ISO_DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MIN_EVOLUTION_YEAR_ABSOLUTE = 2000;
+const MAX_EVOLUTION_YEAR_SPAN = 25;
 
 /**
  * Formats a Date in the user's local calendar as YYYY-MM-DD (never UTC).
@@ -53,10 +55,9 @@ export function formatLocalDateKey(date: Date): string {
  */
 export function parseLocalDateKey(key: string): Date | null {
   if (!ISO_DATE_KEY_RE.test(key)) return null;
-  const [yearStr, monthStr, dayStr] = key.split('-');
-  const year = Number.parseInt(yearStr ?? '', 10);
-  const month = Number.parseInt(monthStr ?? '', 10);
-  const day = Number.parseInt(dayStr ?? '', 10);
+  const year = Number.parseInt(key.slice(0, 4), 10);
+  const month = Number.parseInt(key.slice(5, 7), 10);
+  const day = Number.parseInt(key.slice(8, 10), 10);
   if (
     !Number.isFinite(year) ||
     !Number.isFinite(month) ||
@@ -121,14 +122,34 @@ export async function listPomodoroBookOptions(): Promise<PomodoroBookOption[]> {
   return invokeDb<PomodoroBookOption[]>('db_list_pomodoro_book_options');
 }
 
+/**
+ * Fetches all Pomodoro focus sessions with joined item metadata from SQLite once.
+ */
+export async function listFocusSessions(): Promise<StudySessionWithItemRow[]> {
+  return invokeDb<StudySessionWithItemRow[]>('db_list_focus_sessions');
+}
+
+function sanitizeDurationSeconds(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+}
+
+function sanitizeDurationRaw(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, n) : 0;
+}
+
 function computeStreaks(
   dailyMap: ReadonlyMap<string, { sessions: number; focusSeconds: number }>,
   today: Date,
 ): { currentStreakDays: number; longestStreakDays: number } {
-  const activeDates = Array.from(dailyMap.entries())
-    .filter(([dateKey, bucket]) => bucket.sessions > 0 && parseLocalDateKey(dateKey) !== null)
-    .map(([dateKey]) => dateKey)
-    .sort();
+  const activeDates: string[] = [];
+  for (const [dateKey, bucket] of dailyMap.entries()) {
+    if (bucket.sessions > 0) {
+      activeDates.push(dateKey);
+    }
+  }
+  activeDates.sort();
 
   if (activeDates.length === 0) {
     return { currentStreakDays: 0, longestStreakDays: 0 };
@@ -136,32 +157,33 @@ function computeStreaks(
 
   let longestStreakDays = 0;
   let running = 0;
-  let previousKey: string | null = null;
+  let prevDate: Date | null = null;
 
   for (const dateKey of activeDates) {
-    if (previousKey === null) {
+    const parsed = parseLocalDateKey(dateKey);
+    if (!parsed) continue;
+
+    if (prevDate === null) {
       running = 1;
     } else {
-      const prevDate = parseLocalDateKey(previousKey);
-      const expectedNext = prevDate
-        ? formatLocalDateKey(addLocalDays(prevDate, 1))
-        : null;
+      const expectedNext = formatLocalDateKey(addLocalDays(prevDate, 1));
       running = expectedNext === dateKey ? running + 1 : 1;
     }
     if (running > longestStreakDays) {
       longestStreakDays = running;
     }
-    previousKey = dateKey;
+    prevDate = parsed;
   }
 
   const todayKey = formatLocalDateKey(today);
-  const yesterdayKey = formatLocalDateKey(addLocalDays(today, -1));
+  const yesterdayDate = addLocalDays(today, -1);
+  const yesterdayKey = formatLocalDateKey(yesterdayDate);
 
   let cursorDate: Date | null = null;
   if ((dailyMap.get(todayKey)?.sessions ?? 0) > 0) {
     cursorDate = today;
   } else if ((dailyMap.get(yesterdayKey)?.sessions ?? 0) > 0) {
-    cursorDate = addLocalDays(today, -1);
+    cursorDate = yesterdayDate;
   }
 
   let currentStreakDays = 0;
@@ -179,18 +201,18 @@ function computeStreaks(
 }
 
 /**
- * Aggregates Pomodoro focus sessions for the Overview metrics card and 53-week calendar heatmap.
+ * Pure aggregation of Pomodoro focus sessions for the Overview metrics card
+ * and 53-week calendar heatmap.
  */
-export async function getStudyOverviewStats(
+export function computeStudyOverviewStats(
+  rows: StudySessionWithItemRow[],
   range: StudyStatsRange,
-): Promise<StudyOverviewStats> {
-  const rows = await invokeDb<StudySessionWithItemRow[]>('db_list_focus_sessions');
-
-  const now = new Date();
+  referenceDate: Date = new Date(),
+): StudyOverviewStats {
   const today = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate(),
     12,
     0,
     0,
@@ -210,26 +232,6 @@ export async function getStudyOverviewStats(
     { sessions: number; focusSeconds: number }
   >();
 
-  const validRows = rows.filter((row) => parseLocalDateKey(row.local_date) !== null);
-
-  for (const row of validRows) {
-    const prev = dailyMap.get(row.local_date) ?? {
-      sessions: 0,
-      focusSeconds: 0,
-    };
-    const duration = Number.isFinite(Number(row.duration_seconds))
-      ? Math.max(0, Number(row.duration_seconds))
-      : 0;
-    dailyMap.set(row.local_date, {
-      sessions: prev.sessions + 1,
-      focusSeconds: prev.focusSeconds + duration,
-    });
-  }
-
-  const inRangeRows = rangeStartDate
-    ? validRows.filter((row) => row.local_date >= rangeStartDate)
-    : validRows;
-
   let totalSessions = 0;
   let completedSessions = 0;
   let totalFocusSeconds = 0;
@@ -246,10 +248,22 @@ export async function getStudyOverviewStats(
     }
   >();
 
-  for (const row of inRangeRows) {
-    const duration = Number.isFinite(Number(row.duration_seconds))
-      ? Math.max(0, Number(row.duration_seconds))
-      : 0;
+  for (const row of rows) {
+    if (parseLocalDateKey(row.local_date) === null) continue;
+
+    const duration = sanitizeDurationRaw(row.duration_seconds);
+    const existingDaily = dailyMap.get(row.local_date);
+    if (existingDaily) {
+      existingDaily.sessions += 1;
+      existingDaily.focusSeconds += duration;
+    } else {
+      dailyMap.set(row.local_date, { sessions: 1, focusSeconds: duration });
+    }
+
+    if (rangeStartDate !== null && row.local_date < rangeStartDate) {
+      continue;
+    }
+
     totalSessions += 1;
     if (row.completed === 1) {
       completedSessions += 1;
@@ -258,26 +272,31 @@ export async function getStudyOverviewStats(
     activeDatesInRange.add(row.local_date);
 
     const rawHour = Number(row.local_hour);
-    const hour = Number.isFinite(rawHour) ? Math.min(23, Math.max(0, Math.floor(rawHour))) : 0;
-    const hourBucket = hourMap.get(hour) ?? { seconds: 0, sessions: 0 };
-    hourMap.set(hour, {
-      seconds: hourBucket.seconds + duration,
-      sessions: hourBucket.sessions + 1,
-    });
+    const hour = Number.isFinite(rawHour)
+      ? Math.min(23, Math.max(0, Math.floor(rawHour)))
+      : 0;
+    const hourBucket = hourMap.get(hour);
+    if (hourBucket) {
+      hourBucket.seconds += duration;
+      hourBucket.sessions += 1;
+    } else {
+      hourMap.set(hour, { seconds: duration, sessions: 1 });
+    }
 
     if (row.item_id && row.item_title) {
-      const existingBook = bookMap.get(row.item_id) ?? {
-        itemId: row.item_id,
-        title: row.item_title,
-        author: row.item_author ?? '',
-        focusSeconds: 0,
-        sessions: 0,
-      };
-      bookMap.set(row.item_id, {
-        ...existingBook,
-        focusSeconds: existingBook.focusSeconds + duration,
-        sessions: existingBook.sessions + 1,
-      });
+      const existingBook = bookMap.get(row.item_id);
+      if (existingBook) {
+        existingBook.focusSeconds += duration;
+        existingBook.sessions += 1;
+      } else {
+        bookMap.set(row.item_id, {
+          itemId: row.item_id,
+          title: row.item_title,
+          author: row.item_author ?? '',
+          focusSeconds: duration,
+          sessions: 1,
+        });
+      }
     }
   }
 
@@ -321,9 +340,9 @@ export async function getStudyOverviewStats(
   const startDay = addLocalDays(mondayOfCurrentWeek, -52 * 7);
 
   const heatmapDays: StudyHeatmapDay[] = [];
-  let cursor = startDay;
-  while (formatLocalDateKey(cursor) <= todayKey) {
+  for (let cursor = startDay; ; cursor = addLocalDays(cursor, 1)) {
     const key = formatLocalDateKey(cursor);
+    if (key > todayKey) break;
     const bucket = dailyMap.get(key);
     const focusSeconds = bucket?.focusSeconds ?? 0;
     heatmapDays.push({
@@ -332,7 +351,6 @@ export async function getStudyOverviewStats(
       focusSeconds,
       intensity: computeHeatmapIntensity(focusSeconds),
     });
-    cursor = addLocalDays(cursor, 1);
   }
 
   const todayBucket = dailyMap.get(todayKey);
@@ -354,9 +372,14 @@ export async function getStudyOverviewStats(
   };
 }
 
-function sanitizeDurationSeconds(value: unknown): number {
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+/**
+ * Fetches Pomodoro focus sessions from SQLite and aggregates Overview metrics & 53-week heatmap.
+ */
+export async function getStudyOverviewStats(
+  range: StudyStatsRange,
+): Promise<StudyOverviewStats> {
+  const rows = await listFocusSessions();
+  return computeStudyOverviewStats(rows, range);
 }
 
 function cleanFormattedDate(fmt: Intl.DateTimeFormat, date: Date): string {
@@ -399,24 +422,6 @@ export function computeStudyEvolutionStats(
   const todayKey = formatLocalDateKey(today);
   const yesterdayKey = formatLocalDateKey(addLocalDays(today, -1));
 
-  const validRows = rows.filter((row) => parseLocalDateKey(row.local_date) !== null);
-
-  const dailyMap = new Map<string, { sessions: number; focusSeconds: number }>();
-  let allTimeSeconds = 0;
-  let allTimeSessions = 0;
-
-  for (const row of validRows) {
-    const duration = sanitizeDurationSeconds(row.duration_seconds);
-    allTimeSeconds += duration;
-    allTimeSessions += 1;
-
-    const prev = dailyMap.get(row.local_date) ?? { sessions: 0, focusSeconds: 0 };
-    dailyMap.set(row.local_date, {
-      sessions: prev.sessions + 1,
-      focusSeconds: prev.focusSeconds + duration,
-    });
-  }
-
   // Summary periods: today vs yesterday, this week vs last week, this month vs last month
   const currentWeekStart = getMondayOfDate(today);
   const currentWeekStartKey = formatLocalDateKey(currentWeekStart);
@@ -454,6 +459,65 @@ export function computeStudyEvolutionStats(
   const prevMonthStartKey = formatLocalDateKey(prevMonthStart);
   const prevMonthEndKey = formatLocalDateKey(prevMonthEnd);
 
+  const currentYear = today.getFullYear();
+  const minAllowedYear = Math.max(
+    MIN_EVOLUTION_YEAR_ABSOLUTE,
+    currentYear - MAX_EVOLUTION_YEAR_SPAN,
+  );
+  let minYear = Math.max(minAllowedYear, currentYear - 2);
+
+  let dayStart: Date | null = null;
+  let firstMonday: Date | null = null;
+  let firstMonth: Date | null = null;
+  let knownPeriodStartKey: string | null = null;
+
+  if (granularity === 'day14' || granularity === 'day30') {
+    const count = granularity === 'day14' ? 14 : 30;
+    dayStart = addLocalDays(today, -(count - 1));
+    knownPeriodStartKey = formatLocalDateKey(dayStart);
+  } else if (granularity === 'week12') {
+    firstMonday = addLocalDays(currentWeekStart, -11 * 7);
+    knownPeriodStartKey = formatLocalDateKey(firstMonday);
+  } else if (granularity === 'month12') {
+    firstMonth = new Date(
+      today.getFullYear(),
+      today.getMonth() - 11,
+      1,
+      12,
+      0,
+      0,
+      0,
+    );
+    knownPeriodStartKey = formatLocalDateKey(firstMonth);
+  }
+
+  const dailyMap = new Map<string, { sessions: number; focusSeconds: number }>();
+  const weekMap =
+    granularity === 'week12'
+      ? new Map<string, { sessions: number; focusSeconds: number }>()
+      : null;
+  const monthMap =
+    granularity === 'month12'
+      ? new Map<string, { sessions: number; focusSeconds: number }>()
+      : null;
+  const yearMap =
+    granularity === 'year'
+      ? new Map<string, { sessions: number; focusSeconds: number }>()
+      : null;
+
+  const bookMap = new Map<
+    string,
+    {
+      itemId: string | null;
+      title: string;
+      author: string;
+      focusSeconds: number;
+      sessions: number;
+    }
+  >();
+
+  let allTimeSeconds = 0;
+  let allTimeSessions = 0;
   let thisWeekSeconds = 0;
   let thisWeekSessions = 0;
   let prevWeekSeconds = 0;
@@ -461,9 +525,23 @@ export function computeStudyEvolutionStats(
   let thisMonthSessions = 0;
   let prevMonthSeconds = 0;
 
-  for (const row of validRows) {
-    const duration = sanitizeDurationSeconds(row.duration_seconds);
+  for (const row of rows) {
+    const parsedDate = parseLocalDateKey(row.local_date);
+    if (!parsedDate) continue;
+
     const key = row.local_date;
+    const duration = sanitizeDurationSeconds(row.duration_seconds);
+    allTimeSeconds += duration;
+    allTimeSessions += 1;
+
+    const existingDaily = dailyMap.get(key);
+    if (existingDaily) {
+      existingDaily.sessions += 1;
+      existingDaily.focusSeconds += duration;
+    } else {
+      dailyMap.set(key, { sessions: 1, focusSeconds: duration });
+    }
+
     if (key >= currentWeekStartKey && key <= todayKey) {
       thisWeekSeconds += duration;
       thisWeekSessions += 1;
@@ -476,6 +554,67 @@ export function computeStudyEvolutionStats(
       thisMonthSessions += 1;
     } else if (key >= prevMonthStartKey && key <= prevMonthEndKey) {
       prevMonthSeconds += duration;
+    }
+
+    if (key <= todayKey) {
+      let includeInBookBreakdown = false;
+
+      if (weekMap) {
+        const mondayKey = formatLocalDateKey(getMondayOfDate(parsedDate));
+        const existingWeek = weekMap.get(mondayKey);
+        if (existingWeek) {
+          existingWeek.sessions += 1;
+          existingWeek.focusSeconds += duration;
+        } else {
+          weekMap.set(mondayKey, { sessions: 1, focusSeconds: duration });
+        }
+        includeInBookBreakdown = key >= knownPeriodStartKey!;
+      } else if (monthMap) {
+        const monthKey = key.slice(0, 7);
+        const existingMonth = monthMap.get(monthKey);
+        if (existingMonth) {
+          existingMonth.sessions += 1;
+          existingMonth.focusSeconds += duration;
+        } else {
+          monthMap.set(monthKey, { sessions: 1, focusSeconds: duration });
+        }
+        includeInBookBreakdown = key >= knownPeriodStartKey!;
+      } else if (yearMap) {
+        const year = parsedDate.getFullYear();
+        if (year >= minAllowedYear) {
+          if (year < minYear) minYear = year;
+          const yearKey = String(year);
+          const existingYear = yearMap.get(yearKey);
+          if (existingYear) {
+            existingYear.sessions += 1;
+            existingYear.focusSeconds += duration;
+          } else {
+            yearMap.set(yearKey, { sessions: 1, focusSeconds: duration });
+          }
+          includeInBookBreakdown = true;
+        }
+      } else {
+        includeInBookBreakdown = key >= knownPeriodStartKey!;
+      }
+
+      if (includeInBookBreakdown) {
+        const mapKey = row.item_id ?? '__free__';
+        const existingBook = bookMap.get(mapKey);
+        if (existingBook) {
+          existingBook.focusSeconds += duration;
+          existingBook.sessions += 1;
+        } else {
+          bookMap.set(mapKey, {
+            itemId: row.item_id ?? null,
+            title: row.item_id
+              ? row.item_title || 'Recurso eliminado'
+              : 'Estudio libre',
+            author: row.item_id ? (row.item_author ?? '') : '',
+            focusSeconds: duration,
+            sessions: 1,
+          });
+        }
+      }
     }
   }
 
@@ -509,15 +648,11 @@ export function computeStudyEvolutionStats(
 
   // Chronological buckets
   const buckets: StudyEvolutionBucket[] = [];
-  let periodStartKey = todayKey;
 
-  if (granularity === 'day14' || granularity === 'day30') {
+  if (dayStart) {
     const count = granularity === 'day14' ? 14 : 30;
-    const start = addLocalDays(today, -(count - 1));
-    periodStartKey = formatLocalDateKey(start);
-
     for (let i = 0; i < count; i += 1) {
-      const d = addLocalDays(start, i);
+      const d = addLocalDays(dayStart, i);
       const key = formatLocalDateKey(d);
       const bucket = dailyMap.get(key);
       buckets.push({
@@ -530,23 +665,7 @@ export function computeStudyEvolutionStats(
         isCurrentPeriod: key === todayKey,
       });
     }
-  } else if (granularity === 'week12') {
-    const firstMonday = addLocalDays(currentWeekStart, -11 * 7);
-    periodStartKey = formatLocalDateKey(firstMonday);
-
-    const weekMap = new Map<string, { sessions: number; focusSeconds: number }>();
-    for (const row of validRows) {
-      if (row.local_date > todayKey) continue;
-      const d = parseLocalDateKey(row.local_date);
-      if (!d) continue;
-      const mondayKey = formatLocalDateKey(getMondayOfDate(d));
-      const prev = weekMap.get(mondayKey) ?? { sessions: 0, focusSeconds: 0 };
-      weekMap.set(mondayKey, {
-        sessions: prev.sessions + 1,
-        focusSeconds: prev.focusSeconds + sanitizeDurationSeconds(row.duration_seconds),
-      });
-    }
-
+  } else if (firstMonday && weekMap) {
     for (let w = 0; w < 12; w += 1) {
       const start = addLocalDays(firstMonday, w * 7);
       const end = addLocalDays(start, 6);
@@ -562,29 +681,7 @@ export function computeStudyEvolutionStats(
         isCurrentPeriod: w === 11,
       });
     }
-  } else if (granularity === 'month12') {
-    const firstMonth = new Date(
-      today.getFullYear(),
-      today.getMonth() - 11,
-      1,
-      12,
-      0,
-      0,
-      0,
-    );
-    periodStartKey = formatLocalDateKey(firstMonth);
-
-    const monthMap = new Map<string, { sessions: number; focusSeconds: number }>();
-    for (const row of validRows) {
-      if (row.local_date > todayKey) continue;
-      const monthKey = row.local_date.slice(0, 7);
-      const prev = monthMap.get(monthKey) ?? { sessions: 0, focusSeconds: 0 };
-      monthMap.set(monthKey, {
-        sessions: prev.sessions + 1,
-        focusSeconds: prev.focusSeconds + sanitizeDurationSeconds(row.duration_seconds),
-      });
-    }
-
+  } else if (firstMonth && monthMap) {
     for (let m = 0; m < 12; m += 1) {
       const d = new Date(
         firstMonth.getFullYear(),
@@ -614,26 +711,7 @@ export function computeStudyEvolutionStats(
         isCurrentPeriod: m === 11,
       });
     }
-  } else {
-    const currentYear = today.getFullYear();
-    let minYear = currentYear - 2;
-    const yearMap = new Map<string, { sessions: number; focusSeconds: number }>();
-
-    for (const row of validRows) {
-      if (row.local_date > todayKey) continue;
-      const d = parseLocalDateKey(row.local_date);
-      if (!d) continue;
-      const year = d.getFullYear();
-      if (year < minYear) minYear = year;
-      const yearKey = String(year);
-      const prev = yearMap.get(yearKey) ?? { sessions: 0, focusSeconds: 0 };
-      yearMap.set(yearKey, {
-        sessions: prev.sessions + 1,
-        focusSeconds: prev.focusSeconds + sanitizeDurationSeconds(row.duration_seconds),
-      });
-    }
-
-    periodStartKey = `${minYear}-01-01`;
+  } else if (yearMap) {
     for (let y = minYear; y <= currentYear; y += 1) {
       const key = String(y);
       const bucket = yearMap.get(key);
@@ -672,58 +750,33 @@ export function computeStudyEvolutionStats(
   const averageActiveBucketSeconds =
     activeCount > 0 ? Math.round(periodTotalSeconds / activeCount) : 0;
 
-  // Per-book breakdown for the selected granularity period
-  const bookMap = new Map<
-    string,
-    {
-      itemId: string | null;
-      title: string;
-      author: string;
-      focusSeconds: number;
-      sessions: number;
-    }
-  >();
-
-  for (const row of validRows) {
-    if (row.local_date < periodStartKey || row.local_date > todayKey) {
-      continue;
-    }
-    const duration = sanitizeDurationSeconds(row.duration_seconds);
-    const mapKey = row.item_id ?? '__free__';
-    const existing = bookMap.get(mapKey) ?? {
-      itemId: row.item_id ?? null,
-      title: row.item_id ? row.item_title || 'Recurso eliminado' : 'Estudio libre',
-      author: row.item_id ? (row.item_author ?? '') : '',
-      focusSeconds: 0,
-      sessions: 0,
-    };
-    bookMap.set(mapKey, {
-      ...existing,
-      focusSeconds: existing.focusSeconds + duration,
-      sessions: existing.sessions + 1,
-    });
-  }
-
   const sortedBooks = Array.from(bookMap.values()).sort((a, b) => {
     if (b.focusSeconds !== a.focusSeconds) return b.focusSeconds - a.focusSeconds;
     if (b.sessions !== a.sessions) return b.sessions - a.sessions;
     return a.title.localeCompare(b.title, 'es');
   });
 
-  const breakdownTotalSeconds = sortedBooks.reduce(
-    (sum, entry) => sum + entry.focusSeconds,
-    0,
-  );
+  let breakdownTotalSeconds = 0;
+  for (const entry of sortedBooks) {
+    breakdownTotalSeconds += entry.focusSeconds;
+  }
 
   const visibleBooks = sortedBooks.slice(0, 6);
   if (sortedBooks.length > 6) {
-    const rest = sortedBooks.slice(6);
+    let restSeconds = 0;
+    let restSessions = 0;
+    for (let i = 6; i < sortedBooks.length; i += 1) {
+      const entry = sortedBooks[i];
+      if (!entry) continue;
+      restSeconds += entry.focusSeconds;
+      restSessions += entry.sessions;
+    }
     visibleBooks.push({
       itemId: null,
       title: 'Otros recursos',
       author: '',
-      focusSeconds: rest.reduce((sum, entry) => sum + entry.focusSeconds, 0),
-      sessions: rest.reduce((sum, entry) => sum + entry.sessions, 0),
+      focusSeconds: restSeconds,
+      sessions: restSessions,
     });
   }
 
@@ -754,6 +807,6 @@ export function computeStudyEvolutionStats(
 export async function getStudyEvolutionStats(
   granularity: StudyEvolutionGranularity,
 ): Promise<StudyEvolutionStats> {
-  const rows = await invokeDb<StudySessionWithItemRow[]>('db_list_focus_sessions');
+  const rows = await listFocusSessions();
   return computeStudyEvolutionStats(rows, granularity);
 }

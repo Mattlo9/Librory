@@ -22,7 +22,8 @@ interface ShelfProgressRow {
 interface ReadingStatsRawPayload {
   items: LibraryItem[];
   top_shelves: ShelfProgressRow[];
-  highlight_created_at: string[];
+  highlight_count?: number;
+  highlight_created_at?: string[];
 }
 
 interface ActivityStatsRawPayload {
@@ -31,29 +32,24 @@ interface ActivityStatsRawPayload {
   note_created_at: string[];
 }
 
-function buildRecentMonthsWindow(monthCount = 6): Array<{
-  monthKey: string;
-  label: string;
-}> {
-  const formatter = new Intl.DateTimeFormat('es', { month: 'short' });
-  const now = new Date();
-  const months: Array<{ monthKey: string; label: string }> = [];
+const MONTH_SHORT_FMT = new Intl.DateTimeFormat('es', { month: 'short' });
+const DAY_SHORT_FMT = new Intl.DateTimeFormat('es', {
+  day: 'numeric',
+  month: 'short',
+});
+const DAY_FULL_FMT = new Intl.DateTimeFormat('es', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+const WEEKDAY_DAY_FMT = new Intl.DateTimeFormat('es', {
+  weekday: 'short',
+  day: 'numeric',
+});
 
-  for (let offset = monthCount - 1; offset >= 0; offset -= 1) {
-    const date = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1),
-    );
-    const year = date.getUTCFullYear();
-    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-    const rawLabel = formatter.format(date).replace(/\.$/, '');
-    const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
-    months.push({
-      monthKey: `${year}-${month}`,
-      label,
-    });
-  }
-
-  return months;
+function formatMonthShortCap(date: Date): string {
+  const raw = MONTH_SHORT_FMT.format(date).replace(/\.$/, '');
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
 function computePagesReadForItem(item: LibraryItem): number {
@@ -67,11 +63,15 @@ function computePagesReadForItem(item: LibraryItem): number {
 }
 
 /**
- * Aggregates library reading progress, status/type breakdown, shelf completion, and 6-month activity.
+ * Aggregates library reading progress, status/type breakdown, and shelf completion.
  */
 export async function getReadingStats(): Promise<ReadingStatsSnapshot> {
-  const { items, top_shelves: topShelves, highlight_created_at: highlightDates } =
-    await invokeDb<ReadingStatsRawPayload>('db_get_reading_stats_raw');
+  const raw = await invokeDb<ReadingStatsRawPayload>('db_get_reading_stats_raw');
+  const { items, top_shelves: topShelves } = raw;
+  const totalHighlights =
+    typeof raw.highlight_count === 'number'
+      ? raw.highlight_count
+      : (raw.highlight_created_at?.length ?? 0);
 
   const statusMap = new Map<ItemStatus, number>(
     ITEM_STATUSES.map((status) => [status, 0]),
@@ -89,20 +89,6 @@ export async function getReadingStats(): Promise<ReadingStatsSnapshot> {
 
   const inProgressPool: LibraryItem[] = [];
   const finishedPool: LibraryItem[] = [];
-
-  const monthWindow = buildRecentMonthsWindow(6);
-  const monthlyMap = new Map(
-    monthWindow.map((m) => [
-      m.monthKey,
-      {
-        monthKey: m.monthKey,
-        label: m.label,
-        addedCount: 0,
-        finishedCount: 0,
-        highlightsCount: 0,
-      },
-    ]),
-  );
 
   for (const item of items) {
     statusMap.set(item.status, (statusMap.get(item.status) ?? 0) + 1);
@@ -132,28 +118,6 @@ export async function getReadingStats(): Promise<ReadingStatsSnapshot> {
 
     if (item.status === 'finished') {
       finishedPool.push(item);
-    }
-
-    const createdMonth = item.created_at.slice(0, 7);
-    const addedBucket = monthlyMap.get(createdMonth);
-    if (addedBucket) {
-      addedBucket.addedCount += 1;
-    }
-
-    if (item.status === 'finished') {
-      const finishedMonth = item.updated_at.slice(0, 7);
-      const finishedBucket = monthlyMap.get(finishedMonth);
-      if (finishedBucket) {
-        finishedBucket.finishedCount += 1;
-      }
-    }
-  }
-
-  for (const createdAt of highlightDates) {
-    const monthKey = createdAt.slice(0, 7);
-    const bucket = monthlyMap.get(monthKey);
-    if (bucket) {
-      bucket.highlightsCount += 1;
     }
   }
 
@@ -188,7 +152,7 @@ export async function getReadingStats(): Promise<ReadingStatsSnapshot> {
         activeProgressCount > 0
           ? Math.round(activeProgressSum / activeProgressCount)
           : 0,
-      totalHighlights: highlightDates.length,
+      totalHighlights,
       pdfCount,
       epubCount,
     },
@@ -208,16 +172,6 @@ export async function getReadingStats(): Promise<ReadingStatsSnapshot> {
       totalCount: Number(row.totalCount) || 0,
       finishedCount: Number(row.finishedCount) || 0,
     })),
-    monthlyActivity: monthWindow.map(
-      (m) =>
-        monthlyMap.get(m.monthKey) ?? {
-          monthKey: m.monthKey,
-          label: m.label,
-          addedCount: 0,
-          finishedCount: 0,
-          highlightsCount: 0,
-        },
-    ),
   };
 }
 
@@ -235,34 +189,30 @@ function parseIsoToLocalDateKey(iso: string): string | null {
   return formatLocalDateKey(parsed);
 }
 
-const MONTH_SHORT_FMT = new Intl.DateTimeFormat('es', { month: 'short' });
-const DAY_SHORT_FMT = new Intl.DateTimeFormat('es', {
-  day: 'numeric',
-  month: 'short',
-});
-const DAY_FULL_FMT = new Intl.DateTimeFormat('es', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-});
-const WEEKDAY_DAY_FMT = new Intl.DateTimeFormat('es', {
-  weekday: 'short',
-  day: 'numeric',
-});
-
-function formatMonthShortCap(date: Date): string {
-  const raw = MONTH_SHORT_FMT.format(date).replace(/\.$/, '');
-  return raw.charAt(0).toUpperCase() + raw.slice(1);
-}
-
 function buildActivityBuckets(range: ActivityRange): ActivityBucket[] {
   const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
+  const today = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    12,
+    0,
+    0,
+    0,
+  );
   const buckets: ActivityBucket[] = [];
 
   if (range === '6m') {
     for (let offset = 5; offset >= 0; offset -= 1) {
-      const date = new Date(today.getFullYear(), today.getMonth() - offset, 1, 12, 0, 0, 0);
+      const date = new Date(
+        today.getFullYear(),
+        today.getMonth() - offset,
+        1,
+        12,
+        0,
+        0,
+        0,
+      );
       const year = date.getFullYear();
       const month = String(date.getMonth() + 1).padStart(2, '0');
       const shortLabel = formatMonthShortCap(date);

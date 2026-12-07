@@ -1,11 +1,12 @@
 import { FileUp } from 'lucide-react';
+import { memo } from 'react';
 
 interface ImportDropOverlayProps {
   visible: boolean;
   fileCount: number;
 }
 
-export function ImportDropOverlay({
+export const ImportDropOverlay = memo(function ImportDropOverlay({
   visible,
   fileCount,
 }: ImportDropOverlayProps) {
@@ -32,4 +33,4 @@ export function ImportDropOverlay({
       </div>
     </div>
   );
-}
+});

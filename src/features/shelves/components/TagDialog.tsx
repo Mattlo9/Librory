@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { memo, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -28,19 +28,22 @@ const TAG_SWATCHES = [
   { value: '#94a3b8', name: 'Pizarra' },
 ] as const;
 
+interface TagDialogFormProps extends Omit<TagDialogProps, 'open'> {
+  isPending: boolean;
+  onSubmitTag: (payload: { name: string; color: string | null }) => Promise<void>;
+}
+
 function TagDialogForm({
   onOpenChange,
   editingTag,
-}: Omit<TagDialogProps, 'open'>) {
-  const createTag = useCreateTag();
-  const updateTag = useUpdateTag();
-
+  isPending,
+  onSubmitTag,
+}: TagDialogFormProps) {
   const [name, setName] = useState(editingTag?.name ?? '');
   const [color, setColor] = useState<string | null>(editingTag?.color ?? '#818cf8');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isEditing = Boolean(editingTag);
-  const isPending = createTag.isPending || updateTag.isPending;
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -52,14 +55,7 @@ function TagDialogForm({
 
     setErrorMsg(null);
     try {
-      if (editingTag) {
-        await updateTag.mutateAsync({
-          id: editingTag.id,
-          patch: { name: trimmed, color },
-        });
-      } else {
-        await createTag.mutateAsync({ name: trimmed, color });
-      }
+      await onSubmitTag({ name: trimmed, color });
       onOpenChange(false);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error));
@@ -143,6 +139,7 @@ function TagDialogForm({
           type="button"
           variant="outline"
           size="sm"
+          disabled={isPending}
           onClick={() => onOpenChange(false)}
         >
           Cancelar
@@ -159,14 +156,40 @@ function TagDialogForm({
   );
 }
 
-export function TagDialog({
+export const TagDialog = memo(function TagDialog({
   open,
   onOpenChange,
   editingTag = null,
 }: TagDialogProps) {
+  const createTag = useCreateTag();
+  const updateTag = useUpdateTag();
+  const isPending = createTag.isPending || updateTag.isPending;
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && isPending) return;
+    onOpenChange(nextOpen);
+  };
+
+  async function handleSubmitTag(payload: {
+    name: string;
+    color: string | null;
+  }) {
+    if (editingTag) {
+      await updateTag.mutateAsync({
+        id: editingTag.id,
+        patch: { name: payload.name, color: payload.color },
+      });
+    } else {
+      await createTag.mutateAsync({
+        name: payload.name,
+        color: payload.color,
+      });
+    }
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[420px]">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="sm:max-w-[420px]" showCloseButton={!isPending}>
         <DialogHeader>
           <DialogTitle className="tracking-tight">
             {editingTag ? 'Editar etiqueta' : 'Nueva etiqueta'}
@@ -175,14 +198,14 @@ export function TagDialog({
             Las etiquetas cruzan estanterías para clasificar temas y lecturas.
           </DialogDescription>
         </DialogHeader>
-        {open ? (
-          <TagDialogForm
-            key={editingTag?.id ?? 'new-tag'}
-            onOpenChange={onOpenChange}
-            editingTag={editingTag}
-          />
-        ) : null}
+        <TagDialogForm
+          key={editingTag?.id ?? 'new-tag'}
+          onOpenChange={handleOpenChange}
+          editingTag={editingTag}
+          isPending={isPending}
+          onSubmitTag={handleSubmitTag}
+        />
       </DialogContent>
     </Dialog>
   );
-}
+});

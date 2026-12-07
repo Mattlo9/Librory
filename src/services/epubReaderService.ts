@@ -1,5 +1,9 @@
 import { strFromU8 } from 'fflate';
-import { normalizeZipLookupKey, safeUnzipEpub } from '@/lib/safeZip';
+import {
+  normalizeZipLookupKey,
+  safeUnzipEpub,
+  safeUnzipEpubAsync,
+} from '@/lib/safeZip';
 import { cleanMetadataString, isSafeHttpUrl } from '@/lib/validation';
 
 export interface EpubChapterMeta {
@@ -41,6 +45,13 @@ const MAX_TOC_DEPTH = 16;
 const MAX_TOC_ENTRIES = 5_000;
 const MAX_SANITIZE_DEPTH = 64;
 const MAX_SANITIZE_NODES = 50_000;
+const MAX_RENDERED_CHAPTER_CACHE = 12;
+const CHAPTER_HEAD_SCAN_BYTES = 4096;
+
+const H1_HEAD_RE = /<h1\b[^>]*>([\s\S]{1,400}?)<\/h1>/i;
+const H2_HEAD_RE = /<h2\b[^>]*>([\s\S]{1,400}?)<\/h2>/i;
+const TITLE_HEAD_RE = /<title\b[^>]*>([\s\S]{1,400}?)<\/title>/i;
+const STRIP_INLINE_TAGS_RE = /<[^>]+>/g;
 
 /**
  * Strictly raster image MIME types only (SVG intentionally excluded to prevent script/SMIL/XLink risks).
@@ -255,6 +266,43 @@ function parseDocumentSafe(
   return parser.parseFromString(markup, 'text/html');
 }
 
+function decodeBasicXmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ');
+}
+
+function extractChapterTitleFromHeadBytes(bytes: Uint8Array): string {
+  const headSlice =
+    bytes.byteLength > CHAPTER_HEAD_SCAN_BYTES
+      ? bytes.subarray(0, CHAPTER_HEAD_SCAN_BYTES)
+      : bytes;
+  const headText = strFromU8(headSlice);
+
+  const candidates: Array<{ re: RegExp; rejectUnknown: boolean }> = [
+    { re: H1_HEAD_RE, rejectUnknown: false },
+    { re: H2_HEAD_RE, rejectUnknown: false },
+    { re: TITLE_HEAD_RE, rejectUnknown: true },
+  ];
+
+  for (const { re, rejectUnknown } of candidates) {
+    const match = re.exec(headText);
+    const inner = match?.[1];
+    if (!inner) continue;
+    const plain = decodeBasicXmlEntities(inner.replace(STRIP_INLINE_TAGS_RE, ' '));
+    const cleaned = cleanMetadataString(plain, 200);
+    if (cleaned && (!rejectUnknown || cleaned.toLowerCase() !== 'unknown')) {
+      return cleaned;
+    }
+  }
+
+  return '';
+}
+
 function extractChapterTitleFromDoc(doc: Document, fallback: string): string {
   const h1 = doc.querySelector('h1');
   const h1Text = cleanMetadataString(h1?.textContent, 200);
@@ -274,8 +322,10 @@ function extractChapterTitleFromDoc(doc: Document, fallback: string): string {
 function getAttributeByLocalName(el: Element, targetLocalName: string): string | null {
   const direct = el.getAttribute(targetLocalName);
   if (direct !== null) return direct;
-  for (const attr of Array.from(el.attributes)) {
-    if (attr.localName.toLowerCase() === targetLocalName) {
+  const attrs = el.attributes;
+  for (let i = 0, len = attrs.length; i < len; i += 1) {
+    const attr = attrs[i];
+    if (attr && attr.localName.toLowerCase() === targetLocalName) {
       return attr.value;
     }
   }
@@ -375,8 +425,10 @@ export function sanitizeChapterMarkupToHtml(
 
     if (!ALLOWED_HTML_TAGS.has(localTag)) {
       // Unknown structural wrapper (e.g. epub-specific custom tags): unwrap safe children only.
-      for (const child of Array.from(sourceEl.childNodes)) {
-        walk(child, targetParent, depth + 1);
+      const children = sourceEl.childNodes;
+      for (let i = 0, len = children.length; i < len; i += 1) {
+        const child = children[i];
+        if (child) walk(child, targetParent, depth + 1);
       }
       return;
     }
@@ -458,27 +510,27 @@ export function sanitizeChapterMarkupToHtml(
       }
     }
 
-    for (const child of Array.from(sourceEl.childNodes)) {
-      walk(child, cleanEl, depth + 1);
+    const children = sourceEl.childNodes;
+    for (let i = 0, len = children.length; i < len; i += 1) {
+      const child = children[i];
+      if (child) walk(child, cleanEl, depth + 1);
     }
 
     targetParent.appendChild(cleanEl);
   };
 
-  for (const child of Array.from(sourceRoot.childNodes)) {
-    walk(child, outputContainer, 0);
+  const rootChildren = sourceRoot.childNodes;
+  for (let i = 0, len = rootChildren.length; i < len; i += 1) {
+    const child = rootChildren[i];
+    if (child) walk(child, outputContainer, 0);
   }
 
   return outputContainer.innerHTML;
 }
 
-/**
- * Parses an EPUB archive in memory with strict Zip-Bomb bounds, structural caps,
- * and an allowlist-based HTML sanitizer.
- */
-export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
-  const filesByNormalized = safeUnzipEpub(bytes);
-
+function buildParsedEpubBook(
+  filesByNormalized: Map<string, Uint8Array>,
+): ParsedEpubBook {
   const getFile = (zipPath: string): Uint8Array | null =>
     filesByNormalized.get(normalizeZipLookupKey(zipPath)) ?? null;
 
@@ -683,7 +735,7 @@ export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
     }
   }
 
-  // Enriquecer títulos de capítulos deduplicando por zipPath para evitar amplificación DoS.
+  // Enriquecer títulos de capítulos sin DOMParser completo (escaneo ligero acotado a los primeros 4 KiB).
   const tocLabelByChapter = new Map<number, string>();
   for (const entry of toc) {
     if (!tocLabelByChapter.has(entry.chapterIndex)) {
@@ -706,8 +758,7 @@ export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
     }
     const chBytes = getFile(chapter.zipPath);
     if (chBytes) {
-      const chDoc = parseDocumentSafe(chBytes, parser);
-      const extracted = extractChapterTitleFromDoc(chDoc, '');
+      const extracted = extractChapterTitleFromHeadBytes(chBytes);
       extractedTitleCache.set(normPath, extracted);
       if (extracted) {
         chapter.title = extracted;
@@ -730,6 +781,7 @@ export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
   }
 
   const blobUrlCache = new Map<string, string>();
+  const renderedChapterCache = new Map<number, { html: string; title: string }>();
 
   const getOrCreateRasterBlobUrl = (zipPath: string): string | null => {
     const norm = normalizeZipLookupKey(zipPath);
@@ -742,7 +794,9 @@ export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
     const entryBytes = getFile(zipPath);
     if (!entryBytes) return null;
 
-    const blob = new Blob([entryBytes.slice()], { type: mimeType });
+    const blob = new Blob([entryBytes as Uint8Array<ArrayBuffer>], {
+      type: mimeType,
+    });
     const url = URL.createObjectURL(blob);
     blobUrlCache.set(norm, url);
     return url;
@@ -751,6 +805,13 @@ export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
   const renderChapterHtml = (
     chapterIndex: number,
   ): { html: string; title: string } => {
+    const cached = renderedChapterCache.get(chapterIndex);
+    if (cached) {
+      renderedChapterCache.delete(chapterIndex);
+      renderedChapterCache.set(chapterIndex, cached);
+      return cached;
+    }
+
     const chapter = chapters[chapterIndex];
     if (!chapter) {
       return { html: '<p>Capítulo no encontrado.</p>', title: '' };
@@ -772,10 +833,16 @@ export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
       getOrCreateRasterBlobUrl,
     );
 
-    return {
-      html,
-      title: resolvedTitle,
-    };
+    const rendered = { html, title: resolvedTitle };
+    renderedChapterCache.set(chapterIndex, rendered);
+    if (renderedChapterCache.size > MAX_RENDERED_CHAPTER_CACHE) {
+      const oldestKey = renderedChapterCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        renderedChapterCache.delete(oldestKey);
+      }
+    }
+
+    return rendered;
   };
 
   const dispose = () => {
@@ -783,6 +850,8 @@ export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
       URL.revokeObjectURL(url);
     }
     blobUrlCache.clear();
+    renderedChapterCache.clear();
+    filesByNormalized.clear();
   };
 
   return {
@@ -794,4 +863,24 @@ export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
     resolveChapterByPath,
     dispose,
   };
+}
+
+/**
+ * Synchronously parses an EPUB archive in memory with strict Zip-Bomb bounds,
+ * structural caps, and an allowlist-based HTML sanitizer.
+ */
+export function parseEpubBook(bytes: Uint8Array): ParsedEpubBook {
+  const filesByNormalized = safeUnzipEpub(bytes);
+  return buildParsedEpubBook(filesByNormalized);
+}
+
+/**
+ * Asynchronously unzips and parses an EPUB archive without blocking the UI thread,
+ * enforcing identical Zip-Bomb bounds, structural caps, and allowlist HTML sanitization.
+ */
+export async function parseEpubBookAsync(
+  bytes: Uint8Array,
+): Promise<ParsedEpubBook> {
+  const filesByNormalized = await safeUnzipEpubAsync(bytes);
+  return buildParsedEpubBook(filesByNormalized);
 }

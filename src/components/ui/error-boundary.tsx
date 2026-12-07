@@ -22,8 +22,10 @@ export class AppErrorBoundary extends Component<
     return { hasError: true };
   }
 
-  override componentDidCatch(_error: Error, _info: ErrorInfo): void {
-    // Error handled cleanly by fallback UI without leaking sensitive details.
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    if (import.meta.env.DEV) {
+      console.error('[AppErrorBoundary]', error, info.componentStack);
+    }
   }
 
   private handleResetPreferences = () => {

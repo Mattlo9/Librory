@@ -1,4 +1,5 @@
 import { Highlighter, NotebookPen, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,7 +11,7 @@ import {
   type ReaderNoteQuoteInsert,
 } from '@/features/reader/components/ReaderNotesSection';
 import { cn } from '@/lib/utils';
-import type { Highlight } from '@/types/domain';
+import type { Highlight, HighlightColor } from '@/types/domain';
 
 export type ReaderSidePanelTab = 'highlights' | 'notes';
 
@@ -27,6 +28,10 @@ interface ReaderSidePanelProps {
   notesCount: number;
   draft: ReaderHighlightDraft | null;
   onDraftChange: (draft: ReaderHighlightDraft | null) => void;
+  onHighlightCreated?: (
+    color: HighlightColor,
+    fromSelection: boolean,
+  ) => void | Promise<void>;
   onJumpToPage: (page: number) => void;
   pendingQuoteInsert: ReaderNoteQuoteInsert | null;
   onConsumeQuoteInsert: () => void;
@@ -35,6 +40,8 @@ interface ReaderSidePanelProps {
 
 /**
  * Tabbed side panel for the PDF/EPUB reader combining book highlights and Markdown notes.
+ * Keeps the notes editor mounted via CSS `hidden` once opened so switching to Highlights
+ * never drops unsaved edits, cursor state, or selected note.
  */
 export function ReaderSidePanel({
   activeTab,
@@ -49,11 +56,22 @@ export function ReaderSidePanel({
   notesCount,
   draft,
   onDraftChange,
+  onHighlightCreated,
   onJumpToPage,
   pendingQuoteInsert,
   onConsumeQuoteInsert,
   onClose,
 }: ReaderSidePanelProps) {
+  const [notesMounted, setNotesMounted] = useState(activeTab === 'notes');
+
+  useEffect(() => {
+    if (activeTab === 'notes') {
+      setNotesMounted(true);
+    }
+  }, [activeTab]);
+
+  const showNotes = activeTab === 'notes' || notesMounted;
+
   return (
     <aside
       aria-label="Panel de subrayados y notas"
@@ -121,7 +139,12 @@ export function ReaderSidePanel({
         </Button>
       </div>
 
-      {activeTab === 'highlights' ? (
+      <div
+        className={cn(
+          'min-h-0 flex-1 flex-col',
+          activeTab === 'highlights' ? 'flex' : 'hidden',
+        )}
+      >
         <ReaderHighlightsPanel
           embedded
           itemId={itemId}
@@ -133,19 +156,29 @@ export function ReaderSidePanel({
           highlights={highlights}
           draft={draft}
           onDraftChange={onDraftChange}
+          onHighlightCreated={onHighlightCreated}
           onJumpToPage={onJumpToPage}
           onClose={onClose}
         />
-      ) : (
-        <ReaderNotesSection
-          itemId={itemId}
-          itemTitle={itemTitle}
-          currentPage={currentPage}
-          unitLabel={unitLabel}
-          pendingQuoteInsert={pendingQuoteInsert}
-          onConsumeQuoteInsert={onConsumeQuoteInsert}
-        />
-      )}
+      </div>
+
+      {showNotes ? (
+        <div
+          className={cn(
+            'min-h-0 flex-1 flex-col',
+            activeTab === 'notes' ? 'flex' : 'hidden',
+          )}
+        >
+          <ReaderNotesSection
+            itemId={itemId}
+            itemTitle={itemTitle}
+            currentPage={currentPage}
+            unitLabel={unitLabel}
+            pendingQuoteInsert={pendingQuoteInsert}
+            onConsumeQuoteInsert={onConsumeQuoteInsert}
+          />
+        </div>
+      ) : null}
     </aside>
   );
 }

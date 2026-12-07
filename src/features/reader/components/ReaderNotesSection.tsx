@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import {
   BookmarkPlus,
   Eye,
@@ -19,10 +20,11 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { MarkdownPreview } from '@/components/ui/markdown-preview';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
+import { libraryKeys } from '@/features/library/hooks/useLibraryData';
 import {
   useCreateNote,
   useDeleteNote,
-  useNotesList,
+  useItemNotes,
   useUpdateNote,
 } from '@/features/notes/hooks/useNotes';
 import { cn } from '@/lib/utils';
@@ -52,6 +54,8 @@ interface ReaderNoteDraft {
 type EditorMode = 'edit' | 'preview';
 type SaveStatus = 'saved' | 'pending' | 'saving';
 
+const CHECKLIST_LINE_RE = /^(\s*[-*]\s+\[)[ xX](\])/;
+
 function appendSnippet(existing: string, snippet: string): string {
   if (!existing.trim()) {
     return snippet;
@@ -76,15 +80,13 @@ export function ReaderNotesSection({
   pendingQuoteInsert,
   onConsumeQuoteInsert,
 }: ReaderNotesSectionProps) {
-  const notesQuery = useNotesList(true);
+  const queryClient = useQueryClient();
+  const notesQuery = useItemNotes(itemId);
   const createNoteMutation = useCreateNote();
   const updateNoteMutation = useUpdateNote();
   const deleteNoteMutation = useDeleteNote();
 
-  const bookNotes = useMemo(
-    () => (notesQuery.data ?? []).filter((n) => n.item_id === itemId),
-    [notesQuery.data, itemId],
-  );
+  const bookNotes = notesQuery.data ?? [];
 
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ReaderNoteDraft | null>(null);
@@ -94,7 +96,8 @@ export function ReaderNotesSection({
     useState<NoteWithItem | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const dirtyRef = useRef<{ id: string; patch: UpdateNoteInput } | null>(null);
+  const draftRef = useRef<ReaderNoteDraft | null>(null);
+  const dirtyByIdRef = useRef<Map<string, UpdateNoteInput>>(new Map());
   const autosaveTimerRef = useRef<number | null>(null);
   const updateMutateAsyncRef = useRef(updateNoteMutation.mutateAsync);
   const lastConsumedInsertIdRef = useRef<number | null>(null);
@@ -103,27 +106,80 @@ export function ReaderNotesSection({
     updateMutateAsyncRef.current = updateNoteMutation.mutateAsync;
   }, [updateNoteMutation.mutateAsync]);
 
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  const applyOptimisticCachePatch = useCallback(
+    (noteId: string, patch: UpdateNoteInput) => {
+      const updatedAt = new Date().toISOString();
+      const patchList = (prev: NoteWithItem[] | undefined) => {
+        if (!prev) return prev;
+        return prev.map((note) =>
+          note.id === noteId
+            ? {
+                ...note,
+                ...(patch.title !== undefined ? { title: patch.title } : {}),
+                ...(patch.content !== undefined
+                  ? { content: patch.content }
+                  : {}),
+                updated_at: updatedAt,
+              }
+            : note,
+        );
+      };
+      queryClient.setQueryData<NoteWithItem[]>(
+        libraryKeys.itemNotes(itemId),
+        patchList,
+      );
+      queryClient.setQueryData<NoteWithItem[]>(libraryKeys.notes, patchList);
+    },
+    [itemId, queryClient],
+  );
+
   const flushPendingSave = useCallback(async () => {
     if (autosaveTimerRef.current !== null) {
       window.clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = null;
     }
-    const pending = dirtyRef.current;
-    if (!pending) return;
 
-    dirtyRef.current = null;
-    setSaveStatus('saving');
-    try {
-      await updateMutateAsyncRef.current({
-        id: pending.id,
-        patch: pending.patch,
-      });
-      setSaveStatus((prev) => (prev === 'saving' ? 'saved' : prev));
-    } catch (error) {
-      console.error('Error guardando nota en el lector:', error);
-      setSaveStatus('pending');
+    if (dirtyByIdRef.current.size === 0) return;
+
+    const batch = Array.from(dirtyByIdRef.current.entries());
+    dirtyByIdRef.current.clear();
+
+    for (const [noteId, patch] of batch) {
+      applyOptimisticCachePatch(noteId, patch);
     }
-  }, []);
+
+    setSaveStatus('saving');
+    let hadError = false;
+
+    for (const [noteId, patch] of batch) {
+      try {
+        await updateMutateAsyncRef.current({ id: noteId, patch });
+      } catch (error) {
+        hadError = true;
+        console.error('Error guardando nota en el lector:', error);
+        const newerPatch = dirtyByIdRef.current.get(noteId);
+        dirtyByIdRef.current.set(
+          noteId,
+          newerPatch ? { ...patch, ...newerPatch } : patch,
+        );
+      }
+    }
+
+    if (hadError || dirtyByIdRef.current.size > 0) {
+      setSaveStatus('pending');
+    } else {
+      setSaveStatus((prev) => (prev === 'saving' ? 'saved' : prev));
+    }
+  }, [applyOptimisticCachePatch]);
+
+  const applyOptimisticCachePatchRef = useRef(applyOptimisticCachePatch);
+  useEffect(() => {
+    applyOptimisticCachePatchRef.current = applyOptimisticCachePatch;
+  }, [applyOptimisticCachePatch]);
 
   useEffect(() => {
     return () => {
@@ -131,13 +187,17 @@ export function ReaderNotesSection({
         window.clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = null;
       }
-      const pending = dirtyRef.current;
-      if (pending) {
-        dirtyRef.current = null;
-        void updateMutateAsyncRef.current({
-          id: pending.id,
-          patch: pending.patch,
-        });
+      if (dirtyByIdRef.current.size > 0) {
+        const batch = Array.from(dirtyByIdRef.current.entries());
+        dirtyByIdRef.current.clear();
+        for (const [noteId, patch] of batch) {
+          applyOptimisticCachePatchRef.current(noteId, patch);
+          void updateMutateAsyncRef.current({ id: noteId, patch }).catch(
+            (error) => {
+              console.error('Error guardando nota al cerrar el lector:', error);
+            },
+          );
+        }
       }
     };
   }, []);
@@ -162,54 +222,51 @@ export function ReaderNotesSection({
   // Sync draft only when switching notes so active typing is preserved.
   useEffect(() => {
     if (!selectedNote) {
+      draftRef.current = null;
       setDraft(null);
       return;
     }
-    setDraft((prev) => {
-      if (prev && prev.id === selectedNote.id) {
-        return prev;
-      }
-      setSaveStatus('saved');
-      return {
-        id: selectedNote.id,
-        title: selectedNote.title,
-        content: selectedNote.content,
-      };
-    });
+    if (draftRef.current && draftRef.current.id === selectedNote.id) {
+      return;
+    }
+    const pendingPatch = dirtyByIdRef.current.get(selectedNote.id);
+    const nextDraft: ReaderNoteDraft = {
+      id: selectedNote.id,
+      title: pendingPatch?.title ?? selectedNote.title,
+      content: pendingPatch?.content ?? selectedNote.content,
+    };
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    setSaveStatus(pendingPatch ? 'pending' : 'saved');
   }, [selectedNote]);
 
   const deferredPreviewContent = useDeferredValue(draft?.content ?? '');
 
   const scheduleDraftPatch = useCallback(
     (patch: Partial<Omit<ReaderNoteDraft, 'id'>>) => {
-      setDraft((prev) => {
-        if (!prev) return prev;
-        const next: ReaderNoteDraft = { ...prev, ...patch };
-        const noteId = prev.id;
-        const repoPatch: UpdateNoteInput = {
-          ...(patch.title !== undefined ? { title: patch.title } : {}),
-          ...(patch.content !== undefined ? { content: patch.content } : {}),
-        };
+      const current = draftRef.current;
+      if (!current) return;
 
-        const existingDirty =
-          dirtyRef.current && dirtyRef.current.id === noteId
-            ? dirtyRef.current.patch
-            : {};
-        dirtyRef.current = {
-          id: noteId,
-          patch: { ...existingDirty, ...repoPatch },
-        };
-        setSaveStatus('pending');
+      const next: ReaderNoteDraft = { ...current, ...patch };
+      draftRef.current = next;
+      setDraft(next);
 
-        if (autosaveTimerRef.current !== null) {
-          window.clearTimeout(autosaveTimerRef.current);
-        }
-        autosaveTimerRef.current = window.setTimeout(() => {
-          void flushPendingSave();
-        }, 600);
+      const noteId = current.id;
+      const repoPatch: UpdateNoteInput = {
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.content !== undefined ? { content: patch.content } : {}),
+      };
 
-        return next;
-      });
+      const existingDirty = dirtyByIdRef.current.get(noteId) ?? {};
+      dirtyByIdRef.current.set(noteId, { ...existingDirty, ...repoPatch });
+      setSaveStatus('pending');
+
+      if (autosaveTimerRef.current !== null) {
+        window.clearTimeout(autosaveTimerRef.current);
+      }
+      autosaveTimerRef.current = window.setTimeout(() => {
+        void flushPendingSave();
+      }, 600);
     },
     [flushPendingSave],
   );
@@ -267,8 +324,9 @@ export function ReaderNotesSection({
 
     onConsumeQuoteInsert();
 
-    if (draft) {
-      const nextContent = appendSnippet(draft.content, snippet);
+    const currentDraft = draftRef.current;
+    if (currentDraft) {
+      const nextContent = appendSnippet(currentDraft.content, snippet);
       scheduleDraftPatch({ content: nextContent });
       setEditorMode('edit');
       window.requestAnimationFrame(() => {
@@ -283,22 +341,21 @@ export function ReaderNotesSection({
     if (bookNotes.length > 0) {
       const target = bookNotes[0]!;
       const nextContent = appendSnippet(target.content, snippet);
-      setSelectedNoteId(target.id);
-      setDraft({
+      const nextDraft: ReaderNoteDraft = {
         id: target.id,
         title: target.title,
         content: nextContent,
-      });
+      };
+      draftRef.current = nextDraft;
+      setSelectedNoteId(target.id);
+      setDraft(nextDraft);
       setEditorMode('edit');
-      setSaveStatus('saving');
-      void updateMutateAsyncRef
-        .current({ id: target.id, patch: { content: nextContent } })
-        .then(() => {
-          setSaveStatus((prev) => (prev === 'saving' ? 'saved' : prev));
-        })
-        .catch(() => {
-          setSaveStatus('pending');
-        });
+      const existingDirty = dirtyByIdRef.current.get(target.id) ?? {};
+      dirtyByIdRef.current.set(target.id, {
+        ...existingDirty,
+        content: nextContent,
+      });
+      void flushPendingSave();
       window.setTimeout(() => {
         const el = textareaRef.current;
         if (!el) return;
@@ -314,19 +371,20 @@ export function ReaderNotesSection({
     notesQuery.isLoading,
     unitLabel,
     onConsumeQuoteInsert,
-    draft,
     bookNotes,
     scheduleDraftPatch,
+    flushPendingSave,
     handleCreateBookNote,
   ]);
 
   const insertPageReference = useCallback(() => {
-    if (!draft) return;
+    const current = draftRef.current;
+    if (!current) return;
     const marker = `**${unitLabel} ${currentPage}:** `;
     const textarea = textareaRef.current;
 
     if (editorMode !== 'edit' || !textarea) {
-      const nextContent = appendSnippet(draft.content, marker);
+      const nextContent = appendSnippet(current.content, marker);
       scheduleDraftPatch({ content: nextContent });
       setEditorMode('edit');
       window.setTimeout(() => {
@@ -338,13 +396,13 @@ export function ReaderNotesSection({
       return;
     }
 
-    const start = textarea.selectionStart ?? draft.content.length;
-    const end = textarea.selectionEnd ?? draft.content.length;
+    const start = textarea.selectionStart ?? current.content.length;
+    const end = textarea.selectionEnd ?? current.content.length;
     const needsLeadingNewline =
-      start > 0 && draft.content[start - 1] !== '\n' ? '\n' : '';
+      start > 0 && current.content[start - 1] !== '\n' ? '\n' : '';
     const insertion = `${needsLeadingNewline}${marker}`;
     const nextContent =
-      draft.content.slice(0, start) + insertion + draft.content.slice(end);
+      current.content.slice(0, start) + insertion + current.content.slice(end);
     const cursorPos = start + insertion.length;
 
     scheduleDraftPatch({ content: nextContent });
@@ -354,16 +412,17 @@ export function ReaderNotesSection({
       el.focus();
       el.setSelectionRange(cursorPos, cursorPos);
     });
-  }, [draft, editorMode, unitLabel, currentPage, scheduleDraftPatch]);
+  }, [editorMode, unitLabel, currentPage, scheduleDraftPatch]);
 
   const insertIndentation = useCallback(() => {
-    if (!draft) return;
+    const current = draftRef.current;
+    if (!current) return;
     const textarea = textareaRef.current;
     if (!textarea) return;
-    const start = textarea.selectionStart ?? draft.content.length;
-    const end = textarea.selectionEnd ?? draft.content.length;
+    const start = textarea.selectionStart ?? current.content.length;
+    const end = textarea.selectionEnd ?? current.content.length;
     const nextContent =
-      draft.content.slice(0, start) + '  ' + draft.content.slice(end);
+      current.content.slice(0, start) + '  ' + current.content.slice(end);
     scheduleDraftPatch({ content: nextContent });
     window.requestAnimationFrame(() => {
       const el = textareaRef.current;
@@ -371,23 +430,24 @@ export function ReaderNotesSection({
       el.focus();
       el.setSelectionRange(start + 2, start + 2);
     });
-  }, [draft, scheduleDraftPatch]);
+  }, [scheduleDraftPatch]);
 
   const handleToggleChecklist = useCallback(
     (lineIndex: number, checked: boolean) => {
-      if (!draft) return;
-      const lines = draft.content.split(/\r?\n/);
+      const current = draftRef.current;
+      if (!current) return;
+      const lines = current.content.split(/\r?\n/);
       const targetLine = lines[lineIndex];
       if (targetLine === undefined) return;
       const updatedLine = targetLine.replace(
-        /^(\s*[-*]\s+\[)[ xX](\])/,
+        CHECKLIST_LINE_RE,
         `$1${checked ? 'x' : ' '}$2`,
       );
       if (updatedLine === targetLine) return;
       lines[lineIndex] = updatedLine;
       scheduleDraftPatch({ content: lines.join('\n') });
     },
-    [draft, scheduleDraftPatch],
+    [scheduleDraftPatch],
   );
 
   if (notesQuery.isLoading) {
@@ -612,12 +672,10 @@ export function ReaderNotesSection({
         onConfirm={async () => {
           if (!notePendingDelete) return;
           const deleteId = notePendingDelete.id;
-          if (dirtyRef.current?.id === deleteId) {
-            dirtyRef.current = null;
-            if (autosaveTimerRef.current !== null) {
-              window.clearTimeout(autosaveTimerRef.current);
-              autosaveTimerRef.current = null;
-            }
+          dirtyByIdRef.current.delete(deleteId);
+          if (dirtyByIdRef.current.size === 0 && autosaveTimerRef.current !== null) {
+            window.clearTimeout(autosaveTimerRef.current);
+            autosaveTimerRef.current = null;
           }
           await deleteNoteMutation.mutateAsync(deleteId);
           setNotePendingDelete(null);

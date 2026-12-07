@@ -13,8 +13,26 @@ const INITIAL_STATE: StoredFileBytesState = {
   error: null,
 };
 
+const inFlightFileReads = new Map<string, Promise<Uint8Array>>();
+
+function readStoredFileBytesDedup(filePath: string): Promise<Uint8Array> {
+  const existing = inFlightFileReads.get(filePath);
+  if (existing) {
+    return existing;
+  }
+
+  const request = readStoredFileBytes(filePath).finally(() => {
+    if (inFlightFileReads.get(filePath) === request) {
+      inFlightFileReads.delete(filePath);
+    }
+  });
+  inFlightFileReads.set(filePath, request);
+  return request;
+}
+
 /**
- * Loads raw document bytes from local AppData storage via the services layer.
+ * Loads raw document bytes from local AppData storage via the services layer,
+ * deduplicating concurrent in-flight reads for the same path.
  */
 export function useStoredFileBytes(
   filePath: string | null,
@@ -32,7 +50,7 @@ export function useStoredFileBytes(
     let cancelled = false;
     setState({ bytes: null, loading: true, error: null });
 
-    void readStoredFileBytes(filePath)
+    void readStoredFileBytesDedup(filePath)
       .then((bytes) => {
         if (!cancelled) {
           setState({ bytes, loading: false, error: null });

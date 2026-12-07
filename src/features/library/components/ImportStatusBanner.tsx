@@ -1,4 +1,5 @@
 import { AlertCircle, CheckCircle2, Inbox, Loader2, X } from 'lucide-react';
+import { memo } from 'react';
 import { Button } from '@/components/ui/button';
 import type { ImportBatchProgress, ImportBatchSummary } from '@/types/domain';
 
@@ -10,7 +11,7 @@ interface ImportStatusBannerProps {
   onDismiss: () => void;
 }
 
-export function ImportStatusBanner({
+export const ImportStatusBanner = memo(function ImportStatusBanner({
   progress,
   summary,
   showGoToInbox,
@@ -27,10 +28,15 @@ export function ImportStatusBanner({
       <div
         role="status"
         aria-live="polite"
-        className="fixed right-5 bottom-5 z-40 w-[min(92vw,360px)] rounded-xl border border-border bg-card p-3.5 shadow-xl"
+        className="pointer-events-auto w-[min(92vw,360px)] rounded-xl border border-border bg-card p-3.5 shadow-xl"
       >
         <div className="flex items-center gap-2.5">
-          <Loader2 className="size-4 shrink-0 animate-spin text-accent-brand" />
+          <span
+            aria-hidden="true"
+            className="inline-flex shrink-0 animate-spin text-accent-brand"
+          >
+            <Loader2 className="size-4" />
+          </span>
           <div className="min-w-0 flex-1">
             <p className="font-sans text-xs font-medium text-foreground">
               Importando {progress.current} de {progress.total}
@@ -67,7 +73,7 @@ export function ImportStatusBanner({
     <div
       role="status"
       aria-live="polite"
-      className="fixed right-5 bottom-5 z-40 w-[min(92vw,360px)] rounded-xl border border-border bg-card p-3.5 shadow-xl"
+      className="pointer-events-auto w-[min(92vw,360px)] rounded-xl border border-border bg-card p-3.5 shadow-xl"
     >
       <div className="flex items-start gap-2.5">
         {hasProblems && importedCount === 0 ? (
@@ -140,4 +146,4 @@ export function ImportStatusBanner({
       </div>
     </div>
   );
-}
+});

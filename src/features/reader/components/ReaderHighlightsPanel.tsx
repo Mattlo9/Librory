@@ -7,7 +7,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -26,10 +33,18 @@ import {
 import { cn } from '@/lib/utils';
 import type { Highlight, HighlightColor } from '@/types/domain';
 
+let nextHighlightDraftId = 1;
+
+export function createHighlightDraftId(): number {
+  return nextHighlightDraftId++;
+}
+
 export interface ReaderHighlightDraft {
+  id: number;
   quote_text: string;
   color: HighlightColor;
   page_number: number;
+  fromSelection?: boolean;
 }
 
 interface ReaderHighlightsPanelProps {
@@ -42,10 +57,116 @@ interface ReaderHighlightsPanelProps {
   highlights: Highlight[];
   draft: ReaderHighlightDraft | null;
   onDraftChange: (draft: ReaderHighlightDraft | null) => void;
+  onHighlightCreated?: (
+    color: HighlightColor,
+    fromSelection: boolean,
+  ) => void | Promise<void>;
   onJumpToPage: (page: number) => void;
   onClose: () => void;
   embedded?: boolean;
 }
+
+interface ReaderHighlightCardProps {
+  entry: Highlight;
+  unitLabel: string;
+  isCurrentPage: boolean;
+  isCopied: boolean;
+  onJumpToPage: (page: number) => void;
+  onCopy: (entry: Highlight) => void;
+  onEdit: (id: string) => void;
+  onDelete: (entry: Highlight) => void;
+}
+
+const ReaderHighlightCard = memo(function ReaderHighlightCard({
+  entry,
+  unitLabel,
+  isCurrentPage,
+  isCopied,
+  onJumpToPage,
+  onCopy,
+  onEdit,
+  onDelete,
+}: ReaderHighlightCardProps) {
+  return (
+    <article
+      className={cn(
+        'rounded-xl border border-border border-l-2 bg-background/60 p-3.5 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_140px] hover:border-border/90',
+        HIGHLIGHT_BORDER_CLASS[entry.color],
+      )}
+    >
+      <blockquote className="font-serif text-[14.5px] leading-relaxed text-foreground">
+        &ldquo;{entry.quote_text}&rdquo;
+      </blockquote>
+
+      {entry.note_markdown ? (
+        <div className="mt-2.5 border-t border-border/60 pt-2.5">
+          <MarkdownPreview content={entry.note_markdown} />
+        </div>
+      ) : null}
+
+      <footer className="mt-3 flex items-center justify-between gap-2">
+        {entry.page_number ? (
+          <button
+            type="button"
+            onClick={() => onJumpToPage(entry.page_number!)}
+            className={cn(
+              'rounded-md border px-2 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors',
+              isCurrentPage
+                ? 'border-accent-brand/50 bg-accent-brand/15 text-accent-brand'
+                : 'border-border bg-secondary/50 text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {unitLabel} {entry.page_number}
+          </button>
+        ) : (
+          <span className="font-mono text-[10.5px] text-muted-foreground/70">
+            Nota general
+          </span>
+        )}
+
+        <div className="flex items-center gap-0.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Copiar como Markdown"
+            title="Copiar como Markdown"
+            onClick={() => onCopy(entry)}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            {isCopied ? (
+              <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <Copy className="size-3" />
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Editar subrayado"
+            title="Editar subrayado"
+            onClick={() => onEdit(entry.id)}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <Pencil className="size-3" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Eliminar subrayado"
+            title="Eliminar subrayado"
+            onClick={() => onDelete(entry)}
+            className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+          >
+            <Trash2 className="size-3" />
+          </Button>
+        </div>
+      </footer>
+    </article>
+  );
+});
 
 export function ReaderHighlightsPanel({
   itemId,
@@ -57,6 +178,7 @@ export function ReaderHighlightsPanel({
   highlights,
   draft,
   onDraftChange,
+  onHighlightCreated,
   onJumpToPage,
   onClose,
   embedded = false,
@@ -72,6 +194,11 @@ export function ReaderHighlightsPanel({
     null,
   );
   const copyTimerRef = useRef<number | null>(null);
+  const metaRef = useRef({ itemTitle, itemAuthor });
+
+  useEffect(() => {
+    metaRef.current = { itemTitle, itemAuthor };
+  }, [itemTitle, itemAuthor]);
 
   useEffect(() => {
     return () => {
@@ -81,41 +208,70 @@ export function ReaderHighlightsPanel({
     };
   }, []);
 
-  const currentPageCount = useMemo(
-    () => highlights.filter((h) => h.page_number === currentPage).length,
-    [highlights, currentPage],
-  );
-
-  const visibleHighlights = useMemo(() => {
-    if (scope === 'page') {
-      return highlights.filter((h) => h.page_number === currentPage);
+  const { currentPageCount, visibleHighlights } = useMemo(() => {
+    let pageCount = 0;
+    const pageMatches: Highlight[] = [];
+    for (const h of highlights) {
+      if (h.page_number === currentPage) {
+        pageCount += 1;
+        if (scope === 'page') {
+          pageMatches.push(h);
+        }
+      }
     }
-    return highlights;
+    return {
+      currentPageCount: pageCount,
+      visibleHighlights: scope === 'page' ? pageMatches : highlights,
+    };
   }, [highlights, scope, currentPage]);
 
-  async function handleCopyMarkdown(entry: Highlight) {
+  const handleCopyMarkdown = useCallback((entry: Highlight) => {
     const markdown = formatHighlightAsMarkdown({
       quote: entry.quote_text,
       note: entry.note_markdown,
-      title: itemTitle,
-      author: itemAuthor,
+      title: metaRef.current.itemTitle,
+      author: metaRef.current.itemAuthor,
       pageNumber: entry.page_number,
     });
 
-    try {
-      await navigator.clipboard.writeText(markdown);
-      setCopiedId(entry.id);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedId(null);
-        copyTimerRef.current = null;
-      }, 1500);
-    } catch {
-      // Silenciar si el portapapeles no está disponible en el entorno actual.
-    }
-  }
+    void navigator.clipboard
+      .writeText(markdown)
+      .then(() => {
+        setCopiedId(entry.id);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedId(null);
+          copyTimerRef.current = null;
+        }, 1500);
+      })
+      .catch(() => {
+        // Silenciar si el portapapeles no está disponible en el entorno actual.
+      });
+  }, []);
+
+  const handleStartEdit = useCallback(
+    (id: string) => {
+      onDraftChange(null);
+      setEditingId(id);
+    },
+    [onDraftChange],
+  );
+
+  const handleRequestDelete = useCallback((entry: Highlight) => {
+    setHighlightToDelete(entry);
+  }, []);
+
+  const openNewDraft = () => {
+    setEditingId(null);
+    onDraftChange({
+      id: createHighlightDraftId(),
+      quote_text: '',
+      color: 'amber',
+      page_number: currentPage,
+    });
+  };
 
   const content = (
     <>
@@ -152,7 +308,10 @@ export function ReaderHighlightsPanel({
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              {unitLabel === 'cap.' ? `Cap. ${currentPage}` : `Pág. ${currentPage}`} ({currentPageCount})
+              {unitLabel === 'cap.'
+                ? `Cap. ${currentPage}`
+                : `Pág. ${currentPage}`}{' '}
+              ({currentPageCount})
             </button>
           </div>
 
@@ -160,14 +319,7 @@ export function ReaderHighlightsPanel({
             type="button"
             variant="outline"
             size="xs"
-            onClick={() => {
-              setEditingId(null);
-              onDraftChange({
-                quote_text: '',
-                color: 'amber',
-                page_number: currentPage,
-              });
-            }}
+            onClick={openNewDraft}
             className="shrink-0"
           >
             <Plus className="size-3" />
@@ -195,14 +347,7 @@ export function ReaderHighlightsPanel({
                 type="button"
                 variant="outline"
                 size="xs"
-                onClick={() => {
-                  setEditingId(null);
-                  onDraftChange({
-                    quote_text: '',
-                    color: 'amber',
-                    page_number: currentPage,
-                  });
-                }}
+                onClick={openNewDraft}
               >
                 <Plus className="size-3" />
                 Nuevo
@@ -251,7 +396,10 @@ export function ReaderHighlightsPanel({
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {unitLabel === 'cap.' ? `Cap. ${currentPage}` : `Pág. ${currentPage}`} ({currentPageCount})
+                {unitLabel === 'cap.'
+                  ? `Cap. ${currentPage}`
+                  : `Pág. ${currentPage}`}{' '}
+                ({currentPageCount})
               </button>
             </div>
           </div>
@@ -262,7 +410,7 @@ export function ReaderHighlightsPanel({
         <div className="space-y-3 p-4">
           {draft ? (
             <HighlightEditorForm
-              key={`draft-${draft.page_number}-${draft.quote_text.slice(0, 16)}`}
+              key={`draft-${draft.id}`}
               initialQuote={draft.quote_text}
               initialColor={draft.color}
               initialPageNumber={draft.page_number}
@@ -277,6 +425,12 @@ export function ReaderHighlightsPanel({
                   color: values.color,
                   page_number: values.page_number,
                 });
+                if (onHighlightCreated) {
+                  await onHighlightCreated(
+                    values.color,
+                    Boolean(draft.fromSelection),
+                  );
+                }
                 onDraftChange(null);
               }}
               onCancel={() => onDraftChange(null)}
@@ -330,87 +484,17 @@ export function ReaderHighlightsPanel({
             }
 
             return (
-              <article
+              <ReaderHighlightCard
                 key={entry.id}
-                className={cn(
-                  'rounded-xl border border-border border-l-2 bg-background/60 p-3.5 transition-colors hover:border-border/90',
-                  HIGHLIGHT_BORDER_CLASS[entry.color],
-                )}
-              >
-                <blockquote className="font-serif text-[14.5px] leading-relaxed text-foreground">
-                  &ldquo;{entry.quote_text}&rdquo;
-                </blockquote>
-
-                {entry.note_markdown ? (
-                  <div className="mt-2.5 border-t border-border/60 pt-2.5">
-                    <MarkdownPreview content={entry.note_markdown} />
-                  </div>
-                ) : null}
-
-                <footer className="mt-3 flex items-center justify-between gap-2">
-                  {entry.page_number ? (
-                    <button
-                      type="button"
-                      onClick={() => onJumpToPage(entry.page_number!)}
-                      className={cn(
-                        'rounded-md border px-2 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors',
-                        entry.page_number === currentPage
-                          ? 'border-accent-brand/50 bg-accent-brand/15 text-accent-brand'
-                          : 'border-border bg-secondary/50 text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {unitLabel} {entry.page_number}
-                    </button>
-                  ) : (
-                    <span className="font-mono text-[10.5px] text-muted-foreground/70">
-                      Nota general
-                    </span>
-                  )}
-
-                  <div className="flex items-center gap-0.5">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Copiar como Markdown"
-                      title="Copiar como Markdown"
-                      onClick={() => void handleCopyMarkdown(entry)}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      {copiedId === entry.id ? (
-                        <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <Copy className="size-3" />
-                      )}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Editar subrayado"
-                      title="Editar subrayado"
-                      onClick={() => {
-                        onDraftChange(null);
-                        setEditingId(entry.id);
-                      }}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      <Pencil className="size-3" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Eliminar subrayado"
-                      title="Eliminar subrayado"
-                      onClick={() => setHighlightToDelete(entry)}
-                      className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                    >
-                      <Trash2 className="size-3" />
-                    </Button>
-                  </div>
-                </footer>
-              </article>
+                entry={entry}
+                unitLabel={unitLabel}
+                isCurrentPage={entry.page_number === currentPage}
+                isCopied={copiedId === entry.id}
+                onJumpToPage={onJumpToPage}
+                onCopy={handleCopyMarkdown}
+                onEdit={handleStartEdit}
+                onDelete={handleRequestDelete}
+              />
             );
           })}
         </div>

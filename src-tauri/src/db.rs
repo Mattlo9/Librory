@@ -4,11 +4,14 @@ use crate::validation::{
     validate_hex_color, validate_iso_date_key, validate_item_file_path, validate_item_id,
 };
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{
+    params, params_from_iter, types::Value, Connection, OptionalExtension, TransactionBehavior,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 const INITIAL_SCHEMA_SQL: &str = include_str!("../migrations/001_initial_schema.sql");
@@ -16,6 +19,8 @@ const ADD_FAVORITES_SQL: &str = include_str!("../migrations/002_add_favorites.sq
 const ADD_STUDY_SESSIONS_SQL: &str = include_str!("../migrations/003_add_study_sessions.sql");
 const ADD_NOTES_SQL: &str = include_str!("../migrations/004_add_notes.sql");
 const SECURITY_HARDENING_SQL: &str = include_str!("../migrations/005_security_hardening.sql");
+const PERFORMANCE_INDEXES_AND_FTS_SQL: &str =
+    include_str!("../migrations/006_performance_indexes_and_fts.sql");
 
 const EXPECTED_TABLES: &[&str] = &[
     "items",
@@ -35,10 +40,84 @@ const MAX_TITLE_LEN: usize = 512;
 const MAX_AUTHOR_LEN: usize = 256;
 const MAX_TEXT_FIELD_LEN: usize = 2 * 1024 * 1024; // 2 MiB for long markdown notes/quotes
 const MAX_BULK_IDS: usize = 10_000;
-const SQLITE_CHUNK_SIZE: usize = 400;
+const PREPARED_STMT_CACHE_CAPACITY: usize = 96;
 
+// Explicit column projections aligned 1:1 with integer indices in row mappers (0..N).
+const ITEMS_COLUMNS: &str = "id, title, author, type, status, file_path, cover_path, \
+    file_format, file_hash, file_size, page_count, current_page, is_favorite, notes, \
+    last_opened_at, created_at, updated_at";
+
+const ITEMS_COLUMNS_ALIASED: &str = "i.id, i.title, i.author, i.type, i.status, i.file_path, \
+    i.cover_path, i.file_format, i.file_hash, i.file_size, i.page_count, i.current_page, \
+    i.is_favorite, i.notes, i.last_opened_at, i.created_at, i.updated_at";
+
+const SHELF_COLUMNS: &str =
+    "id, name, parent_id, category, sort_order, created_at, updated_at";
+
+const TAG_COLUMNS: &str = "id, name, color, created_at";
+
+const HIGHLIGHT_COLUMNS: &str = "id, item_id, quote_text, note_markdown, page_number, \
+    location_cfi, color, created_at, updated_at";
+
+const HIGHLIGHT_WITH_ITEM_COLUMNS: &str = "h.id, h.item_id, h.quote_text, h.note_markdown, \
+    h.page_number, h.location_cfi, h.color, h.created_at, h.updated_at, \
+    i.title, i.author, i.type, i.file_format, i.file_path";
+
+const NOTE_COLUMNS: &str = "id, title, content, folder, tags_json, item_id, is_pinned, \
+    created_at, updated_at";
+
+const NOTE_WITH_ITEM_COLUMNS: &str = "n.id, n.title, n.content, n.folder, n.tags_json, \
+    n.item_id, n.is_pinned, n.created_at, n.updated_at, i.title, i.author";
+
+const STUDY_SESSION_COLUMNS: &str = "id, item_id, phase, planned_seconds, duration_seconds, \
+    completed, started_at, ended_at, local_date, local_hour, created_at";
+
+const STUDY_SESSION_WITH_ITEM_COLUMNS: &str = "s.id, s.item_id, s.phase, s.planned_seconds, \
+    s.duration_seconds, s.completed, s.started_at, s.ended_at, s.local_date, s.local_hour, \
+    s.created_at, i.title, i.author";
+
+#[derive(Clone)]
 pub struct DbState {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl DbState {
+    pub(crate) fn conn_arc(&self) -> Arc<Mutex<Connection>> {
+        Arc::clone(&self.conn)
+    }
+
+    async fn with_conn<T, F>(&self, f: F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T, String> + Send + 'static,
+    {
+        let conn_arc = Arc::clone(&self.conn);
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut conn = conn_arc
+                .lock()
+                .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+            f(&mut conn)
+        })
+        .await
+        .map_err(|_| "Error interno ejecutando operación de base de datos.".to_string())?
+    }
+}
+
+pub(crate) fn has_file_hash_arc(
+    conn_arc: &Arc<Mutex<Connection>>,
+    file_hash: &str,
+) -> Result<bool, String> {
+    let conn = conn_arc
+        .lock()
+        .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+    let mut stmt = conn
+        .prepare_cached("SELECT 1 FROM items WHERE file_hash = ?1 LIMIT 1")
+        .map_err(|err| format!("Error verificando duplicado en base de datos: {err}"))?;
+    let found = stmt
+        .query_row(params![file_hash], |_| Ok(()))
+        .optional()
+        .map_err(|err| format!("Error consultando duplicado en base de datos: {err}"))?;
+    Ok(found.is_some())
 }
 
 struct MigrationSpec {
@@ -74,6 +153,11 @@ fn migration_specs() -> Vec<MigrationSpec> {
             description: "security_integrity_constraints",
             sql: SECURITY_HARDENING_SQL,
         },
+        MigrationSpec {
+            version: 6,
+            description: "performance_indexes_and_external_content_fts5",
+            sql: PERFORMANCE_INDEXES_AND_FTS_SQL,
+        },
     ]
 }
 
@@ -84,9 +168,13 @@ fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), String>
          PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA busy_timeout = 5000;
-         PRAGMA trusted_schema = OFF;",
+         PRAGMA trusted_schema = OFF;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -16000;",
     )
     .map_err(|err| format!("Error configurando PRAGMAs de SQLite: {err}"))?;
+
+    conn.set_prepared_statement_cache_capacity(PREPARED_STMT_CACHE_CAPACITY);
 
     // Explicitly block ATTACH / DETACH database operations at the SQLite authorizer level.
     conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
@@ -123,7 +211,12 @@ fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), String>
 
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|err| format!("Error iniciando transacción de migración {}: {err}", spec.version))?;
+            .map_err(|err| {
+                format!(
+                    "Error iniciando transacción de migración {}: {err}",
+                    spec.version
+                )
+            })?;
         tx.execute_batch(spec.sql)
             .map_err(|err| format!("Error aplicando migración {}: {err}", spec.version))?;
 
@@ -141,6 +234,9 @@ fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), String>
             .map_err(|err| format!("Error confirmando migración {}: {err}", spec.version))?;
     }
 
+    conn.execute_batch("PRAGMA optimize = 0x10002;")
+        .map_err(|err| format!("Error optimizando estadísticas de SQLite: {err}"))?;
+
     Ok(())
 }
 
@@ -153,7 +249,7 @@ pub fn init_db(app: &tauri::AppHandle) -> Result<DbState, Box<dyn std::error::Er
     configure_and_migrate_connection(&mut conn)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err))?;
     Ok(DbState {
-        conn: Mutex::new(conn),
+        conn: Arc::new(Mutex::new(conn)),
     })
 }
 
@@ -165,9 +261,34 @@ where
     Deserialize::deserialize(deserializer).map(Some)
 }
 
-fn utc_now_iso(conn: &Connection) -> Result<String, String> {
-    conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))
-        .map_err(|err| format!("Error generando marca de tiempo UTC: {err}"))
+/// Formats the current UTC timestamp as `YYYY-MM-DDTHH:MM:SS.mmmZ` in Rust without a SQLite round-trip.
+fn utc_now_iso() -> String {
+    let duration = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    format_unix_millis_iso(duration.as_secs(), duration.subsec_millis())
+}
+
+fn format_unix_millis_iso(total_secs: u64, millis: u32) -> String {
+    let days = (total_secs / 86_400) as i64;
+    let secs_of_day = total_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    // Howard Hinnant's civil_from_days algorithm (exact for all proleptic Gregorian dates).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64; // [0, 146096]
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let day = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    let year = if month <= 2 { y + 1 } else { y };
+
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
 fn validate_item_type(v: &str) -> Result<&str, String> {
@@ -213,10 +334,14 @@ fn validate_pomodoro_phase(v: &str) -> Result<&str, String> {
 }
 
 fn clean_bounded_text(raw: &str, max_chars: usize) -> String {
-    raw.chars()
-        .filter(|ch| *ch != '\0')
-        .take(max_chars)
-        .collect()
+    if raw.len() <= max_chars && !raw.as_bytes().contains(&0) {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len().min(max_chars));
+    for ch in raw.chars().filter(|ch| *ch != '\0').take(max_chars) {
+        out.push(ch);
+    }
+    out
 }
 
 fn normalize_note_tags(tags: &[String]) -> Vec<String> {
@@ -243,9 +368,26 @@ fn normalize_note_tags(tags: &[String]) -> Vec<String> {
 }
 
 fn parse_tags_json(raw: &str) -> Vec<String> {
+    if raw == "[]" || raw.is_empty() {
+        return Vec::new();
+    }
     serde_json::from_str::<Vec<String>>(raw)
         .map(|tags| normalize_note_tags(&tags))
         .unwrap_or_default()
+}
+
+fn dedup_bulk_ids(ids: Vec<String>) -> Result<Vec<String>, String> {
+    if ids.len() > MAX_BULK_IDS {
+        return Err("Demasiados elementos en operación en lote.".to_string());
+    }
+    let mut seen = HashSet::with_capacity(ids.len());
+    let mut unique = Vec::with_capacity(ids.len());
+    for id in ids {
+        if seen.insert(id.clone()) {
+            unique.push(id);
+        }
+    }
+    Ok(unique)
 }
 
 // ============================================================================
@@ -589,6 +731,7 @@ pub struct ShelfProgressRow {
 pub struct ReadingStatsRawPayload {
     pub items: Vec<LibraryItem>,
     pub top_shelves: Vec<ShelfProgressRow>,
+    pub highlight_count: i64,
     pub highlight_created_at: Vec<String>,
 }
 
@@ -607,114 +750,152 @@ pub struct ActivityStatsRawPayload {
 }
 
 // ============================================================================
-// Row Mappers
+// Row Mappers (positional integer indexing aligned with explicit SELECT lists)
 // ============================================================================
 
 fn map_library_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem> {
     Ok(LibraryItem {
-        id: row.get("id")?,
-        title: row.get("title")?,
-        author: row.get("author")?,
-        item_type: row.get("type")?,
-        status: row.get("status")?,
-        file_path: row.get("file_path")?,
-        cover_path: row.get("cover_path")?,
-        file_format: row.get("file_format")?,
-        file_hash: row.get("file_hash")?,
-        file_size: row.get("file_size")?,
-        page_count: row.get("page_count")?,
-        current_page: row.get("current_page")?,
-        is_favorite: row.get("is_favorite")?,
-        notes: row.get("notes")?,
-        last_opened_at: row.get("last_opened_at")?,
-        created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
+        id: row.get(0)?,
+        title: row.get(1)?,
+        author: row.get(2)?,
+        item_type: row.get(3)?,
+        status: row.get(4)?,
+        file_path: row.get(5)?,
+        cover_path: row.get(6)?,
+        file_format: row.get(7)?,
+        file_hash: row.get(8)?,
+        file_size: row.get(9)?,
+        page_count: row.get(10)?,
+        current_page: row.get(11)?,
+        is_favorite: row.get(12)?,
+        notes: row.get(13)?,
+        last_opened_at: row.get(14)?,
+        created_at: row.get(15)?,
+        updated_at: row.get(16)?,
     })
 }
 
 fn map_shelf(row: &rusqlite::Row<'_>) -> rusqlite::Result<Shelf> {
     Ok(Shelf {
-        id: row.get("id")?,
-        name: row.get("name")?,
-        parent_id: row.get("parent_id")?,
-        category: row.get("category")?,
-        sort_order: row.get("sort_order")?,
-        created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
+        id: row.get(0)?,
+        name: row.get(1)?,
+        parent_id: row.get(2)?,
+        category: row.get(3)?,
+        sort_order: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
     })
 }
 
 fn map_tag(row: &rusqlite::Row<'_>) -> rusqlite::Result<Tag> {
     Ok(Tag {
-        id: row.get("id")?,
-        name: row.get("name")?,
-        color: row.get("color")?,
-        created_at: row.get("created_at")?,
+        id: row.get(0)?,
+        name: row.get(1)?,
+        color: row.get(2)?,
+        created_at: row.get(3)?,
     })
 }
 
 fn map_highlight(row: &rusqlite::Row<'_>) -> rusqlite::Result<Highlight> {
     Ok(Highlight {
-        id: row.get("id")?,
-        item_id: row.get("item_id")?,
-        quote_text: row.get("quote_text")?,
-        note_markdown: row.get("note_markdown")?,
-        page_number: row.get("page_number")?,
-        location_cfi: row.get("location_cfi")?,
-        color: row.get("color")?,
-        created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
+        id: row.get(0)?,
+        item_id: row.get(1)?,
+        quote_text: row.get(2)?,
+        note_markdown: row.get(3)?,
+        page_number: row.get(4)?,
+        location_cfi: row.get(5)?,
+        color: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
     })
 }
 
 fn map_highlight_with_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<HighlightWithItem> {
     Ok(HighlightWithItem {
         highlight: map_highlight(row)?,
-        item_title: row.get("item_title")?,
-        item_author: row.get("item_author")?,
-        item_type: row.get("item_type")?,
-        item_file_format: row.get("item_file_format")?,
-        item_file_path: row.get("item_file_path")?,
+        item_title: row.get(9)?,
+        item_author: row.get(10)?,
+        item_type: row.get(11)?,
+        item_file_format: row.get(12)?,
+        item_file_path: row.get(13)?,
+    })
+}
+
+fn map_note_base(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteWithItem> {
+    let tags_json: String = row.get(4)?;
+    let tags = parse_tags_json(&tags_json);
+    Ok(NoteWithItem {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        content: row.get(2)?,
+        folder: row.get(3)?,
+        tags_json,
+        item_id: row.get(5)?,
+        is_pinned: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
+        tags,
+        item_title: None,
+        item_author: None,
     })
 }
 
 fn map_note_with_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteWithItem> {
-    let tags_json: String = row.get("tags_json")?;
+    let tags_json: String = row.get(4)?;
     let tags = parse_tags_json(&tags_json);
     Ok(NoteWithItem {
-        id: row.get("id")?,
-        title: row.get("title")?,
-        content: row.get("content")?,
-        folder: row.get("folder")?,
+        id: row.get(0)?,
+        title: row.get(1)?,
+        content: row.get(2)?,
+        folder: row.get(3)?,
         tags_json,
-        item_id: row.get("item_id")?,
-        is_pinned: row.get("is_pinned")?,
-        created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
+        item_id: row.get(5)?,
+        is_pinned: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
         tags,
-        item_title: row.get("item_title")?,
-        item_author: row.get("item_author")?,
+        item_title: row.get(9)?,
+        item_author: row.get(10)?,
     })
 }
 
 fn map_study_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<StudySession> {
     Ok(StudySession {
-        id: row.get("id")?,
-        item_id: row.get("item_id")?,
-        phase: row.get("phase")?,
-        planned_seconds: row.get("planned_seconds")?,
-        duration_seconds: row.get("duration_seconds")?,
-        completed: row.get("completed")?,
-        started_at: row.get("started_at")?,
-        ended_at: row.get("ended_at")?,
-        local_date: row.get("local_date")?,
-        local_hour: row.get("local_hour")?,
-        created_at: row.get("created_at")?,
+        id: row.get(0)?,
+        item_id: row.get(1)?,
+        phase: row.get(2)?,
+        planned_seconds: row.get(3)?,
+        duration_seconds: row.get(4)?,
+        completed: row.get(5)?,
+        started_at: row.get(6)?,
+        ended_at: row.get(7)?,
+        local_date: row.get(8)?,
+        local_hour: row.get(9)?,
+        created_at: row.get(10)?,
     })
 }
 
+fn attach_note_item_meta(conn: &Connection, note: &mut NoteWithItem) -> Result<(), String> {
+    if let Some(ref item_id) = note.item_id {
+        let mut stmt = conn
+            .prepare_cached("SELECT title, author FROM items WHERE id = ?1 LIMIT 1")
+            .map_err(|err| err.to_string())?;
+        if let Some((title, author)) = stmt
+            .query_row(params![item_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()
+            .map_err(|err| err.to_string())?
+        {
+            note.item_title = Some(title);
+            note.item_author = Some(author);
+        }
+    }
+    Ok(())
+}
+
 // ============================================================================
-// Filter Helpers
+// Filter Helpers (EXISTS semi-joins — zero SELECT DISTINCT / zero 900-shelf cap)
 // ============================================================================
 
 fn resolve_order_clause(sort_by: Option<&str>, recent_only: bool) -> &'static str {
@@ -732,13 +913,11 @@ fn resolve_order_clause(sort_by: Option<&str>, recent_only: bool) -> &'static st
 
 struct FilterSql {
     empty_result: bool,
-    joins_sql: String,
     where_sql: String,
     params: Vec<Value>,
 }
 
 fn build_filter_sql(filter: &ItemFilter) -> Result<FilterSql, String> {
-    let mut joins = Vec::new();
     let mut clauses = Vec::new();
     let mut values: Vec<Value> = Vec::new();
 
@@ -746,7 +925,6 @@ fn build_filter_sql(filter: &ItemFilter) -> Result<FilterSql, String> {
         if shelf_ids.is_empty() {
             return Ok(FilterSql {
                 empty_result: true,
-                joins_sql: String::new(),
                 where_sql: String::new(),
                 params: Vec::new(),
             });
@@ -754,32 +932,51 @@ fn build_filter_sql(filter: &ItemFilter) -> Result<FilterSql, String> {
         if shelf_ids.len() > MAX_BULK_IDS {
             return Err("Demasiadas estanterías en el filtro.".to_string());
         }
-        joins.push("INNER JOIN item_shelves ishf ON ishf.item_id = i.id");
-        let unique: Vec<&String> = {
-            let mut seen = HashSet::new();
-            shelf_ids.iter().filter(|id| seen.insert(*id)).take(900).collect()
-        };
-        let placeholders: Vec<String> = unique
+        let mut seen = HashSet::with_capacity(shelf_ids.len());
+        let unique: Vec<&str> = shelf_ids
             .iter()
-            .map(|sid| {
-                values.push(Value::Text((*sid).clone()));
-                format!("?{}", values.len())
-            })
+            .filter(|id| !id.is_empty() && seen.insert(id.as_str()))
+            .map(String::as_str)
             .collect();
-        clauses.push(format!("ishf.shelf_id IN ({})", placeholders.join(", ")));
+        if unique.is_empty() {
+            return Ok(FilterSql {
+                empty_result: true,
+                where_sql: String::new(),
+                params: Vec::new(),
+            });
+        }
+        if unique.len() == 1 {
+            values.push(Value::Text(unique[0].to_string()));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM item_shelves ishf WHERE ishf.item_id = i.id AND ishf.shelf_id = ?{})",
+                values.len()
+            ));
+        } else {
+            let ids_json = serde_json::to_string(&unique)
+                .map_err(|err| format!("Error serializando filtro de estanterías: {err}"))?;
+            values.push(Value::Text(ids_json));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM item_shelves ishf WHERE ishf.item_id = i.id AND ishf.shelf_id IN (SELECT value FROM json_each(?{})))",
+                values.len()
+            ));
+        }
     } else if let Some(ref shelf_id) = filter.shelf_id {
         if !shelf_id.is_empty() {
-            joins.push("INNER JOIN item_shelves ishf ON ishf.item_id = i.id");
             values.push(Value::Text(shelf_id.clone()));
-            clauses.push(format!("ishf.shelf_id = ?{}", values.len()));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM item_shelves ishf WHERE ishf.item_id = i.id AND ishf.shelf_id = ?{})",
+                values.len()
+            ));
         }
     }
 
     if let Some(ref tag_id) = filter.tag_id {
         if !tag_id.is_empty() {
-            joins.push("INNER JOIN item_tags itag ON itag.item_id = i.id");
             values.push(Value::Text(tag_id.clone()));
-            clauses.push(format!("itag.tag_id = ?{}", values.len()));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM item_tags itag WHERE itag.item_id = i.id AND itag.tag_id = ?{})",
+                values.len()
+            ));
         }
     }
 
@@ -805,7 +1002,6 @@ fn build_filter_sql(filter: &ItemFilter) -> Result<FilterSql, String> {
 
     Ok(FilterSql {
         empty_result: false,
-        joins_sql: joins.join("\n"),
         where_sql: if clauses.is_empty() {
             String::new()
         } else {
@@ -816,33 +1012,42 @@ fn build_filter_sql(filter: &ItemFilter) -> Result<FilterSql, String> {
 }
 
 fn query_item_by_id_internal(conn: &Connection, id: &str) -> Result<Option<LibraryItem>, String> {
-    conn.query_row("SELECT * FROM items WHERE id = ?1 LIMIT 1", params![id], map_library_item)
+    let sql = format!("SELECT {ITEMS_COLUMNS} FROM items WHERE id = ?1 LIMIT 1");
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|err| format!("Error preparando consulta de libro: {err}"))?;
+    stmt.query_row(params![id], map_library_item)
         .optional()
         .map_err(|err| format!("Error consultando libro: {err}"))
 }
 
-fn query_list_items_internal(conn: &Connection, filter: &ItemFilter) -> Result<Vec<LibraryItem>, String> {
-    let mut parts = build_filter_sql(filter)?;
+fn query_list_items_with_parts(
+    conn: &Connection,
+    mut parts: FilterSql,
+    sort_by: Option<&str>,
+    recent_only: bool,
+    limit: Option<i64>,
+) -> Result<Vec<LibraryItem>, String> {
     if parts.empty_result {
         return Ok(Vec::new());
     }
 
-    let order_sql = resolve_order_clause(filter.sort_by.as_deref(), filter.recent_only.unwrap_or(false));
+    let order_sql = resolve_order_clause(sort_by, recent_only);
     let mut limit_sql = String::new();
-    if let Some(limit) = filter.limit {
-        if limit > 0 {
-            let safe_limit = limit.min(10_000);
+    if let Some(limit_val) = limit {
+        if limit_val > 0 {
+            let safe_limit = limit_val.min(10_000);
             parts.params.push(Value::Integer(safe_limit));
             limit_sql = format!("LIMIT ?{}", parts.params.len());
         }
     }
 
     let sql = format!(
-        "SELECT DISTINCT i.* FROM items i {} {} {} {}",
-        parts.joins_sql, parts.where_sql, order_sql, limit_sql
+        "SELECT {ITEMS_COLUMNS_ALIASED} FROM items i {} {} {}",
+        parts.where_sql, order_sql, limit_sql
     );
     let mut stmt = conn
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|err| format!("Error preparando consulta de libros: {err}"))?;
     let rows = stmt
         .query_map(params_from_iter(parts.params.iter()), map_library_item)
@@ -855,78 +1060,174 @@ fn query_list_items_internal(conn: &Connection, filter: &ItemFilter) -> Result<V
     Ok(out)
 }
 
+fn aggregate_shelf_counts(
+    shelves: Vec<Shelf>,
+    links: Vec<(String, String)>,
+) -> Vec<ShelfWithCount> {
+    let shelf_count = shelves.len();
+    let mut shelf_idx_by_id: HashMap<&str, usize> = HashMap::with_capacity(shelf_count);
+    for (idx, shelf) in shelves.iter().enumerate() {
+        shelf_idx_by_id.insert(shelf.id.as_str(), idx);
+    }
+
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); shelf_count];
+    for (idx, shelf) in shelves.iter().enumerate() {
+        if let Some(ref pid) = shelf.parent_id {
+            if let Some(&parent_idx) = shelf_idx_by_id.get(pid.as_str()) {
+                children[parent_idx].push(idx);
+            }
+        }
+    }
+
+    let mut item_intern: HashMap<String, u32> = HashMap::new();
+    let mut next_item_id: u32 = 0;
+    let mut direct_items: Vec<Vec<u32>> = vec![Vec::new(); shelf_count];
+    for (item_id, shelf_id) in links {
+        if let Some(&s_idx) = shelf_idx_by_id.get(shelf_id.as_str()) {
+            let interned = *item_intern.entry(item_id).or_insert_with(|| {
+                let assigned = next_item_id;
+                next_item_id = next_item_id.saturating_add(1);
+                assigned
+            });
+            direct_items[s_idx].push(interned);
+        }
+    }
+
+    // Drop string-keyed borrow maps before moving `shelves` into result structs.
+    drop(shelf_idx_by_id);
+    drop(item_intern);
+
+    let mut visited_gen: Vec<u32> = vec![0; shelf_count];
+    let mut current_gen: u32 = 0;
+    let mut stack: Vec<usize> = Vec::new();
+    let mut distinct_items: HashSet<u32> = HashSet::new();
+
+    shelves
+        .into_iter()
+        .enumerate()
+        .map(|(idx, shelf)| {
+            let direct_count = direct_items[idx].len() as i64;
+            let total_count = if children[idx].is_empty() {
+                direct_count
+            } else {
+                current_gen = current_gen.wrapping_add(1);
+                if current_gen == 0 {
+                    visited_gen.fill(0);
+                    current_gen = 1;
+                }
+                stack.clear();
+                distinct_items.clear();
+                stack.push(idx);
+                visited_gen[idx] = current_gen;
+                while let Some(node) = stack.pop() {
+                    for &item_u32 in &direct_items[node] {
+                        distinct_items.insert(item_u32);
+                    }
+                    for &child in &children[node] {
+                        if visited_gen[child] != current_gen {
+                            visited_gen[child] = current_gen;
+                            stack.push(child);
+                        }
+                    }
+                }
+                distinct_items.len() as i64
+            };
+            ShelfWithCount {
+                shelf,
+                direct_item_count: direct_count,
+                item_count: total_count,
+            }
+        })
+        .collect()
+}
+
 // ============================================================================
 // Health & Smoke Test Commands
 // ============================================================================
 
 #[tauri::command]
-pub fn db_check_health(state: tauri::State<'_, DbState>) -> Result<DatabaseHealthReport, String> {
-    let conn = state.conn.lock().map_err(|_| "Bloqueo de base de datos corrupto.".to_string())?;
+pub async fn db_check_health(
+    state: tauri::State<'_, DbState>,
+) -> Result<DatabaseHealthReport, String> {
+    state
+        .with_conn(|conn| {
+            let tables: Vec<String> = {
+                let mut table_stmt = conn
+                    .prepare_cached(
+                        "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                    )
+                    .map_err(|err| format!("Error consultando tablas: {err}"))?;
+                let rows = table_stmt
+                    .query_map([], |r| r.get(0))
+                    .map_err(|err| format!("Error listando tablas: {err}"))?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| format!("Error leyendo tablas: {err}"))?
+            };
 
-    let mut table_stmt = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name")
-        .map_err(|err| format!("Error consultando tablas: {err}"))?;
-    let tables: Vec<String> = table_stmt
-        .query_map([], |r| r.get(0))
-        .map_err(|err| format!("Error listando tablas: {err}"))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| format!("Error leyendo tablas: {err}"))?;
+            let fk: i64 = conn
+                .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+                .map_err(|err| format!("Error consultando PRAGMA foreign_keys: {err}"))?;
+            let rt: i64 = conn
+                .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
+                .map_err(|err| format!("Error consultando PRAGMA recursive_triggers: {err}"))?;
+            let journal_mode: String = conn
+                .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+                .map_err(|err| format!("Error consultando PRAGMA journal_mode: {err}"))?;
 
-    let fk: i64 = conn
-        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
-        .unwrap_or(0);
-    let rt: i64 = conn
-        .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
-        .unwrap_or(0);
-    let journal_mode: String = conn
-        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
-        .unwrap_or_else(|_| "unknown".to_string());
+            let applied_migrations: Vec<i64> = {
+                let mut mig_stmt = conn
+                    .prepare_cached(
+                        "SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version",
+                    )
+                    .map_err(|err| format!("Error consultando migraciones: {err}"))?;
+                let rows = mig_stmt
+                    .query_map([], |r| r.get(0))
+                    .map_err(|err| format!("Error listando migraciones: {err}"))?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| format!("Error leyendo migraciones: {err}"))?
+            };
 
-    let mut mig_stmt = conn
-        .prepare("SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version")
-        .map_err(|err| format!("Error consultando migraciones: {err}"))?;
-    let applied_migrations: Vec<i64> = mig_stmt
-        .query_map([], |r| r.get(0))
-        .map_err(|err| format!("Error listando migraciones: {err}"))?
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap_or_default();
+            let items_count: i64 = conn
+                .prepare_cached("SELECT COUNT(*) FROM items")
+                .map_err(|err| format!("Error preparando conteo de recursos: {err}"))?
+                .query_row([], |r| r.get(0))
+                .map_err(|err| format!("Error contando recursos: {err}"))?;
 
-    let items_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0))
-        .unwrap_or(0);
-    let fts_indexed_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM items_fts", [], |r| r.get(0))
-        .unwrap_or(0);
+            let fts_indexed_count: i64 = conn
+                .prepare_cached("SELECT COUNT(*) FROM items_fts_docsize")
+                .map_err(|err| format!("Error preparando conteo FTS5: {err}"))?
+                .query_row([], |r| r.get(0))
+                .map_err(|err| format!("Error contando documentos FTS5: {err}"))?;
 
-    let table_set: HashSet<&str> = tables.iter().map(|s| s.as_str()).collect();
-    let missing_tables: Vec<String> = EXPECTED_TABLES
-        .iter()
-        .filter(|name| !table_set.contains(**name))
-        .map(|s| (*s).to_string())
-        .collect();
+            let table_set: HashSet<&str> = tables.iter().map(|s| s.as_str()).collect();
+            let missing_tables: Vec<String> = EXPECTED_TABLES
+                .iter()
+                .filter(|name| !table_set.contains(**name))
+                .map(|s| (*s).to_string())
+                .collect();
 
-    Ok(DatabaseHealthReport {
-        connected: true,
-        journal_mode,
-        foreign_keys_enabled: fk == 1,
-        recursive_triggers_enabled: rt == 1,
-        tables,
-        missing_tables,
-        applied_migrations,
-        items_count,
-        fts_indexed_count,
-    })
+            Ok(DatabaseHealthReport {
+                connected: true,
+                journal_mode,
+                foreign_keys_enabled: fk == 1,
+                recursive_triggers_enabled: rt == 1,
+                tables,
+                missing_tables,
+                applied_migrations,
+                items_count,
+                fts_indexed_count,
+            })
+        })
+        .await
 }
 
-/// Runs FTS5 smoke test inside an isolated in-memory SQLite database (never mutates production `library.db`).
-#[tauri::command]
-pub fn db_run_fts_smoke_test() -> Result<FtsSmokeTestResult, String> {
+fn run_fts_smoke_test_sync() -> Result<FtsSmokeTestResult, String> {
     let mut mem = Connection::open_in_memory()
         .map_err(|err| format!("No se pudo inicializar SQLite en memoria: {err}"))?;
     configure_and_migrate_connection(&mut mem)?;
 
     let temp_id = format!("smoke-{}", uuid::Uuid::new_v4());
-    let now = utc_now_iso(&mem)?;
+    let now = utc_now_iso();
     mem.execute(
         "INSERT INTO items (id, title, author, type, status, file_path, file_format, notes, created_at, updated_at)
          VALUES (?1, ?2, ?3, 'paper', 'inbox', ?4, 'pdf', ?5, ?6, ?6)",
@@ -944,8 +1245,11 @@ pub fn db_run_fts_smoke_test() -> Result<FtsSmokeTestResult, String> {
     let match_expr = sanitize_fts_query("filosofia");
     let matched_title: Option<String> = mem
         .query_row(
-            "SELECT i.title FROM items_fts INNER JOIN items i ON i.id = items_fts.item_id
-             WHERE items_fts MATCH ?1 AND i.id = ?2 LIMIT 1",
+            "SELECT i.title
+             FROM items_fts
+             INNER JOIN items i ON i.rowid = items_fts.rowid
+             WHERE items_fts MATCH ?1 AND i.id = ?2
+             LIMIT 1",
             params![match_expr, temp_id],
             |r| r.get(0),
         )
@@ -958,434 +1262,502 @@ pub fn db_run_fts_smoke_test() -> Result<FtsSmokeTestResult, String> {
     })
 }
 
+/// Runs FTS5 smoke test inside an isolated in-memory SQLite database (never mutates production `library.db`).
+#[tauri::command]
+pub async fn db_run_fts_smoke_test() -> Result<FtsSmokeTestResult, String> {
+    tauri::async_runtime::spawn_blocking(run_fts_smoke_test_sync)
+        .await
+        .map_err(|_| "Error interno ejecutando prueba FTS5.".to_string())?
+}
+
 // ============================================================================
 // Book / Item Commands
 // ============================================================================
 
 #[tauri::command]
-pub fn db_list_items(
+pub async fn db_list_items(
     state: tauri::State<'_, DbState>,
     filter: Option<ItemFilter>,
 ) -> Result<Vec<LibraryItem>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    query_list_items_internal(&conn, &filter.unwrap_or_default())
+    let f = filter.unwrap_or_default();
+    let parts = build_filter_sql(&f)?;
+    if parts.empty_result {
+        return Ok(Vec::new());
+    }
+    let sort_by = f.sort_by;
+    let recent_only = f.recent_only.unwrap_or(false);
+    let limit = f.limit;
+
+    state
+        .with_conn(move |conn| {
+            query_list_items_with_parts(conn, parts, sort_by.as_deref(), recent_only, limit)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_list_items_with_relations(
+pub async fn db_list_items_with_relations(
     state: tauri::State<'_, DbState>,
     filter: Option<ItemFilter>,
 ) -> Result<Vec<LibraryItemWithRelations>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let items = query_list_items_internal(&conn, &filter.unwrap_or_default())?;
-    if items.is_empty() {
+    let f = filter.unwrap_or_default();
+    let parts = build_filter_sql(&f)?;
+    if parts.empty_result {
         return Ok(Vec::new());
     }
+    let sort_by = f.sort_by;
+    let recent_only = f.recent_only.unwrap_or(false);
+    let limit = f.limit;
 
-    let mut shelves_by_item: HashMap<String, Vec<String>> = HashMap::new();
-    let mut tags_by_item: HashMap<String, Vec<String>> = HashMap::new();
-
-    for chunk in items.chunks(SQLITE_CHUNK_SIZE) {
-        let placeholders = (1..=chunk.len())
-            .map(|idx| format!("?{idx}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let ids: Vec<Value> = chunk.iter().map(|i| Value::Text(i.id.clone())).collect();
-
-        let sql_shelves = format!(
-            "SELECT item_id, shelf_id FROM item_shelves WHERE item_id IN ({placeholders})"
-        );
-        let mut stmt_s = conn.prepare(&sql_shelves).map_err(|err| err.to_string())?;
-        let shelf_rows = stmt_s
-            .query_map(params_from_iter(ids.iter()), |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })
-            .map_err(|err| err.to_string())?;
-        for pair in shelf_rows {
-            let (item_id, shelf_id) = pair.map_err(|err| err.to_string())?;
-            shelves_by_item.entry(item_id).or_default().push(shelf_id);
-        }
-
-        let sql_tags = format!(
-            "SELECT item_id, tag_id FROM item_tags WHERE item_id IN ({placeholders})"
-        );
-        let mut stmt_t = conn.prepare(&sql_tags).map_err(|err| err.to_string())?;
-        let tag_rows = stmt_t
-            .query_map(params_from_iter(ids.iter()), |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })
-            .map_err(|err| err.to_string())?;
-        for pair in tag_rows {
-            let (item_id, tag_id) = pair.map_err(|err| err.to_string())?;
-            tags_by_item.entry(item_id).or_default().push(tag_id);
-        }
-    }
-
-    Ok(items
-        .into_iter()
-        .map(|item| {
-            let shelf_ids = shelves_by_item.remove(&item.id).unwrap_or_default();
-            let tag_ids = tags_by_item.remove(&item.id).unwrap_or_default();
-            LibraryItemWithRelations {
-                item,
-                shelf_ids,
-                tag_ids,
+    state
+        .with_conn(move |conn| {
+            let items =
+                query_list_items_with_parts(conn, parts, sort_by.as_deref(), recent_only, limit)?;
+            if items.is_empty() {
+                return Ok(Vec::new());
             }
+
+            let item_ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+            let ids_json = serde_json::to_string(&item_ids)
+                .map_err(|err| format!("Error serializando IDs de recursos: {err}"))?;
+
+            let mut shelves_by_item: HashMap<String, Vec<String>> = HashMap::new();
+            let mut tags_by_item: HashMap<String, Vec<String>> = HashMap::new();
+
+            {
+                let mut stmt_s = conn
+                    .prepare_cached(
+                        "SELECT item_id, shelf_id
+                         FROM item_shelves
+                         WHERE item_id IN (SELECT value FROM json_each(?1))",
+                    )
+                    .map_err(|err| err.to_string())?;
+                let shelf_rows = stmt_s
+                    .query_map(params![&ids_json], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    })
+                    .map_err(|err| err.to_string())?;
+                for pair in shelf_rows {
+                    let (item_id, shelf_id) = pair.map_err(|err| err.to_string())?;
+                    shelves_by_item.entry(item_id).or_default().push(shelf_id);
+                }
+            }
+
+            {
+                let mut stmt_t = conn
+                    .prepare_cached(
+                        "SELECT item_id, tag_id
+                         FROM item_tags
+                         WHERE item_id IN (SELECT value FROM json_each(?1))",
+                    )
+                    .map_err(|err| err.to_string())?;
+                let tag_rows = stmt_t
+                    .query_map(params![&ids_json], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    })
+                    .map_err(|err| err.to_string())?;
+                for pair in tag_rows {
+                    let (item_id, tag_id) = pair.map_err(|err| err.to_string())?;
+                    tags_by_item.entry(item_id).or_default().push(tag_id);
+                }
+            }
+
+            Ok(items
+                .into_iter()
+                .map(|item| {
+                    let shelf_ids = shelves_by_item.remove(&item.id).unwrap_or_default();
+                    let tag_ids = tags_by_item.remove(&item.id).unwrap_or_default();
+                    LibraryItemWithRelations {
+                        item,
+                        shelf_ids,
+                        tag_ids,
+                    }
+                })
+                .collect())
         })
-        .collect())
+        .await
 }
 
 #[tauri::command]
-pub fn db_get_item_by_id(
+pub async fn db_get_item_by_id(
     state: tauri::State<'_, DbState>,
     id: String,
 ) -> Result<Option<LibraryItem>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    query_item_by_id_internal(&conn, &id)
+    state
+        .with_conn(move |conn| query_item_by_id_internal(conn, &id))
+        .await
 }
 
 #[tauri::command]
-pub fn db_get_item_with_relations_by_id(
+pub async fn db_get_item_with_relations_by_id(
     state: tauri::State<'_, DbState>,
     id: String,
 ) -> Result<Option<LibraryItemWithRelations>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let Some(item) = query_item_by_id_internal(&conn, &id)? else {
-        return Ok(None);
-    };
+    state
+        .with_conn(move |conn| {
+            let Some(item) = query_item_by_id_internal(conn, &id)? else {
+                return Ok(None);
+            };
 
-    let mut stmt_s = conn
-        .prepare("SELECT shelf_id FROM item_shelves WHERE item_id = ?1")
-        .map_err(|err| err.to_string())?;
-    let shelf_ids = stmt_s
-        .query_map(params![id], |r| r.get::<_, String>(0))
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
+            let shelf_ids: Vec<String> = {
+                let mut stmt_s = conn
+                    .prepare_cached("SELECT shelf_id FROM item_shelves WHERE item_id = ?1")
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt_s
+                    .query_map(params![&id], |r| r.get::<_, String>(0))
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
 
-    let mut stmt_t = conn
-        .prepare("SELECT tag_id FROM item_tags WHERE item_id = ?1")
-        .map_err(|err| err.to_string())?;
-    let tag_ids = stmt_t
-        .query_map(params![id], |r| r.get::<_, String>(0))
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
+            let tag_ids: Vec<String> = {
+                let mut stmt_t = conn
+                    .prepare_cached("SELECT tag_id FROM item_tags WHERE item_id = ?1")
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt_t
+                    .query_map(params![&id], |r| r.get::<_, String>(0))
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
 
-    Ok(Some(LibraryItemWithRelations {
-        item,
-        shelf_ids,
-        tag_ids,
-    }))
+            Ok(Some(LibraryItemWithRelations {
+                item,
+                shelf_ids,
+                tag_ids,
+            }))
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_create_item(
+pub async fn db_create_item(
     state: tauri::State<'_, DbState>,
     input: CreateItemInput,
 ) -> Result<LibraryItem, String> {
-    let id = match input.id {
-        Some(raw) => {
-            validate_item_id(&raw)?;
-            raw
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Validate and clean inputs BEFORE locking DB mutex.
+        let id = match input.id {
+            Some(raw) => {
+                validate_item_id(&raw)?;
+                raw
+            }
+            None => uuid::Uuid::new_v4().to_string(),
+        };
+        let title = clean_bounded_text(input.title.trim(), MAX_TITLE_LEN);
+        if title.is_empty() {
+            return Err("El título del recurso no puede estar vacío.".to_string());
         }
-        None => uuid::Uuid::new_v4().to_string(),
-    };
-    let title = clean_bounded_text(input.title.trim(), MAX_TITLE_LEN);
-    if title.is_empty() {
-        return Err("El título del recurso no puede estar vacío.".to_string());
-    }
-    let author = clean_bounded_text(input.author.as_deref().unwrap_or("").trim(), MAX_AUTHOR_LEN);
-    let item_type = validate_item_type(input.item_type.as_deref().unwrap_or("unsorted"))?;
-    let status = validate_item_status(input.status.as_deref().unwrap_or("inbox"))?;
-    let file_format = validate_file_format(&input.file_format)?;
-    validate_item_file_path(&input.file_path)?;
-    if let Some(ref cover) = input.cover_path {
-        validate_cover_relative_path(cover)?;
-    }
-    let file_size = input.file_size.unwrap_or(0).max(0);
-    let page_count = input.page_count.unwrap_or(0).max(0);
-    let current_page = input.current_page.unwrap_or(0).max(0);
-    let is_favorite = if input.is_favorite.unwrap_or(0) == 1 { 1 } else { 0 };
-    let notes = clean_bounded_text(input.notes.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN);
+        let author =
+            clean_bounded_text(input.author.as_deref().unwrap_or("").trim(), MAX_AUTHOR_LEN);
+        let item_type =
+            validate_item_type(input.item_type.as_deref().unwrap_or("unsorted"))?.to_string();
+        let status =
+            validate_item_status(input.status.as_deref().unwrap_or("inbox"))?.to_string();
+        let file_format = validate_file_format(&input.file_format)?.to_string();
+        validate_item_file_path(&input.file_path)?;
+        if let Some(ref cover) = input.cover_path {
+            validate_cover_relative_path(cover)?;
+        }
+        let file_size = input.file_size.unwrap_or(0).max(0);
+        let page_count = input.page_count.unwrap_or(0).max(0);
+        let current_page = input.current_page.unwrap_or(0).max(0);
+        let is_favorite = if input.is_favorite.unwrap_or(0) == 1 {
+            1
+        } else {
+            0
+        };
+        let notes = clean_bounded_text(input.notes.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN);
+        let now = utc_now_iso();
 
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let now = utc_now_iso(&conn)?;
-
-    conn.execute(
-        "INSERT INTO items (
-            id, title, author, type, status, file_path, cover_path,
-            file_format, file_hash, file_size, page_count, current_page,
-            is_favorite, notes, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-        params![
-            id,
-            title,
-            author,
-            item_type,
-            status,
-            input.file_path,
-            input.cover_path,
-            file_format,
-            input.file_hash,
-            file_size,
-            page_count,
-            current_page,
-            is_favorite,
-            notes,
-            now,
-            now,
-        ],
-    )
-    .map_err(|err| format!("No se pudo guardar el recurso: {err}"))?;
-
-    query_item_by_id_internal(&conn, &id)?
-        .ok_or_else(|| "No se pudo recuperar el recurso recién creado.".to_string())
+        let conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+        let sql = format!(
+            "INSERT INTO items (
+                id, title, author, type, status, file_path, cover_path,
+                file_format, file_hash, file_size, page_count, current_page,
+                is_favorite, notes, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             RETURNING {ITEMS_COLUMNS}"
+        );
+        let mut stmt = conn
+            .prepare_cached(&sql)
+            .map_err(|err| format!("No se pudo preparar la creación del recurso: {err}"))?;
+        stmt.query_row(
+            params![
+                id,
+                title,
+                author,
+                item_type,
+                status,
+                input.file_path,
+                input.cover_path,
+                file_format,
+                input.file_hash,
+                file_size,
+                page_count,
+                current_page,
+                is_favorite,
+                notes,
+                now,
+                now,
+            ],
+            map_library_item,
+        )
+        .map_err(|err| format!("No se pudo guardar el recurso: {err}"))
+    })
+    .await
+    .map_err(|_| "Error interno al crear el recurso.".to_string())?
 }
 
 #[tauri::command]
-pub fn db_update_item(
+pub async fn db_update_item(
     state: tauri::State<'_, DbState>,
     id: String,
     patch: UpdateItemInput,
 ) -> Result<Option<LibraryItem>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut assignments: Vec<String> = Vec::new();
-    let mut values: Vec<Value> = Vec::new();
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Validate and clean inputs BEFORE locking DB mutex.
+        let mut assignments: Vec<String> = Vec::new();
+        let mut values: Vec<Value> = Vec::new();
 
-    if let Some(title) = patch.title {
-        let cleaned = clean_bounded_text(title.trim(), MAX_TITLE_LEN);
-        if cleaned.is_empty() {
-            return Err("El título no puede estar vacío.".to_string());
+        if let Some(title) = patch.title {
+            let cleaned = clean_bounded_text(title.trim(), MAX_TITLE_LEN);
+            if cleaned.is_empty() {
+                return Err("El título no puede estar vacío.".to_string());
+            }
+            values.push(Value::Text(cleaned));
+            assignments.push(format!("title = ?{}", values.len()));
         }
-        values.push(Value::Text(cleaned));
-        assignments.push(format!("title = ?{}", values.len()));
-    }
-    if let Some(author) = patch.author {
-        values.push(Value::Text(clean_bounded_text(author.trim(), MAX_AUTHOR_LEN)));
-        assignments.push(format!("author = ?{}", values.len()));
-    }
-    if let Some(item_type) = patch.item_type {
-        validate_item_type(&item_type)?;
-        values.push(Value::Text(item_type));
-        assignments.push(format!("type = ?{}", values.len()));
-    }
-    if let Some(status) = patch.status {
-        validate_item_status(&status)?;
-        values.push(Value::Text(status));
-        assignments.push(format!("status = ?{}", values.len()));
-    }
-    if let Some(cover_opt) = patch.cover_path {
-        if let Some(ref cover) = cover_opt {
-            validate_cover_relative_path(cover)?;
-            values.push(Value::Text(cover.clone()));
-        } else {
-            values.push(Value::Null);
+        if let Some(author) = patch.author {
+            values.push(Value::Text(clean_bounded_text(
+                author.trim(),
+                MAX_AUTHOR_LEN,
+            )));
+            assignments.push(format!("author = ?{}", values.len()));
         }
-        assignments.push(format!("cover_path = ?{}", values.len()));
-    }
-    if let Some(page_count) = patch.page_count {
-        if page_count < 0 {
-            return Err("El conteo de páginas no puede ser negativo.".to_string());
+        if let Some(item_type) = patch.item_type {
+            validate_item_type(&item_type)?;
+            values.push(Value::Text(item_type));
+            assignments.push(format!("type = ?{}", values.len()));
         }
-        values.push(Value::Integer(page_count));
-        assignments.push(format!("page_count = ?{}", values.len()));
-    }
-    if let Some(current_page) = patch.current_page {
-        if current_page < 0 {
-            return Err("La página actual no puede ser negativa.".to_string());
+        if let Some(status) = patch.status {
+            validate_item_status(&status)?;
+            values.push(Value::Text(status));
+            assignments.push(format!("status = ?{}", values.len()));
         }
-        values.push(Value::Integer(current_page));
-        assignments.push(format!("current_page = ?{}", values.len()));
-    }
-    if let Some(is_favorite) = patch.is_favorite {
-        if is_favorite != 0 && is_favorite != 1 {
-            return Err("Valor de favorito inválido.".to_string());
+        if let Some(cover_opt) = patch.cover_path {
+            if let Some(ref cover) = cover_opt {
+                validate_cover_relative_path(cover)?;
+                values.push(Value::Text(cover.clone()));
+            } else {
+                values.push(Value::Null);
+            }
+            assignments.push(format!("cover_path = ?{}", values.len()));
         }
-        values.push(Value::Integer(is_favorite));
-        assignments.push(format!("is_favorite = ?{}", values.len()));
-    }
-    if let Some(notes) = patch.notes {
-        values.push(Value::Text(clean_bounded_text(&notes, MAX_TEXT_FIELD_LEN)));
-        assignments.push(format!("notes = ?{}", values.len()));
-    }
-    if let Some(last_opened_opt) = patch.last_opened_at {
-        match last_opened_opt {
-            Some(ts) => values.push(Value::Text(clean_bounded_text(&ts, 64))),
-            None => values.push(Value::Null),
+        if let Some(page_count) = patch.page_count {
+            if page_count < 0 {
+                return Err("El conteo de páginas no puede ser negativo.".to_string());
+            }
+            values.push(Value::Integer(page_count));
+            assignments.push(format!("page_count = ?{}", values.len()));
         }
-        assignments.push(format!("last_opened_at = ?{}", values.len()));
-    }
+        if let Some(current_page) = patch.current_page {
+            if current_page < 0 {
+                return Err("La página actual no puede ser negativa.".to_string());
+            }
+            values.push(Value::Integer(current_page));
+            assignments.push(format!("current_page = ?{}", values.len()));
+        }
+        if let Some(is_favorite) = patch.is_favorite {
+            if is_favorite != 0 && is_favorite != 1 {
+                return Err("Valor de favorito inválido.".to_string());
+            }
+            values.push(Value::Integer(is_favorite));
+            assignments.push(format!("is_favorite = ?{}", values.len()));
+        }
+        if let Some(notes) = patch.notes {
+            values.push(Value::Text(clean_bounded_text(&notes, MAX_TEXT_FIELD_LEN)));
+            assignments.push(format!("notes = ?{}", values.len()));
+        }
+        if let Some(last_opened_opt) = patch.last_opened_at {
+            match last_opened_opt {
+                Some(ts) => values.push(Value::Text(clean_bounded_text(&ts, 64))),
+                None => values.push(Value::Null),
+            }
+            assignments.push(format!("last_opened_at = ?{}", values.len()));
+        }
 
-    if assignments.is_empty() {
-        return query_item_by_id_internal(&conn, &id);
-    }
+        let conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
 
-    let now = utc_now_iso(&conn)?;
-    values.push(Value::Text(now));
-    assignments.push(format!("updated_at = ?{}", values.len()));
-    values.push(Value::Text(id.clone()));
+        if assignments.is_empty() {
+            return query_item_by_id_internal(&conn, &id);
+        }
 
-    let sql = format!(
-        "UPDATE items SET {} WHERE id = ?{}",
-        assignments.join(", "),
-        values.len()
-    );
-    conn.execute(&sql, params_from_iter(values.iter()))
-        .map_err(|err| format!("Error actualizando recurso: {err}"))?;
+        let now = utc_now_iso();
+        values.push(Value::Text(now));
+        assignments.push(format!("updated_at = ?{}", values.len()));
+        values.push(Value::Text(id));
 
-    query_item_by_id_internal(&conn, &id)
+        let sql = format!(
+            "UPDATE items SET {} WHERE id = ?{} RETURNING {ITEMS_COLUMNS}",
+            assignments.join(", "),
+            values.len()
+        );
+        let mut stmt = conn
+            .prepare_cached(&sql)
+            .map_err(|err| format!("Error preparando actualización de recurso: {err}"))?;
+        stmt.query_row(params_from_iter(values.iter()), map_library_item)
+            .optional()
+            .map_err(|err| format!("Error actualizando recurso: {err}"))
+    })
+    .await
+    .map_err(|_| "Error interno al actualizar recurso.".to_string())?
 }
 
 #[tauri::command]
-pub fn db_delete_item(state: tauri::State<'_, DbState>, id: String) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.execute("DELETE FROM items WHERE id = ?1", params![id])
-        .map_err(|err| format!("Error eliminando recurso: {err}"))?;
-    Ok(())
+pub async fn db_delete_item(state: tauri::State<'_, DbState>, id: String) -> Result<(), String> {
+    state
+        .with_conn(move |conn| {
+            conn.prepare_cached("DELETE FROM items WHERE id = ?1")
+                .map_err(|err| format!("Error preparando eliminación de recurso: {err}"))?
+                .execute(params![id])
+                .map_err(|err| format!("Error eliminando recurso: {err}"))?;
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_bulk_update_items_status(
+pub async fn db_bulk_update_items_status(
     state: tauri::State<'_, DbState>,
     ids: Vec<String>,
     status: String,
 ) -> Result<(), String> {
     validate_item_status(&status)?;
-    if ids.len() > MAX_BULK_IDS {
-        return Err("Demasiados elementos en operación en lote.".to_string());
-    }
-    let unique: Vec<String> = {
-        let mut seen = HashSet::new();
-        ids.into_iter().filter(|id| seen.insert(id.clone())).collect()
-    };
+    let unique = dedup_bulk_ids(ids)?;
     if unique.is_empty() {
         return Ok(());
     }
+    let ids_json = serde_json::to_string(&unique)
+        .map_err(|err| format!("Error serializando IDs en lote: {err}"))?;
 
-    let mut conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let now = utc_now_iso(&conn)?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| format!("Error iniciando transacción: {err}"))?;
-
-    for chunk in unique.chunks(SQLITE_CHUNK_SIZE) {
-        let placeholders = (3..=chunk.len() + 2)
-            .map(|idx| format!("?{idx}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut values = Vec::with_capacity(chunk.len() + 2);
-        values.push(Value::Text(status.clone()));
-        values.push(Value::Text(now.clone()));
-        for id in chunk {
-            values.push(Value::Text(id.clone()));
-        }
-        let sql = format!("UPDATE items SET status = ?1, updated_at = ?2 WHERE id IN ({placeholders})");
-        tx.execute(&sql, params_from_iter(values.iter()))
-            .map_err(|err| format!("Error actualizando estados en lote: {err}"))?;
-    }
-
-    tx.commit()
-        .map_err(|err| format!("Error confirmando transacción: {err}"))
+    state
+        .with_conn(move |conn| {
+            let now = utc_now_iso();
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| format!("Error iniciando transacción: {err}"))?;
+            {
+                let mut stmt = tx
+                    .prepare_cached(
+                        "UPDATE items
+                         SET status = ?1, updated_at = ?2
+                         WHERE id IN (SELECT value FROM json_each(?3))",
+                    )
+                    .map_err(|err| format!("Error preparando actualización en lote: {err}"))?;
+                stmt.execute(params![status, now, ids_json])
+                    .map_err(|err| format!("Error actualizando estados en lote: {err}"))?;
+            }
+            tx.commit()
+                .map_err(|err| format!("Error confirmando transacción: {err}"))
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_get_items_file_paths_by_ids(
+pub async fn db_get_items_file_paths_by_ids(
     state: tauri::State<'_, DbState>,
     ids: Vec<String>,
 ) -> Result<Vec<ItemFilePathsRow>, String> {
-    if ids.len() > MAX_BULK_IDS {
-        return Err("Demasiados elementos solicitados.".to_string());
-    }
-    let unique: Vec<String> = {
-        let mut seen = HashSet::new();
-        ids.into_iter().filter(|id| seen.insert(id.clone())).collect()
-    };
+    let unique = dedup_bulk_ids(ids)?;
     if unique.is_empty() {
         return Ok(Vec::new());
     }
+    let ids_json = serde_json::to_string(&unique)
+        .map_err(|err| format!("Error serializando IDs solicitados: {err}"))?;
 
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut rows_out = Vec::new();
-    for chunk in unique.chunks(SQLITE_CHUNK_SIZE) {
-        let placeholders = (1..=chunk.len())
-            .map(|idx| format!("?{idx}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let values: Vec<Value> = chunk.iter().map(|id| Value::Text(id.clone())).collect();
-        let sql = format!("SELECT id, file_path, cover_path FROM items WHERE id IN ({placeholders})");
-        let mut stmt = conn.prepare(&sql).map_err(|err| err.to_string())?;
-        let mapped = stmt
-            .query_map(params_from_iter(values.iter()), |r| {
-                Ok(ItemFilePathsRow {
-                    id: r.get(0)?,
-                    file_path: r.get(1)?,
-                    cover_path: r.get(2)?,
+    state
+        .with_conn(move |conn| {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT id, file_path, cover_path
+                     FROM items
+                     WHERE id IN (SELECT value FROM json_each(?1))",
+                )
+                .map_err(|err| err.to_string())?;
+            let mapped = stmt
+                .query_map(params![ids_json], |r| {
+                    Ok(ItemFilePathsRow {
+                        id: r.get(0)?,
+                        file_path: r.get(1)?,
+                        cover_path: r.get(2)?,
+                    })
                 })
-            })
-            .map_err(|err| err.to_string())?;
-        for row in mapped {
-            rows_out.push(row.map_err(|err| err.to_string())?);
-        }
-    }
-    Ok(rows_out)
+                .map_err(|err| err.to_string())?;
+            let mut rows_out = Vec::new();
+            for row in mapped {
+                rows_out.push(row.map_err(|err| err.to_string())?);
+            }
+            Ok(rows_out)
+        })
+        .await
 }
 
 /// Atomically deletes items in a single transaction and returns their deleted file/cover paths.
 #[tauri::command]
-pub fn db_bulk_delete_items(
+pub async fn db_bulk_delete_items(
     state: tauri::State<'_, DbState>,
     ids: Vec<String>,
 ) -> Result<Vec<ItemFilePathsRow>, String> {
-    if ids.len() > MAX_BULK_IDS {
-        return Err("Demasiados elementos para eliminar en lote.".to_string());
-    }
-    let unique: Vec<String> = {
-        let mut seen = HashSet::new();
-        ids.into_iter().filter(|id| seen.insert(id.clone())).collect()
-    };
+    let unique = dedup_bulk_ids(ids)?;
     if unique.is_empty() {
         return Ok(Vec::new());
     }
+    let ids_json = serde_json::to_string(&unique)
+        .map_err(|err| format!("Error serializando IDs para eliminación: {err}"))?;
 
-    let mut conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| format!("Error iniciando transacción de eliminación: {err}"))?;
-
-    let mut deleted = Vec::new();
-    for chunk in unique.chunks(SQLITE_CHUNK_SIZE) {
-        let placeholders = (1..=chunk.len())
-            .map(|idx| format!("?{idx}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let values: Vec<Value> = chunk.iter().map(|id| Value::Text(id.clone())).collect();
-        let sql = format!(
-            "DELETE FROM items WHERE id IN ({placeholders}) RETURNING id, file_path, cover_path"
-        );
-        let mut stmt = tx.prepare(&sql).map_err(|err| err.to_string())?;
-        let mapped = stmt
-            .query_map(params_from_iter(values.iter()), |r| {
-                Ok(ItemFilePathsRow {
-                    id: r.get(0)?,
-                    file_path: r.get(1)?,
-                    cover_path: r.get(2)?,
-                })
-            })
-            .map_err(|err| err.to_string())?;
-        for row in mapped {
-            deleted.push(row.map_err(|err| err.to_string())?);
-        }
-    }
-
-    tx.commit()
-        .map_err(|err| format!("Error confirmando eliminación en lote: {err}"))?;
-    Ok(deleted)
+    state
+        .with_conn(move |conn| {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| format!("Error iniciando transacción de eliminación: {err}"))?;
+            let deleted: Vec<ItemFilePathsRow> = {
+                let mut stmt = tx
+                    .prepare_cached(
+                        "DELETE FROM items
+                         WHERE id IN (SELECT value FROM json_each(?1))
+                         RETURNING id, file_path, cover_path",
+                    )
+                    .map_err(|err| err.to_string())?;
+                let mapped = stmt
+                    .query_map(params![ids_json], |r| {
+                        Ok(ItemFilePathsRow {
+                            id: r.get(0)?,
+                            file_path: r.get(1)?,
+                            cover_path: r.get(2)?,
+                        })
+                    })
+                    .map_err(|err| err.to_string())?;
+                mapped
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
+            tx.commit()
+                .map_err(|err| format!("Error confirmando eliminación en lote: {err}"))?;
+            Ok(deleted)
+        })
+        .await
 }
 
 /// Atomically updates reading progress inside a `BEGIN IMMEDIATE` transaction without clobbering concurrent status edits.
 #[tauri::command]
-pub fn db_save_reading_progress(
+pub async fn db_save_reading_progress(
     state: tauri::State<'_, DbState>,
     input: SaveReadingProgressInput,
 ) -> Result<Option<LibraryItem>, String> {
@@ -1394,55 +1766,86 @@ pub fn db_save_reading_progress(
     }
     let input_page_count = match input.page_count {
         Some(v) if v.is_finite() && v > 0.0 => Some(v.floor() as i64),
-        Some(v) if !v.is_finite() => return Err("El total de páginas no es un número válido.".to_string()),
+        Some(v) if !v.is_finite() => {
+            return Err("El total de páginas no es un número válido.".to_string())
+        }
         _ => None,
     };
 
-    let mut conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| format!("Error iniciando transacción de progreso: {err}"))?;
+    state
+        .with_conn(move |conn| {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| format!("Error iniciando transacción de progreso: {err}"))?;
 
-    let Some(existing) = query_item_by_id_internal(&tx, &input.item_id)? else {
-        return Ok(None);
-    };
+            let existing: Option<(i64, String)> = {
+                let mut stmt = tx
+                    .prepare_cached("SELECT page_count, status FROM items WHERE id = ?1 LIMIT 1")
+                    .map_err(|err| format!("Error consultando progreso actual: {err}"))?;
+                stmt.query_row(params![&input.item_id], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })
+                .optional()
+                .map_err(|err| format!("Error leyendo progreso actual: {err}"))?
+            };
 
-    let resolved_page_count = input_page_count.unwrap_or(existing.page_count).max(0);
-    let floored_page = (input.current_page.floor() as i64).max(1);
-    let clamped_page = if resolved_page_count > 0 {
-        floored_page.min(resolved_page_count)
-    } else {
-        floored_page
-    };
+            let Some((existing_page_count, existing_status)) = existing else {
+                return Ok(None);
+            };
 
-    let next_status = match input.mark_finished {
-        Some(true) => "finished",
-        Some(false) if existing.status == "finished" => "reading",
-        None if existing.status == "inbox" || existing.status == "to_read" => "reading",
-        _ => existing.status.as_str(),
-    };
+            let resolved_page_count = input_page_count.unwrap_or(existing_page_count).max(0);
+            let floored_page = (input.current_page.floor() as i64).max(1);
+            let clamped_page = if resolved_page_count > 0 {
+                floored_page.min(resolved_page_count)
+            } else {
+                floored_page
+            };
 
-    let now = utc_now_iso(&tx)?;
-    tx.execute(
-        "UPDATE items
-         SET current_page = ?1,
-             page_count = ?2,
-             status = ?3,
-             last_opened_at = ?4,
-             updated_at = ?4
-         WHERE id = ?5",
-        params![clamped_page, resolved_page_count, next_status, now, input.item_id],
-    )
-    .map_err(|err| format!("Error guardando progreso de lectura: {err}"))?;
+            let next_status = match input.mark_finished {
+                Some(true) => "finished",
+                Some(false) if existing_status == "finished" => "reading",
+                None if existing_status == "inbox" || existing_status == "to_read" => "reading",
+                _ => existing_status.as_str(),
+            };
 
-    let updated = query_item_by_id_internal(&tx, &input.item_id)?;
-    tx.commit()
-        .map_err(|err| format!("Error confirmando progreso de lectura: {err}"))?;
-    Ok(updated)
+            let now = utc_now_iso();
+            let update_sql = format!(
+                "UPDATE items
+                 SET current_page = ?1,
+                     page_count = ?2,
+                     status = ?3,
+                     last_opened_at = ?4,
+                     updated_at = ?4
+                 WHERE id = ?5
+                 RETURNING {ITEMS_COLUMNS}"
+            );
+            let updated = {
+                let mut stmt = tx
+                    .prepare_cached(&update_sql)
+                    .map_err(|err| format!("Error preparando progreso de lectura: {err}"))?;
+                stmt.query_row(
+                    params![
+                        clamped_page,
+                        resolved_page_count,
+                        next_status,
+                        now,
+                        input.item_id
+                    ],
+                    map_library_item,
+                )
+                .optional()
+                .map_err(|err| format!("Error guardando progreso de lectura: {err}"))?
+            };
+
+            tx.commit()
+                .map_err(|err| format!("Error confirmando progreso de lectura: {err}"))?;
+            Ok(updated)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_search_items_fts(
+pub async fn db_search_items_fts(
     state: tauri::State<'_, DbState>,
     query: String,
     limit: Option<i64>,
@@ -1452,38 +1855,46 @@ pub fn db_search_items_fts(
         return Ok(Vec::new());
     }
     let safe_limit = clamp_limit(limit, 40, 200);
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT i.*, bm25(items_fts) AS fts_rank
-             FROM items_fts
-             INNER JOIN items i ON i.id = items_fts.item_id
-             WHERE items_fts MATCH ?1
-             ORDER BY fts_rank ASC
-             LIMIT ?2",
-        )
-        .map_err(|err| format!("Error preparando búsqueda FTS5: {err}"))?;
 
-    let rows = stmt
-        .query_map(params![match_expr, safe_limit], |r| {
-            let item = map_library_item(r)?;
-            let rank: f64 = r.get("fts_rank")?;
-            Ok(FtsSearchResult { item, rank })
+    state
+        .with_conn(move |conn| {
+            let sql = format!(
+                "SELECT {ITEMS_COLUMNS_ALIASED}, bm25(items_fts) AS fts_rank
+                 FROM items_fts
+                 INNER JOIN items i ON i.rowid = items_fts.rowid
+                 WHERE items_fts MATCH ?1
+                 ORDER BY fts_rank ASC
+                 LIMIT ?2"
+            );
+            let mut stmt = conn
+                .prepare_cached(&sql)
+                .map_err(|err| format!("Error preparando búsqueda FTS5: {err}"))?;
+            let rows = stmt
+                .query_map(params![match_expr, safe_limit], |r| {
+                    let item = map_library_item(r)?;
+                    let rank: f64 = r.get(17)?;
+                    Ok(FtsSearchResult { item, rank })
+                })
+                .map_err(|err| format!("Error ejecutando búsqueda FTS5: {err}"))?;
+
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(|err| err.to_string())?);
+            }
+            Ok(out)
         })
-        .map_err(|err| format!("Error ejecutando búsqueda FTS5: {err}"))?;
-
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(row.map_err(|err| err.to_string())?);
-    }
-    Ok(out)
+        .await
 }
 
 #[tauri::command]
-pub fn db_get_item_counts_by_type(
+pub async fn db_get_item_counts_by_type(
     state: tauri::State<'_, DbState>,
     filter: Option<ItemFilter>,
 ) -> Result<HashMap<String, i64>, String> {
+    let mut f = filter.unwrap_or_default();
+    f.item_type = None;
+    let parts = build_filter_sql(&f)?;
+
     let mut counts: HashMap<String, i64> = [
         "all", "book", "summary", "article", "paper", "course", "unsorted",
     ]
@@ -1491,40 +1902,44 @@ pub fn db_get_item_counts_by_type(
     .map(|k| (k.to_string(), 0))
     .collect();
 
-    let mut f = filter.unwrap_or_default();
-    f.item_type = None;
-    let parts = build_filter_sql(&f)?;
     if parts.empty_result {
         return Ok(counts);
     }
 
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let sql = format!(
-        "SELECT i.type, COUNT(DISTINCT i.id) AS count FROM items i {} {} GROUP BY i.type",
-        parts.joins_sql, parts.where_sql
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map(params_from_iter(parts.params.iter()), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })
-        .map_err(|err| err.to_string())?;
+    state
+        .with_conn(move |conn| {
+            let sql = format!(
+                "SELECT i.type, COUNT(*) AS count FROM items i {} GROUP BY i.type",
+                parts.where_sql
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map(params_from_iter(parts.params.iter()), |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(|err| err.to_string())?;
 
-    let mut total = 0i64;
-    for row in rows {
-        let (k, c) = row.map_err(|err| err.to_string())?;
-        counts.insert(k, c);
-        total += c;
-    }
-    counts.insert("all".to_string(), total);
-    Ok(counts)
+            let mut total = 0i64;
+            for row in rows {
+                let (k, c) = row.map_err(|err| err.to_string())?;
+                counts.insert(k, c);
+                total += c;
+            }
+            counts.insert("all".to_string(), total);
+            Ok(counts)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_get_item_counts_by_status(
+pub async fn db_get_item_counts_by_status(
     state: tauri::State<'_, DbState>,
     filter: Option<ItemFilter>,
 ) -> Result<HashMap<String, i64>, String> {
+    let mut f = filter.unwrap_or_default();
+    f.status = None;
+    let parts = build_filter_sql(&f)?;
+
     let mut counts: HashMap<String, i64> = [
         "all", "inbox", "to_read", "reading", "reference", "finished",
     ]
@@ -1532,91 +1947,99 @@ pub fn db_get_item_counts_by_status(
     .map(|k| (k.to_string(), 0))
     .collect();
 
-    let mut f = filter.unwrap_or_default();
-    f.status = None;
-    let parts = build_filter_sql(&f)?;
     if parts.empty_result {
         return Ok(counts);
     }
 
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let sql = format!(
-        "SELECT i.status, COUNT(DISTINCT i.id) AS count FROM items i {} {} GROUP BY i.status",
-        parts.joins_sql, parts.where_sql
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map(params_from_iter(parts.params.iter()), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })
-        .map_err(|err| err.to_string())?;
+    state
+        .with_conn(move |conn| {
+            let sql = format!(
+                "SELECT i.status, COUNT(*) AS count FROM items i {} GROUP BY i.status",
+                parts.where_sql
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map(params_from_iter(parts.params.iter()), |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(|err| err.to_string())?;
 
-    let mut total = 0i64;
-    for row in rows {
-        let (k, c) = row.map_err(|err| err.to_string())?;
-        counts.insert(k, c);
-        total += c;
-    }
-    counts.insert("all".to_string(), total);
-    Ok(counts)
+            let mut total = 0i64;
+            for row in rows {
+                let (k, c) = row.map_err(|err| err.to_string())?;
+                counts.insert(k, c);
+                total += c;
+            }
+            counts.insert("all".to_string(), total);
+            Ok(counts)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_get_navigation_counts(
+pub async fn db_get_navigation_counts(
     state: tauri::State<'_, DbState>,
 ) -> Result<NavigationCounts, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-
-    let inbox: i64 = conn
-        .query_row("SELECT COUNT(*) FROM items WHERE status = 'inbox'", [], |r| r.get(0))
-        .unwrap_or(0);
-    let all: i64 = conn
-        .query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0))
-        .unwrap_or(0);
-    let favorites: i64 = conn
-        .query_row("SELECT COUNT(*) FROM items WHERE is_favorite = 1", [], |r| r.get(0))
-        .unwrap_or(0);
-    let recent: i64 = conn
-        .query_row("SELECT COUNT(*) FROM items WHERE last_opened_at IS NOT NULL", [], |r| r.get(0))
-        .unwrap_or(0);
-    let highlights: i64 = conn
-        .query_row("SELECT COUNT(*) FROM highlights", [], |r| r.get(0))
-        .unwrap_or(0);
-    let notes: i64 = conn
-        .query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
-        .unwrap_or(0);
-
-    Ok(NavigationCounts {
-        inbox,
-        all,
-        favorites,
-        recent,
-        highlights,
-        notes,
-    })
+    state
+        .with_conn(|conn| {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT
+                        (SELECT COUNT(*) FROM items WHERE status = 'inbox'),
+                        (SELECT COUNT(*) FROM items),
+                        (SELECT COUNT(*) FROM items WHERE is_favorite = 1),
+                        (SELECT COUNT(*) FROM items WHERE last_opened_at IS NOT NULL),
+                        (SELECT COUNT(*) FROM highlights),
+                        (SELECT COUNT(*) FROM notes)",
+                )
+                .map_err(|err| format!("Error preparando conteos de navegación: {err}"))?;
+            stmt.query_row([], |r| {
+                Ok(NavigationCounts {
+                    inbox: r.get(0)?,
+                    all: r.get(1)?,
+                    favorites: r.get(2)?,
+                    recent: r.get(3)?,
+                    highlights: r.get(4)?,
+                    notes: r.get(5)?,
+                })
+            })
+            .map_err(|err| format!("Error consultando conteos de navegación: {err}"))
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_has_sample_items(state: tauri::State<'_, DbState>) -> Result<bool, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM items WHERE file_path GLOB 'sample/*'", [], |r| r.get(0))
-        .unwrap_or(0);
-    Ok(count > 0)
+pub async fn db_has_sample_items(state: tauri::State<'_, DbState>) -> Result<bool, String> {
+    state
+        .with_conn(|conn| {
+            let mut stmt = conn
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM items WHERE file_path GLOB 'sample/*')")
+                .map_err(|err| format!("Error verificando colección de ejemplo: {err}"))?;
+            let exists: i64 = stmt
+                .query_row([], |r| r.get(0))
+                .map_err(|err| format!("Error consultando colección de ejemplo: {err}"))?;
+            Ok(exists != 0)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_list_all_file_hashes(state: tauri::State<'_, DbState>) -> Result<Vec<String>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare("SELECT file_hash FROM items WHERE file_hash IS NOT NULL")
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    Ok(rows)
+pub async fn db_list_all_file_hashes(
+    state: tauri::State<'_, DbState>,
+) -> Result<Vec<String>, String> {
+    state
+        .with_conn(|conn| {
+            let mut stmt = conn
+                .prepare_cached("SELECT file_hash FROM items WHERE file_hash IS NOT NULL")
+                .map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
 }
 
 // ============================================================================
@@ -1624,81 +2047,51 @@ pub fn db_list_all_file_hashes(state: tauri::State<'_, DbState>) -> Result<Vec<S
 // ============================================================================
 
 #[tauri::command]
-pub fn db_list_shelves_with_counts(
+pub async fn db_list_shelves_with_counts(
     state: tauri::State<'_, DbState>,
 ) -> Result<Vec<ShelfWithCount>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt_s = conn
-        .prepare("SELECT * FROM shelves ORDER BY sort_order ASC, name COLLATE NOCASE ASC")
-        .map_err(|err| err.to_string())?;
-    let shelves: Vec<Shelf> = stmt_s
-        .query_map([], map_shelf)
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Hold DB mutex only for the two SELECT queries; aggregate the shelf tree after unlocking.
+        let (shelves, links) = {
+            let conn = conn_arc
+                .lock()
+                .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+            let shelves_sql = format!(
+                "SELECT {SHELF_COLUMNS} FROM shelves ORDER BY sort_order ASC, name COLLATE NOCASE ASC"
+            );
+            let shelves: Vec<Shelf> = {
+                let mut stmt_s = conn
+                    .prepare_cached(&shelves_sql)
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt_s
+                    .query_map([], map_shelf)
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
 
-    let mut stmt_l = conn
-        .prepare("SELECT item_id, shelf_id FROM item_shelves")
-        .map_err(|err| err.to_string())?;
-    let mut direct_items: HashMap<String, HashSet<String>> = HashMap::new();
-    let link_rows = stmt_l
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(|err| err.to_string())?;
-    for pair in link_rows {
-        let (item_id, shelf_id) = pair.map_err(|err| err.to_string())?;
-        direct_items.entry(shelf_id).or_default().insert(item_id);
-    }
+            let links: Vec<(String, String)> = {
+                let mut stmt_l = conn
+                    .prepare_cached("SELECT item_id, shelf_id FROM item_shelves")
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt_l
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
+            (shelves, links)
+        };
 
-    let mut children_by_parent: HashMap<String, Vec<String>> = HashMap::new();
-    for shelf in &shelves {
-        if let Some(ref pid) = shelf.parent_id {
-            children_by_parent
-                .entry(pid.clone())
-                .or_default()
-                .push(shelf.id.clone());
-        }
-    }
-
-    fn collect_subtree(
-        shelf_id: &str,
-        direct: &HashMap<String, HashSet<String>>,
-        children: &HashMap<String, Vec<String>>,
-        visiting: &mut HashSet<String>,
-        out: &mut HashSet<String>,
-    ) {
-        if !visiting.insert(shelf_id.to_string()) {
-            return;
-        }
-        if let Some(set) = direct.get(shelf_id) {
-            for id in set {
-                out.insert(id.clone());
-            }
-        }
-        if let Some(kids) = children.get(shelf_id) {
-            for kid in kids {
-                collect_subtree(kid, direct, children, visiting, out);
-            }
-        }
-    }
-
-    Ok(shelves
-        .into_iter()
-        .map(|shelf| {
-            let direct_count = direct_items.get(&shelf.id).map_or(0, |s| s.len() as i64);
-            let mut visiting = HashSet::new();
-            let mut total_set = HashSet::new();
-            collect_subtree(&shelf.id, &direct_items, &children_by_parent, &mut visiting, &mut total_set);
-            ShelfWithCount {
-                shelf,
-                direct_item_count: direct_count,
-                item_count: total_set.len() as i64,
-            }
-        })
-        .collect())
+        Ok(aggregate_shelf_counts(shelves, links))
+    })
+    .await
+    .map_err(|_| "Error interno listando estanterías.".to_string())?
 }
 
 #[tauri::command]
-pub fn db_create_shelf(
+pub async fn db_create_shelf(
     state: tauri::State<'_, DbState>,
     input: CreateShelfInput,
 ) -> Result<Shelf, String> {
@@ -1706,58 +2099,49 @@ pub fn db_create_shelf(
     if name.is_empty() {
         return Err("El nombre de la estantería no puede estar vacío.".to_string());
     }
-    let category = validate_shelf_category(input.category.as_deref().unwrap_or("custom"))?;
+    let category =
+        validate_shelf_category(input.category.as_deref().unwrap_or("custom"))?.to_string();
     let sort_order = input.sort_order.unwrap_or(0);
+    let parent_id = input.parent_id;
 
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = utc_now_iso(&conn)?;
-
-    conn.execute(
-        "INSERT INTO shelves (id, name, parent_id, category, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![id, name, input.parent_id, category, sort_order, now, now],
-    )
-    .map_err(|err| format!("Error creando estantería: {err}"))?;
-
-    conn.query_row("SELECT * FROM shelves WHERE id = ?1 LIMIT 1", params![id], map_shelf)
-        .map_err(|err| format!("Error recuperando estantería creada: {err}"))
+    state
+        .with_conn(move |conn| {
+            let id = uuid::Uuid::new_v4().to_string();
+            let now = utc_now_iso();
+            let sql = format!(
+                "INSERT INTO shelves (id, name, parent_id, category, sort_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 RETURNING {SHELF_COLUMNS}"
+            );
+            let mut stmt = conn
+                .prepare_cached(&sql)
+                .map_err(|err| format!("Error preparando creación de estantería: {err}"))?;
+            stmt.query_row(
+                params![id, name, parent_id, category, sort_order, now, now],
+                map_shelf,
+            )
+            .map_err(|err| format!("Error creando estantería: {err}"))
+        })
+        .await
 }
 
 /// Atomically updates a shelf inside `BEGIN IMMEDIATE` with a recursive-CTE cycle guard.
 #[tauri::command]
-pub fn db_update_shelf(
+pub async fn db_update_shelf(
     state: tauri::State<'_, DbState>,
     id: String,
     patch: UpdateShelfInput,
 ) -> Result<Option<Shelf>, String> {
-    let mut conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| format!("Error iniciando transacción de estantería: {err}"))?;
-
-    if let Some(Some(ref new_parent)) = patch.parent_id {
-        if new_parent == &id {
-            return Err("Una estantería no puede ser su propio padre.".to_string());
+    // Validate and prepare update assignments BEFORE locking DB mutex or starting a transaction.
+    let new_parent_check = match &patch.parent_id {
+        Some(Some(new_parent)) => {
+            if new_parent == &id {
+                return Err("Una estantería no puede ser su propio padre.".to_string());
+            }
+            Some(new_parent.clone())
         }
-        // Atomic recursive CTE verifies `new_parent` is not `id` or any descendant of `id`.
-        let creates_cycle: bool = tx
-            .query_row(
-                "WITH RECURSIVE descendants(sid) AS (
-                    SELECT ?1
-                    UNION
-                    SELECT s.id FROM shelves s INNER JOIN descendants d ON s.parent_id = d.sid
-                 )
-                 SELECT EXISTS(SELECT 1 FROM descendants WHERE sid = ?2)",
-                params![id, new_parent],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|v| v != 0)
-            .map_err(|err| format!("Error verificando ciclos de estantería: {err}"))?;
-        if creates_cycle {
-            return Err("No se puede mover una estantería dentro de sus propias sub-estanterías.".to_string());
-        }
-    }
+        _ => None,
+    };
 
     let mut assignments = Vec::new();
     let mut values: Vec<Value> = Vec::new();
@@ -1787,141 +2171,188 @@ pub fn db_update_shelf(
         assignments.push(format!("sort_order = ?{}", values.len()));
     }
 
-    if !assignments.is_empty() {
-        let now = utc_now_iso(&tx)?;
-        values.push(Value::Text(now));
-        assignments.push(format!("updated_at = ?{}", values.len()));
-        values.push(Value::Text(id.clone()));
+    state
+        .with_conn(move |conn| {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| format!("Error iniciando transacción de estantería: {err}"))?;
 
-        let sql = format!(
-            "UPDATE shelves SET {} WHERE id = ?{}",
-            assignments.join(", "),
-            values.len()
-        );
-        tx.execute(&sql, params_from_iter(values.iter()))
-            .map_err(|err| format!("Error actualizando estantería: {err}"))?;
-    }
+            if let Some(ref new_parent) = new_parent_check {
+                // Atomic recursive CTE verifies `new_parent` is not `id` or any descendant of `id`.
+                let creates_cycle: bool = {
+                    let mut stmt = tx
+                        .prepare_cached(
+                            "WITH RECURSIVE descendants(sid) AS (
+                                SELECT ?1
+                                UNION
+                                SELECT s.id FROM shelves s INNER JOIN descendants d ON s.parent_id = d.sid
+                             )
+                             SELECT EXISTS(SELECT 1 FROM descendants WHERE sid = ?2)",
+                        )
+                        .map_err(|err| format!("Error verificando ciclos de estantería: {err}"))?;
+                    stmt.query_row(params![&id, new_parent], |r| r.get::<_, i64>(0))
+                        .map(|v| v != 0)
+                        .map_err(|err| format!("Error verificando ciclos de estantería: {err}"))?
+                };
+                if creates_cycle {
+                    return Err(
+                        "No se puede mover una estantería dentro de sus propias sub-estanterías."
+                            .to_string(),
+                    );
+                }
+            }
 
-    let updated = tx
-        .query_row("SELECT * FROM shelves WHERE id = ?1 LIMIT 1", params![id], map_shelf)
-        .optional()
-        .map_err(|err| err.to_string())?;
-    tx.commit().map_err(|err| err.to_string())?;
-    Ok(updated)
+            let updated: Option<Shelf> = if assignments.is_empty() {
+                let select_sql = format!("SELECT {SHELF_COLUMNS} FROM shelves WHERE id = ?1 LIMIT 1");
+                let mut stmt = tx
+                    .prepare_cached(&select_sql)
+                    .map_err(|err| err.to_string())?;
+                stmt.query_row(params![&id], map_shelf)
+                    .optional()
+                    .map_err(|err| err.to_string())?
+            } else {
+                let now = utc_now_iso();
+                values.push(Value::Text(now));
+                assignments.push(format!("updated_at = ?{}", values.len()));
+                values.push(Value::Text(id));
+
+                let update_sql = format!(
+                    "UPDATE shelves SET {} WHERE id = ?{} RETURNING {SHELF_COLUMNS}",
+                    assignments.join(", "),
+                    values.len()
+                );
+                let mut stmt = tx
+                    .prepare_cached(&update_sql)
+                    .map_err(|err| format!("Error preparando actualización de estantería: {err}"))?;
+                stmt.query_row(params_from_iter(values.iter()), map_shelf)
+                    .optional()
+                    .map_err(|err| format!("Error actualizando estantería: {err}"))?
+            };
+
+            tx.commit().map_err(|err| err.to_string())?;
+            Ok(updated)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_delete_shelf(state: tauri::State<'_, DbState>, id: String) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.execute("DELETE FROM shelves WHERE id = ?1", params![id])
-        .map_err(|err| format!("Error eliminando estantería: {err}"))?;
-    Ok(())
+pub async fn db_delete_shelf(state: tauri::State<'_, DbState>, id: String) -> Result<(), String> {
+    state
+        .with_conn(move |conn| {
+            conn.prepare_cached("DELETE FROM shelves WHERE id = ?1")
+                .map_err(|err| format!("Error preparando eliminación de estantería: {err}"))?
+                .execute(params![id])
+                .map_err(|err| format!("Error eliminando estantería: {err}"))?;
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_assign_item_to_shelf(
+pub async fn db_assign_item_to_shelf(
     state: tauri::State<'_, DbState>,
     item_id: String,
     shelf_id: String,
 ) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    // Uses targeted ON CONFLICT DO NOTHING so foreign-key violations still fail loudly.
-    conn.execute(
-        "INSERT INTO item_shelves (item_id, shelf_id) VALUES (?1, ?2)
-         ON CONFLICT(item_id, shelf_id) DO NOTHING",
-        params![item_id, shelf_id],
-    )
-    .map_err(|err| format!("Error asignando libro a estantería: {err}"))?;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn db_remove_item_from_shelf(
-    state: tauri::State<'_, DbState>,
-    item_id: String,
-    shelf_id: String,
-) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.execute(
-        "DELETE FROM item_shelves WHERE item_id = ?1 AND shelf_id = ?2",
-        params![item_id, shelf_id],
-    )
-    .map_err(|err| format!("Error quitando libro de estantería: {err}"))?;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn db_bulk_assign_items_to_shelf(
-    state: tauri::State<'_, DbState>,
-    item_ids: Vec<String>,
-    shelf_id: String,
-) -> Result<(), String> {
-    if item_ids.len() > MAX_BULK_IDS {
-        return Err("Demasiados elementos en operación en lote.".to_string());
-    }
-    let unique: Vec<String> = {
-        let mut seen = HashSet::new();
-        item_ids.into_iter().filter(|id| seen.insert(id.clone())).collect()
-    };
-    if unique.is_empty() {
-        return Ok(());
-    }
-
-    let mut conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| err.to_string())?;
-    {
-        let mut stmt = tx
-            .prepare(
+    state
+        .with_conn(move |conn| {
+            // Uses targeted ON CONFLICT DO NOTHING so foreign-key violations still fail loudly.
+            conn.prepare_cached(
                 "INSERT INTO item_shelves (item_id, shelf_id) VALUES (?1, ?2)
                  ON CONFLICT(item_id, shelf_id) DO NOTHING",
             )
-            .map_err(|err| err.to_string())?;
-        for item_id in &unique {
-            stmt.execute(params![item_id, shelf_id])
-                .map_err(|err| format!("Error asignando elementos en lote: {err}"))?;
-        }
-    }
-    tx.commit().map_err(|err| err.to_string())
+            .map_err(|err| format!("Error preparando asignación a estantería: {err}"))?
+            .execute(params![item_id, shelf_id])
+            .map_err(|err| format!("Error asignando libro a estantería: {err}"))?;
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_bulk_remove_items_from_shelf(
+pub async fn db_remove_item_from_shelf(
+    state: tauri::State<'_, DbState>,
+    item_id: String,
+    shelf_id: String,
+) -> Result<(), String> {
+    state
+        .with_conn(move |conn| {
+            conn.prepare_cached(
+                "DELETE FROM item_shelves WHERE item_id = ?1 AND shelf_id = ?2",
+            )
+            .map_err(|err| format!("Error preparando desasignación de estantería: {err}"))?
+            .execute(params![item_id, shelf_id])
+            .map_err(|err| format!("Error quitando libro de estantería: {err}"))?;
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_bulk_assign_items_to_shelf(
     state: tauri::State<'_, DbState>,
     item_ids: Vec<String>,
     shelf_id: String,
 ) -> Result<(), String> {
-    if item_ids.len() > MAX_BULK_IDS {
-        return Err("Demasiados elementos en operación en lote.".to_string());
-    }
-    let unique: Vec<String> = {
-        let mut seen = HashSet::new();
-        item_ids.into_iter().filter(|id| seen.insert(id.clone())).collect()
-    };
+    let unique = dedup_bulk_ids(item_ids)?;
     if unique.is_empty() {
         return Ok(());
     }
 
-    let mut conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| err.to_string())?;
-    for chunk in unique.chunks(SQLITE_CHUNK_SIZE) {
-        let placeholders = (2..=chunk.len() + 1)
-            .map(|idx| format!("?{idx}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut values = Vec::with_capacity(chunk.len() + 1);
-        values.push(Value::Text(shelf_id.clone()));
-        for id in chunk {
-            values.push(Value::Text(id.clone()));
-        }
-        let sql = format!("DELETE FROM item_shelves WHERE shelf_id = ?1 AND item_id IN ({placeholders})");
-        tx.execute(&sql, params_from_iter(values.iter()))
-            .map_err(|err| err.to_string())?;
+    state
+        .with_conn(move |conn| {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| err.to_string())?;
+            {
+                let mut stmt = tx
+                    .prepare_cached(
+                        "INSERT INTO item_shelves (item_id, shelf_id) VALUES (?1, ?2)
+                         ON CONFLICT(item_id, shelf_id) DO NOTHING",
+                    )
+                    .map_err(|err| err.to_string())?;
+                for item_id in &unique {
+                    stmt.execute(params![item_id, &shelf_id])
+                        .map_err(|err| format!("Error asignando elementos en lote: {err}"))?;
+                }
+            }
+            tx.commit().map_err(|err| err.to_string())
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_bulk_remove_items_from_shelf(
+    state: tauri::State<'_, DbState>,
+    item_ids: Vec<String>,
+    shelf_id: String,
+) -> Result<(), String> {
+    let unique = dedup_bulk_ids(item_ids)?;
+    if unique.is_empty() {
+        return Ok(());
     }
-    tx.commit().map_err(|err| err.to_string())
+    let ids_json = serde_json::to_string(&unique)
+        .map_err(|err| format!("Error serializando IDs en lote: {err}"))?;
+
+    state
+        .with_conn(move |conn| {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| err.to_string())?;
+            {
+                let mut stmt = tx
+                    .prepare_cached(
+                        "DELETE FROM item_shelves
+                         WHERE shelf_id = ?1
+                           AND item_id IN (SELECT value FROM json_each(?2))",
+                    )
+                    .map_err(|err| err.to_string())?;
+                stmt.execute(params![shelf_id, ids_json])
+                    .map_err(|err| err.to_string())?;
+            }
+            tx.commit().map_err(|err| err.to_string())
+        })
+        .await
 }
 
 // ============================================================================
@@ -1929,36 +2360,39 @@ pub fn db_bulk_remove_items_from_shelf(
 // ============================================================================
 
 #[tauri::command]
-pub fn db_list_tags_with_counts(
+pub async fn db_list_tags_with_counts(
     state: tauri::State<'_, DbState>,
 ) -> Result<Vec<TagWithCount>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT t.*, COUNT(it.item_id) AS item_count
-             FROM tags t
-             LEFT JOIN item_tags it ON it.tag_id = t.id
-             GROUP BY t.id
-             ORDER BY t.name COLLATE NOCASE ASC",
-        )
-        .map_err(|err| err.to_string())?;
+    state
+        .with_conn(|conn| {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT t.id, t.name, t.color, t.created_at, COUNT(it.item_id) AS item_count
+                     FROM tags t
+                     LEFT JOIN item_tags it ON it.tag_id = t.id
+                     GROUP BY t.id
+                     ORDER BY t.name COLLATE NOCASE ASC",
+                )
+                .map_err(|err| err.to_string())?;
 
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(TagWithCount {
-                tag: map_tag(r)?,
-                item_count: r.get("item_count")?,
-            })
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(TagWithCount {
+                        tag: map_tag(r)?,
+                        item_count: r.get(4)?,
+                    })
+                })
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+
+            Ok(rows)
         })
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-
-    Ok(rows)
+        .await
 }
 
 #[tauri::command]
-pub fn db_create_tag(
+pub async fn db_create_tag(
     state: tauri::State<'_, DbState>,
     input: CreateTagInput,
 ) -> Result<Tag, String> {
@@ -1969,28 +2403,32 @@ pub fn db_create_tag(
     if let Some(ref color) = input.color {
         validate_hex_color(color)?;
     }
+    let color = input.color;
 
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = utc_now_iso(&conn)?;
-
-    conn.execute(
-        "INSERT INTO tags (id, name, color, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![id, name, input.color, now],
-    )
-    .map_err(|err| format!("Error creando etiqueta: {err}"))?;
-
-    conn.query_row("SELECT * FROM tags WHERE id = ?1 LIMIT 1", params![id], map_tag)
-        .map_err(|err| err.to_string())
+    state
+        .with_conn(move |conn| {
+            let id = uuid::Uuid::new_v4().to_string();
+            let now = utc_now_iso();
+            let sql = format!(
+                "INSERT INTO tags (id, name, color, created_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 RETURNING {TAG_COLUMNS}"
+            );
+            let mut stmt = conn
+                .prepare_cached(&sql)
+                .map_err(|err| format!("Error preparando creación de etiqueta: {err}"))?;
+            stmt.query_row(params![id, name, color, now], map_tag)
+                .map_err(|err| format!("Error creando etiqueta: {err}"))
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_update_tag(
+pub async fn db_update_tag(
     state: tauri::State<'_, DbState>,
     id: String,
     patch: UpdateTagInput,
 ) -> Result<Option<Tag>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
     let mut assignments = Vec::new();
     let mut values: Vec<Value> = Vec::new();
 
@@ -2013,55 +2451,81 @@ pub fn db_update_tag(
         assignments.push(format!("color = ?{}", values.len()));
     }
 
-    if !assignments.is_empty() {
-        values.push(Value::Text(id.clone()));
-        let sql = format!("UPDATE tags SET {} WHERE id = ?{}", assignments.join(", "), values.len());
-        conn.execute(&sql, params_from_iter(values.iter()))
-            .map_err(|err| format!("Error actualizando etiqueta: {err}"))?;
-    }
+    state
+        .with_conn(move |conn| {
+            if assignments.is_empty() {
+                let sql = format!("SELECT {TAG_COLUMNS} FROM tags WHERE id = ?1 LIMIT 1");
+                let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+                return stmt
+                    .query_row(params![id], map_tag)
+                    .optional()
+                    .map_err(|err| err.to_string());
+            }
 
-    conn.query_row("SELECT * FROM tags WHERE id = ?1 LIMIT 1", params![id], map_tag)
-        .optional()
-        .map_err(|err| err.to_string())
+            values.push(Value::Text(id));
+            let sql = format!(
+                "UPDATE tags SET {} WHERE id = ?{} RETURNING {TAG_COLUMNS}",
+                assignments.join(", "),
+                values.len()
+            );
+            let mut stmt = conn
+                .prepare_cached(&sql)
+                .map_err(|err| format!("Error preparando actualización de etiqueta: {err}"))?;
+            stmt.query_row(params_from_iter(values.iter()), map_tag)
+                .optional()
+                .map_err(|err| format!("Error actualizando etiqueta: {err}"))
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_delete_tag(state: tauri::State<'_, DbState>, id: String) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.execute("DELETE FROM tags WHERE id = ?1", params![id])
-        .map_err(|err| err.to_string())?;
-    Ok(())
+pub async fn db_delete_tag(state: tauri::State<'_, DbState>, id: String) -> Result<(), String> {
+    state
+        .with_conn(move |conn| {
+            conn.prepare_cached("DELETE FROM tags WHERE id = ?1")
+                .map_err(|err| err.to_string())?
+                .execute(params![id])
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_assign_tag_to_item(
+pub async fn db_assign_tag_to_item(
     state: tauri::State<'_, DbState>,
     item_id: String,
     tag_id: String,
 ) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.execute(
-        "INSERT INTO item_tags (item_id, tag_id) VALUES (?1, ?2)
-         ON CONFLICT(item_id, tag_id) DO NOTHING",
-        params![item_id, tag_id],
-    )
-    .map_err(|err| format!("Error asignando etiqueta: {err}"))?;
-    Ok(())
+    state
+        .with_conn(move |conn| {
+            conn.prepare_cached(
+                "INSERT INTO item_tags (item_id, tag_id) VALUES (?1, ?2)
+                 ON CONFLICT(item_id, tag_id) DO NOTHING",
+            )
+            .map_err(|err| format!("Error preparando asignación de etiqueta: {err}"))?
+            .execute(params![item_id, tag_id])
+            .map_err(|err| format!("Error asignando etiqueta: {err}"))?;
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_remove_tag_from_item(
+pub async fn db_remove_tag_from_item(
     state: tauri::State<'_, DbState>,
     item_id: String,
     tag_id: String,
 ) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.execute(
-        "DELETE FROM item_tags WHERE item_id = ?1 AND tag_id = ?2",
-        params![item_id, tag_id],
-    )
-    .map_err(|err| err.to_string())?;
-    Ok(())
+    state
+        .with_conn(move |conn| {
+            conn.prepare_cached("DELETE FROM item_tags WHERE item_id = ?1 AND tag_id = ?2")
+                .map_err(|err| err.to_string())?
+                .execute(params![item_id, tag_id])
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .await
 }
 
 // ============================================================================
@@ -2069,162 +2533,211 @@ pub fn db_remove_tag_from_item(
 // ============================================================================
 
 #[tauri::command]
-pub fn db_get_highlight_by_id(
+pub async fn db_get_highlight_by_id(
     state: tauri::State<'_, DbState>,
     id: String,
 ) -> Result<Option<Highlight>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.query_row("SELECT * FROM highlights WHERE id = ?1 LIMIT 1", params![id], map_highlight)
-        .optional()
-        .map_err(|err| err.to_string())
+    state
+        .with_conn(move |conn| {
+            let sql = format!("SELECT {HIGHLIGHT_COLUMNS} FROM highlights WHERE id = ?1 LIMIT 1");
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            stmt.query_row(params![id], map_highlight)
+                .optional()
+                .map_err(|err| err.to_string())
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_list_highlights_with_items(
+pub async fn db_list_highlights_with_items(
     state: tauri::State<'_, DbState>,
 ) -> Result<Vec<HighlightWithItem>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT h.*, i.title AS item_title, i.author AS item_author,
-                    i.type AS item_type, i.file_format AS item_file_format,
-                    i.file_path AS item_file_path
-             FROM highlights h
-             INNER JOIN items i ON i.id = h.item_id
-             ORDER BY h.created_at DESC",
-        )
-        .map_err(|err| err.to_string())?;
-
-    let rows = stmt
-        .query_map([], map_highlight_with_item)
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    Ok(rows)
+    state
+        .with_conn(|conn| {
+            let sql = format!(
+                "SELECT {HIGHLIGHT_WITH_ITEM_COLUMNS}
+                 FROM highlights h
+                 INNER JOIN items i ON i.id = h.item_id
+                 ORDER BY h.created_at DESC"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map([], map_highlight_with_item)
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_list_highlights_by_item(
+pub async fn db_list_highlights_by_item(
     state: tauri::State<'_, DbState>,
     item_id: String,
 ) -> Result<Vec<Highlight>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT * FROM highlights
-             WHERE item_id = ?1
-             ORDER BY CASE WHEN page_number IS NULL THEN 1 ELSE 0 END,
-                      page_number ASC, created_at ASC",
-        )
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map(params![item_id], map_highlight)
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    Ok(rows)
+    state
+        .with_conn(move |conn| {
+            let sql = format!(
+                "SELECT {HIGHLIGHT_COLUMNS}
+                 FROM highlights
+                 WHERE item_id = ?1
+                 ORDER BY CASE WHEN page_number IS NULL THEN 1 ELSE 0 END,
+                          page_number ASC, created_at ASC"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map(params![item_id], map_highlight)
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_create_highlight(
+pub async fn db_create_highlight(
     state: tauri::State<'_, DbState>,
     input: CreateHighlightInput,
 ) -> Result<Highlight, String> {
-    let quote_text = clean_bounded_text(input.quote_text.trim(), MAX_TEXT_FIELD_LEN);
-    if quote_text.is_empty() {
-        return Err("La cita del subrayado no puede estar vacía.".to_string());
-    }
-    let color = validate_highlight_color(input.color.as_deref().unwrap_or("amber"))?;
-    if let Some(p) = input.page_number {
-        if p <= 0 {
-            return Err("El número de página del subrayado debe ser positivo.".to_string());
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Validate and clean inputs BEFORE locking DB mutex.
+        let quote_text = clean_bounded_text(input.quote_text.trim(), MAX_TEXT_FIELD_LEN);
+        if quote_text.is_empty() {
+            return Err("La cita del subrayado no puede estar vacía.".to_string());
         }
-    }
-    let note_md = clean_bounded_text(input.note_markdown.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN);
-    let cfi = input.location_cfi.map(|c| clean_bounded_text(&c, 512));
+        let color =
+            validate_highlight_color(input.color.as_deref().unwrap_or("amber"))?.to_string();
+        if let Some(p) = input.page_number {
+            if p <= 0 {
+                return Err("El número de página del subrayado debe ser positivo.".to_string());
+            }
+        }
+        let note_md = clean_bounded_text(
+            input.note_markdown.as_deref().unwrap_or(""),
+            MAX_TEXT_FIELD_LEN,
+        );
+        let cfi = input.location_cfi.map(|c| clean_bounded_text(&c, 512));
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = utc_now_iso();
 
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = utc_now_iso(&conn)?;
-
-    conn.execute(
-        "INSERT INTO highlights (
-            id, item_id, quote_text, note_markdown, page_number, location_cfi, color,
-            created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![id, input.item_id, quote_text, note_md, input.page_number, cfi, color, now, now],
-    )
-    .map_err(|err| format!("Error guardando subrayado: {err}"))?;
-
-    conn.query_row("SELECT * FROM highlights WHERE id = ?1 LIMIT 1", params![id], map_highlight)
-        .map_err(|err| err.to_string())
+        let conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+        let sql = format!(
+            "INSERT INTO highlights (
+                id, item_id, quote_text, note_markdown, page_number, location_cfi, color,
+                created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             RETURNING {HIGHLIGHT_COLUMNS}"
+        );
+        let mut stmt = conn
+            .prepare_cached(&sql)
+            .map_err(|err| format!("Error preparando subrayado: {err}"))?;
+        stmt.query_row(
+            params![
+                id,
+                input.item_id,
+                quote_text,
+                note_md,
+                input.page_number,
+                cfi,
+                color,
+                now,
+                now
+            ],
+            map_highlight,
+        )
+        .map_err(|err| format!("Error guardando subrayado: {err}"))
+    })
+    .await
+    .map_err(|_| "Error interno al crear subrayado.".to_string())?
 }
 
 #[tauri::command]
-pub fn db_update_highlight(
+pub async fn db_update_highlight(
     state: tauri::State<'_, DbState>,
     id: String,
     patch: UpdateHighlightInput,
 ) -> Result<Option<Highlight>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut assignments = Vec::new();
-    let mut values: Vec<Value> = Vec::new();
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Validate and clean inputs BEFORE locking DB mutex.
+        let mut assignments = Vec::new();
+        let mut values: Vec<Value> = Vec::new();
 
-    if let Some(quote) = patch.quote_text {
-        let trimmed = clean_bounded_text(quote.trim(), MAX_TEXT_FIELD_LEN);
-        if trimmed.is_empty() {
-            return Err("La cita del subrayado no puede estar vacía.".to_string());
+        if let Some(quote) = patch.quote_text {
+            let trimmed = clean_bounded_text(quote.trim(), MAX_TEXT_FIELD_LEN);
+            if trimmed.is_empty() {
+                return Err("La cita del subrayado no puede estar vacía.".to_string());
+            }
+            values.push(Value::Text(trimmed));
+            assignments.push(format!("quote_text = ?{}", values.len()));
         }
-        values.push(Value::Text(trimmed));
-        assignments.push(format!("quote_text = ?{}", values.len()));
-    }
-    if let Some(note_md) = patch.note_markdown {
-        values.push(Value::Text(clean_bounded_text(&note_md, MAX_TEXT_FIELD_LEN)));
-        assignments.push(format!("note_markdown = ?{}", values.len()));
-    }
-    if let Some(page_opt) = patch.page_number {
-        match page_opt {
-            Some(p) if p > 0 => values.push(Value::Integer(p)),
-            Some(_) => return Err("El número de página debe ser positivo.".to_string()),
-            None => values.push(Value::Null),
+        if let Some(note_md) = patch.note_markdown {
+            values.push(Value::Text(clean_bounded_text(
+                &note_md,
+                MAX_TEXT_FIELD_LEN,
+            )));
+            assignments.push(format!("note_markdown = ?{}", values.len()));
         }
-        assignments.push(format!("page_number = ?{}", values.len()));
-    }
-    if let Some(cfi_opt) = patch.location_cfi {
-        match cfi_opt {
-            Some(c) => values.push(Value::Text(clean_bounded_text(&c, 512))),
-            None => values.push(Value::Null),
+        if let Some(page_opt) = patch.page_number {
+            match page_opt {
+                Some(p) if p > 0 => values.push(Value::Integer(p)),
+                Some(_) => return Err("El número de página debe ser positivo.".to_string()),
+                None => values.push(Value::Null),
+            }
+            assignments.push(format!("page_number = ?{}", values.len()));
         }
-        assignments.push(format!("location_cfi = ?{}", values.len()));
-    }
-    if let Some(color) = patch.color {
-        validate_highlight_color(&color)?;
-        values.push(Value::Text(color));
-        assignments.push(format!("color = ?{}", values.len()));
-    }
+        if let Some(cfi_opt) = patch.location_cfi {
+            match cfi_opt {
+                Some(c) => values.push(Value::Text(clean_bounded_text(&c, 512))),
+                None => values.push(Value::Null),
+            }
+            assignments.push(format!("location_cfi = ?{}", values.len()));
+        }
+        if let Some(color) = patch.color {
+            validate_highlight_color(&color)?;
+            values.push(Value::Text(color));
+            assignments.push(format!("color = ?{}", values.len()));
+        }
 
-    if !assignments.is_empty() {
-        let now = utc_now_iso(&conn)?;
+        let conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+
+        if assignments.is_empty() {
+            let sql = format!("SELECT {HIGHLIGHT_COLUMNS} FROM highlights WHERE id = ?1 LIMIT 1");
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            return stmt
+                .query_row(params![id], map_highlight)
+                .optional()
+                .map_err(|err| err.to_string());
+        }
+
+        let now = utc_now_iso();
         values.push(Value::Text(now));
         assignments.push(format!("updated_at = ?{}", values.len()));
-        values.push(Value::Text(id.clone()));
+        values.push(Value::Text(id));
 
         let sql = format!(
-            "UPDATE highlights SET {} WHERE id = ?{}",
+            "UPDATE highlights SET {} WHERE id = ?{} RETURNING {HIGHLIGHT_COLUMNS}",
             assignments.join(", "),
             values.len()
         );
-        conn.execute(&sql, params_from_iter(values.iter()))
-            .map_err(|err| err.to_string())?;
-    }
-
-    conn.query_row("SELECT * FROM highlights WHERE id = ?1 LIMIT 1", params![id], map_highlight)
-        .optional()
-        .map_err(|err| err.to_string())
+        let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+        stmt.query_row(params_from_iter(values.iter()), map_highlight)
+            .optional()
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|_| "Error interno al actualizar subrayado.".to_string())?
 }
 
 #[tauri::command]
-pub fn db_search_highlights_fts(
+pub async fn db_search_highlights_fts(
     state: tauri::State<'_, DbState>,
     query: String,
     limit: Option<i64>,
@@ -2234,35 +2747,43 @@ pub fn db_search_highlights_fts(
         return Ok(Vec::new());
     }
     let safe_limit = clamp_limit(limit, 50, 200);
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT h.*, i.title AS item_title, i.author AS item_author,
-                    i.type AS item_type, i.file_format AS item_file_format,
-                    i.file_path AS item_file_path
-             FROM highlights_fts
-             INNER JOIN highlights h ON h.id = highlights_fts.highlight_id
-             INNER JOIN items i ON i.id = h.item_id
-             WHERE highlights_fts MATCH ?1
-             ORDER BY bm25(highlights_fts) ASC, h.created_at DESC
-             LIMIT ?2",
-        )
-        .map_err(|err| err.to_string())?;
 
-    let rows = stmt
-        .query_map(params![match_expr, safe_limit], map_highlight_with_item)
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    Ok(rows)
+    state
+        .with_conn(move |conn| {
+            let sql = format!(
+                "SELECT {HIGHLIGHT_WITH_ITEM_COLUMNS}
+                 FROM highlights_fts
+                 INNER JOIN highlights h ON h.rowid = highlights_fts.rowid
+                 INNER JOIN items i ON i.id = h.item_id
+                 WHERE highlights_fts MATCH ?1
+                 ORDER BY bm25(highlights_fts) ASC, h.created_at DESC
+                 LIMIT ?2"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map(params![match_expr, safe_limit], map_highlight_with_item)
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_delete_highlight(state: tauri::State<'_, DbState>, id: String) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.execute("DELETE FROM highlights WHERE id = ?1", params![id])
-        .map_err(|err| err.to_string())?;
-    Ok(())
+pub async fn db_delete_highlight(
+    state: tauri::State<'_, DbState>,
+    id: String,
+) -> Result<(), String> {
+    state
+        .with_conn(move |conn| {
+            conn.prepare_cached("DELETE FROM highlights WHERE id = ?1")
+                .map_err(|err| err.to_string())?
+                .execute(params![id])
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .await
 }
 
 // ============================================================================
@@ -2270,46 +2791,93 @@ pub fn db_delete_highlight(state: tauri::State<'_, DbState>, id: String) -> Resu
 // ============================================================================
 
 #[tauri::command]
-pub fn db_list_notes_with_items(
+pub async fn db_list_notes_with_items(
     state: tauri::State<'_, DbState>,
 ) -> Result<Vec<NoteWithItem>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT n.*, i.title AS item_title, i.author AS item_author
-             FROM notes n
-             LEFT JOIN items i ON i.id = n.item_id
-             ORDER BY n.is_pinned DESC, n.updated_at DESC",
-        )
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map([], map_note_with_item)
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    Ok(rows)
+    state
+        .with_conn(|conn| {
+            let sql = format!(
+                "SELECT {NOTE_WITH_ITEM_COLUMNS}
+                 FROM notes n
+                 LEFT JOIN items i ON i.id = n.item_id
+                 ORDER BY n.is_pinned DESC, n.updated_at DESC"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map([], map_note_with_item)
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_get_note_by_id(
+pub async fn db_count_notes_by_item(
+    state: tauri::State<'_, DbState>,
+    item_id: String,
+) -> Result<i64, String> {
+    state
+        .with_conn(move |conn| {
+            let mut stmt = conn
+                .prepare_cached("SELECT COUNT(*) FROM notes WHERE item_id = ?1")
+                .map_err(|err| err.to_string())?;
+            stmt.query_row(params![item_id], |r| r.get::<_, i64>(0))
+                .map_err(|err| err.to_string())
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_list_notes_by_item(
+    state: tauri::State<'_, DbState>,
+    item_id: String,
+) -> Result<Vec<NoteWithItem>, String> {
+    state
+        .with_conn(move |conn| {
+            let sql = format!(
+                "SELECT {NOTE_WITH_ITEM_COLUMNS}
+                 FROM notes n
+                 LEFT JOIN items i ON i.id = n.item_id
+                 WHERE n.item_id = ?1
+                 ORDER BY n.is_pinned DESC, n.updated_at DESC"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map(params![item_id], map_note_with_item)
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_get_note_by_id(
     state: tauri::State<'_, DbState>,
     id: String,
 ) -> Result<Option<NoteWithItem>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.query_row(
-        "SELECT n.*, i.title AS item_title, i.author AS item_author
-         FROM notes n
-         LEFT JOIN items i ON i.id = n.item_id
-         WHERE n.id = ?1 LIMIT 1",
-        params![id],
-        map_note_with_item,
-    )
-    .optional()
-    .map_err(|err| err.to_string())
+    state
+        .with_conn(move |conn| {
+            let sql = format!(
+                "SELECT {NOTE_WITH_ITEM_COLUMNS}
+                 FROM notes n
+                 LEFT JOIN items i ON i.id = n.item_id
+                 WHERE n.id = ?1
+                 LIMIT 1"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            stmt.query_row(params![id], map_note_with_item)
+                .optional()
+                .map_err(|err| err.to_string())
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_search_notes_fts(
+pub async fn db_search_notes_fts(
     state: tauri::State<'_, DbState>,
     query: String,
     limit: Option<i64>,
@@ -2319,138 +2887,202 @@ pub fn db_search_notes_fts(
         return Ok(Vec::new());
     }
     let safe_limit = clamp_limit(limit, 50, 200);
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT n.*, i.title AS item_title, i.author AS item_author
-             FROM notes_fts
-             INNER JOIN notes n ON n.id = notes_fts.note_id
-             LEFT JOIN items i ON i.id = n.item_id
-             WHERE notes_fts MATCH ?1
-             ORDER BY n.is_pinned DESC, bm25(notes_fts) ASC, n.updated_at DESC
-             LIMIT ?2",
-        )
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map(params![match_expr, safe_limit], map_note_with_item)
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    Ok(rows)
+
+    state
+        .with_conn(move |conn| {
+            let sql = format!(
+                "SELECT {NOTE_WITH_ITEM_COLUMNS}
+                 FROM notes_fts
+                 INNER JOIN notes n ON n.rowid = notes_fts.rowid
+                 LEFT JOIN items i ON i.id = n.item_id
+                 WHERE notes_fts MATCH ?1
+                 ORDER BY n.is_pinned DESC, bm25(notes_fts) ASC, n.updated_at DESC
+                 LIMIT ?2"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map(params![match_expr, safe_limit], map_note_with_item)
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_create_note(
+pub async fn db_create_note(
     state: tauri::State<'_, DbState>,
     input: CreateNoteInput,
 ) -> Result<NoteWithItem, String> {
-    let trimmed_title = clean_bounded_text(input.title.trim(), MAX_TITLE_LEN);
-    let title = if trimmed_title.is_empty() {
-        "Nota sin título".to_string()
-    } else {
-        trimmed_title
-    };
-    let content = clean_bounded_text(input.content.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN);
-    let folder = sanitize_note_folder(input.folder.as_deref().unwrap_or(""));
-    let tags = normalize_note_tags(input.tags.as_deref().unwrap_or(&[]));
-    let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".to_string());
-    let is_pinned: i64 = if input.is_pinned.unwrap_or(false) { 1 } else { 0 };
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Clean/normalize inputs BEFORE locking DB mutex.
+        let trimmed_title = clean_bounded_text(input.title.trim(), MAX_TITLE_LEN);
+        let title = if trimmed_title.is_empty() {
+            "Nota sin título".to_string()
+        } else {
+            trimmed_title
+        };
+        let content =
+            clean_bounded_text(input.content.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN);
+        let folder = sanitize_note_folder(input.folder.as_deref().unwrap_or(""));
+        let tags = normalize_note_tags(input.tags.as_deref().unwrap_or(&[]));
+        let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".to_string());
+        let is_pinned: i64 = if input.is_pinned.unwrap_or(false) {
+            1
+        } else {
+            0
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = utc_now_iso();
 
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = utc_now_iso(&conn)?;
-
-    conn.execute(
-        "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![id, title, content, folder, tags_json, input.item_id, is_pinned, now, now],
-    )
-    .map_err(|err| format!("Error creando nota: {err}"))?;
-
-    conn.query_row(
-        "SELECT n.*, i.title AS item_title, i.author AS item_author
-         FROM notes n LEFT JOIN items i ON i.id = n.item_id
-         WHERE n.id = ?1 LIMIT 1",
-        params![id],
-        map_note_with_item,
-    )
-    .map_err(|err| err.to_string())
+        let conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+        let sql = format!(
+            "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             RETURNING {NOTE_COLUMNS}"
+        );
+        let mut note = {
+            let mut stmt = conn
+                .prepare_cached(&sql)
+                .map_err(|err| format!("Error preparando creación de nota: {err}"))?;
+            stmt.query_row(
+                params![
+                    id,
+                    title,
+                    content,
+                    folder,
+                    tags_json,
+                    input.item_id,
+                    is_pinned,
+                    now,
+                    now
+                ],
+                map_note_base,
+            )
+            .map_err(|err| format!("Error creando nota: {err}"))?
+        };
+        attach_note_item_meta(&conn, &mut note)?;
+        Ok(note)
+    })
+    .await
+    .map_err(|_| "Error interno al crear nota.".to_string())?
 }
 
 #[tauri::command]
-pub fn db_update_note(
+pub async fn db_update_note(
     state: tauri::State<'_, DbState>,
     id: String,
     patch: UpdateNoteInput,
 ) -> Result<Option<NoteWithItem>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut assignments = Vec::new();
-    let mut values: Vec<Value> = Vec::new();
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Validate and clean inputs BEFORE locking DB mutex.
+        let mut assignments = Vec::new();
+        let mut values: Vec<Value> = Vec::new();
 
-    if let Some(title) = patch.title {
-        let trimmed = clean_bounded_text(title.trim(), MAX_TITLE_LEN);
-        let resolved = if trimmed.is_empty() {
-            "Nota sin título".to_string()
-        } else {
-            trimmed
-        };
-        values.push(Value::Text(resolved));
-        assignments.push(format!("title = ?{}", values.len()));
-    }
-    if let Some(content) = patch.content {
-        values.push(Value::Text(clean_bounded_text(&content, MAX_TEXT_FIELD_LEN)));
-        assignments.push(format!("content = ?{}", values.len()));
-    }
-    if let Some(folder) = patch.folder {
-        values.push(Value::Text(sanitize_note_folder(&folder)));
-        assignments.push(format!("folder = ?{}", values.len()));
-    }
-    if let Some(tags) = patch.tags {
-        let normalized = normalize_note_tags(&tags);
-        let json = serde_json::to_string(&normalized).unwrap_or_else(|_| "[]".to_string());
-        values.push(Value::Text(json));
-        assignments.push(format!("tags_json = ?{}", values.len()));
-    }
-    if let Some(item_opt) = patch.item_id {
-        match item_opt {
-            Some(iid) => values.push(Value::Text(iid)),
-            None => values.push(Value::Null),
+        if let Some(title) = patch.title {
+            let trimmed = clean_bounded_text(title.trim(), MAX_TITLE_LEN);
+            let resolved = if trimmed.is_empty() {
+                "Nota sin título".to_string()
+            } else {
+                trimmed
+            };
+            values.push(Value::Text(resolved));
+            assignments.push(format!("title = ?{}", values.len()));
         }
-        assignments.push(format!("item_id = ?{}", values.len()));
-    }
-    if let Some(is_pinned) = patch.is_pinned {
-        values.push(Value::Integer(if is_pinned { 1 } else { 0 }));
-        assignments.push(format!("is_pinned = ?{}", values.len()));
-    }
+        if let Some(content) = patch.content {
+            values.push(Value::Text(clean_bounded_text(
+                &content,
+                MAX_TEXT_FIELD_LEN,
+            )));
+            assignments.push(format!("content = ?{}", values.len()));
+        }
+        if let Some(folder) = patch.folder {
+            values.push(Value::Text(sanitize_note_folder(&folder)));
+            assignments.push(format!("folder = ?{}", values.len()));
+        }
+        if let Some(tags) = patch.tags {
+            let normalized = normalize_note_tags(&tags);
+            let json = serde_json::to_string(&normalized).unwrap_or_else(|_| "[]".to_string());
+            values.push(Value::Text(json));
+            assignments.push(format!("tags_json = ?{}", values.len()));
+        }
+        if let Some(item_opt) = patch.item_id {
+            match item_opt {
+                Some(iid) => values.push(Value::Text(iid)),
+                None => values.push(Value::Null),
+            }
+            assignments.push(format!("item_id = ?{}", values.len()));
+        }
+        if let Some(is_pinned) = patch.is_pinned {
+            values.push(Value::Integer(if is_pinned { 1 } else { 0 }));
+            assignments.push(format!("is_pinned = ?{}", values.len()));
+        }
 
-    if !assignments.is_empty() {
-        let now = utc_now_iso(&conn)?;
+        let conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+
+        if assignments.is_empty() {
+            let select_sql = format!(
+                "SELECT {NOTE_WITH_ITEM_COLUMNS}
+                 FROM notes n
+                 LEFT JOIN items i ON i.id = n.item_id
+                 WHERE n.id = ?1
+                 LIMIT 1"
+            );
+            let mut stmt = conn
+                .prepare_cached(&select_sql)
+                .map_err(|err| err.to_string())?;
+            return stmt
+                .query_row(params![id], map_note_with_item)
+                .optional()
+                .map_err(|err| err.to_string());
+        }
+
+        let now = utc_now_iso();
         values.push(Value::Text(now));
         assignments.push(format!("updated_at = ?{}", values.len()));
-        values.push(Value::Text(id.clone()));
+        values.push(Value::Text(id));
 
-        let sql = format!("UPDATE notes SET {} WHERE id = ?{}", assignments.join(", "), values.len());
-        conn.execute(&sql, params_from_iter(values.iter()))
-            .map_err(|err| err.to_string())?;
-    }
+        let sql = format!(
+            "UPDATE notes SET {} WHERE id = ?{} RETURNING {NOTE_COLUMNS}",
+            assignments.join(", "),
+            values.len()
+        );
+        let updated = {
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            stmt.query_row(params_from_iter(values.iter()), map_note_base)
+                .optional()
+                .map_err(|err| err.to_string())?
+        };
 
-    conn.query_row(
-        "SELECT n.*, i.title AS item_title, i.author AS item_author
-         FROM notes n LEFT JOIN items i ON i.id = n.item_id
-         WHERE n.id = ?1 LIMIT 1",
-        params![id],
-        map_note_with_item,
-    )
-    .optional()
-    .map_err(|err| err.to_string())
+        if let Some(mut note) = updated {
+            attach_note_item_meta(&conn, &mut note)?;
+            Ok(Some(note))
+        } else {
+            Ok(None)
+        }
+    })
+    .await
+    .map_err(|_| "Error interno al actualizar nota.".to_string())?
 }
 
 #[tauri::command]
-pub fn db_delete_note(state: tauri::State<'_, DbState>, id: String) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    conn.execute("DELETE FROM notes WHERE id = ?1", params![id])
-        .map_err(|err| err.to_string())?;
-    Ok(())
+pub async fn db_delete_note(state: tauri::State<'_, DbState>, id: String) -> Result<(), String> {
+    state
+        .with_conn(move |conn| {
+            conn.prepare_cached("DELETE FROM notes WHERE id = ?1")
+                .map_err(|err| err.to_string())?
+                .execute(params![id])
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .await
 }
 
 // ============================================================================
@@ -2458,7 +3090,7 @@ pub fn db_delete_note(state: tauri::State<'_, DbState>, id: String) -> Result<()
 // ============================================================================
 
 #[tauri::command]
-pub fn db_create_study_session(
+pub async fn db_create_study_session(
     state: tauri::State<'_, DbState>,
     input: CreateStudySessionInput,
 ) -> Result<StudySession, String> {
@@ -2478,204 +3110,224 @@ pub fn db_create_study_session(
     let started_at = clean_bounded_text(input.started_at.trim(), 64);
     let ended_at = clean_bounded_text(input.ended_at.trim(), 64);
 
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let id = uuid::Uuid::new_v4().to_string();
-
-    conn.execute(
-        "INSERT INTO study_sessions (
-            id, item_id, phase, planned_seconds, duration_seconds, completed,
-            started_at, ended_at, local_date, local_hour
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![
-            id,
-            input.item_id,
-            input.phase,
-            planned_seconds,
-            duration_seconds,
-            completed,
-            started_at,
-            ended_at,
-            input.local_date,
-            local_hour,
-        ],
-    )
-    .map_err(|err| format!("Error guardando sesión Pomodoro: {err}"))?;
-
-    conn.query_row(
-        "SELECT * FROM study_sessions WHERE id = ?1 LIMIT 1",
-        params![id],
-        map_study_session,
-    )
-    .map_err(|err| err.to_string())
+    state
+        .with_conn(move |conn| {
+            let id = uuid::Uuid::new_v4().to_string();
+            let sql = format!(
+                "INSERT INTO study_sessions (
+                    id, item_id, phase, planned_seconds, duration_seconds, completed,
+                    started_at, ended_at, local_date, local_hour
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 RETURNING {STUDY_SESSION_COLUMNS}"
+            );
+            let mut stmt = conn
+                .prepare_cached(&sql)
+                .map_err(|err| format!("Error preparando sesión Pomodoro: {err}"))?;
+            stmt.query_row(
+                params![
+                    id,
+                    input.item_id,
+                    input.phase,
+                    planned_seconds,
+                    duration_seconds,
+                    completed,
+                    started_at,
+                    ended_at,
+                    input.local_date,
+                    local_hour,
+                ],
+                map_study_session,
+            )
+            .map_err(|err| format!("Error guardando sesión Pomodoro: {err}"))
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn db_list_pomodoro_book_options(
+pub async fn db_list_pomodoro_book_options(
     state: tauri::State<'_, DbState>,
 ) -> Result<Vec<PomodoroBookOption>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, title, author, status
-             FROM items
-             ORDER BY CASE WHEN status = 'reading' THEN 0 ELSE 1 END,
-                      COALESCE(last_opened_at, updated_at) DESC
-             LIMIT 100",
-        )
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(PomodoroBookOption {
-                id: r.get(0)?,
-                title: r.get(1)?,
-                author: r.get(2)?,
-                status: r.get(3)?,
-            })
+    state
+        .with_conn(|conn| {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT id, title, author, status
+                     FROM items
+                     ORDER BY CASE WHEN status = 'reading' THEN 0 ELSE 1 END,
+                              COALESCE(last_opened_at, updated_at) DESC
+                     LIMIT 100",
+                )
+                .map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(PomodoroBookOption {
+                        id: r.get(0)?,
+                        title: r.get(1)?,
+                        author: r.get(2)?,
+                        status: r.get(3)?,
+                    })
+                })
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
         })
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    Ok(rows)
+        .await
 }
 
 #[tauri::command]
-pub fn db_list_focus_sessions(
+pub async fn db_list_focus_sessions(
     state: tauri::State<'_, DbState>,
 ) -> Result<Vec<StudySessionWithItem>, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT s.*, i.title AS item_title, i.author AS item_author
-             FROM study_sessions s
-             LEFT JOIN items i ON i.id = s.item_id
-             WHERE s.phase = 'focus'
-             ORDER BY s.started_at ASC",
-        )
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(StudySessionWithItem {
-                session: map_study_session(r)?,
-                item_title: r.get("item_title")?,
-                item_author: r.get("item_author")?,
-            })
+    state
+        .with_conn(|conn| {
+            let sql = format!(
+                "SELECT {STUDY_SESSION_WITH_ITEM_COLUMNS}
+                 FROM study_sessions s
+                 LEFT JOIN items i ON i.id = s.item_id
+                 WHERE s.phase = 'focus'
+                 ORDER BY s.started_at ASC"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(StudySessionWithItem {
+                        session: map_study_session(r)?,
+                        item_title: r.get(11)?,
+                        item_author: r.get(12)?,
+                    })
+                })
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
         })
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-    Ok(rows)
+        .await
 }
 
 #[tauri::command]
-pub fn db_get_reading_stats_raw(
+pub async fn db_get_reading_stats_raw(
     state: tauri::State<'_, DbState>,
 ) -> Result<ReadingStatsRawPayload, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+    state
+        .with_conn(|conn| {
+            let items: Vec<LibraryItem> = {
+                let mut stmt_items = conn
+                    .prepare_cached(
+                        "SELECT id, title, author, type, status, file_path, cover_path, file_format,
+                                file_hash, file_size, page_count, current_page, is_favorite,
+                                '' AS notes, last_opened_at, created_at, updated_at
+                         FROM items",
+                    )
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt_items
+                    .query_map([], map_library_item)
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
 
-    let mut stmt_items = conn
-        .prepare(
-            "SELECT id, title, author, type, status, file_path, cover_path, file_format,
-                    file_hash, file_size, page_count, current_page, is_favorite,
-                    '' AS notes, last_opened_at, created_at, updated_at
-             FROM items",
-        )
-        .map_err(|err| err.to_string())?;
-    let items = stmt_items
-        .query_map([], map_library_item)
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
+            let top_shelves: Vec<ShelfProgressRow> = {
+                let mut stmt_shelves = conn
+                    .prepare_cached(
+                        "SELECT s.id, s.name, COUNT(*) AS total_count,
+                                SUM(CASE WHEN i.status = 'finished' THEN 1 ELSE 0 END) AS finished_count
+                         FROM shelves s
+                         INNER JOIN item_shelves ishf ON ishf.shelf_id = s.id
+                         INNER JOIN items i ON i.id = ishf.item_id
+                         GROUP BY s.id
+                         ORDER BY total_count DESC, s.name COLLATE NOCASE ASC
+                         LIMIT 6",
+                    )
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt_shelves
+                    .query_map([], |r| {
+                        Ok(ShelfProgressRow {
+                            id: r.get(0)?,
+                            name: r.get(1)?,
+                            total_count: r.get(2)?,
+                            finished_count: r.get(3)?,
+                        })
+                    })
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
 
-    let mut stmt_shelves = conn
-        .prepare(
-            "SELECT s.id, s.name, COUNT(DISTINCT ishf.item_id) AS total_count,
-                    SUM(CASE WHEN i.status = 'finished' THEN 1 ELSE 0 END) AS finished_count
-             FROM shelves s
-             INNER JOIN item_shelves ishf ON ishf.shelf_id = s.id
-             INNER JOIN items i ON i.id = ishf.item_id
-             GROUP BY s.id
-             ORDER BY total_count DESC, s.name COLLATE NOCASE ASC
-             LIMIT 6",
-        )
-        .map_err(|err| err.to_string())?;
-    let top_shelves = stmt_shelves
-        .query_map([], |r| {
-            Ok(ShelfProgressRow {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                total_count: r.get(2)?,
-                finished_count: r.get(3)?,
+            let highlight_count: i64 = conn
+                .prepare_cached("SELECT COUNT(*) FROM highlights")
+                .map_err(|err| err.to_string())?
+                .query_row([], |r| r.get(0))
+                .map_err(|err| err.to_string())?;
+
+            Ok(ReadingStatsRawPayload {
+                items,
+                top_shelves,
+                highlight_count,
+                highlight_created_at: Vec::new(),
             })
         })
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-
-    let mut stmt_hl = conn
-        .prepare("SELECT created_at FROM highlights")
-        .map_err(|err| err.to_string())?;
-    let highlight_created_at = stmt_hl
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-
-    Ok(ReadingStatsRawPayload {
-        items,
-        top_shelves,
-        highlight_created_at,
-    })
+        .await
 }
 
 #[tauri::command]
-pub fn db_get_activity_stats_raw(
+pub async fn db_get_activity_stats_raw(
     state: tauri::State<'_, DbState>,
     since_iso: Option<String>,
 ) -> Result<ActivityStatsRawPayload, String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
     let cutoff = since_iso.unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string());
 
-    let mut stmt_items = conn
-        .prepare(
-            "SELECT status, created_at, updated_at FROM items
-             WHERE created_at >= ?1 OR (status = 'finished' AND updated_at >= ?1)",
-        )
-        .map_err(|err| err.to_string())?;
-    let items = stmt_items
-        .query_map(params![cutoff], |r| {
-            Ok(ActivityItemRow {
-                status: r.get(0)?,
-                created_at: r.get(1)?,
-                updated_at: r.get(2)?,
+    state
+        .with_conn(move |conn| {
+            let items: Vec<ActivityItemRow> = {
+                let mut stmt_items = conn
+                    .prepare_cached(
+                        "SELECT status, created_at, updated_at FROM items
+                         WHERE created_at >= ?1 OR (status = 'finished' AND updated_at >= ?1)",
+                    )
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt_items
+                    .query_map(params![&cutoff], |r| {
+                        Ok(ActivityItemRow {
+                            status: r.get(0)?,
+                            created_at: r.get(1)?,
+                            updated_at: r.get(2)?,
+                        })
+                    })
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
+
+            let highlight_created_at: Vec<String> = {
+                let mut stmt_hl = conn
+                    .prepare_cached("SELECT created_at FROM highlights WHERE created_at >= ?1")
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt_hl
+                    .query_map(params![&cutoff], |r| r.get::<_, String>(0))
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
+
+            let note_created_at: Vec<String> = {
+                let mut stmt_notes = conn
+                    .prepare_cached("SELECT created_at FROM notes WHERE created_at >= ?1")
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt_notes
+                    .query_map(params![&cutoff], |r| r.get::<_, String>(0))
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
+
+            Ok(ActivityStatsRawPayload {
+                items,
+                highlight_created_at,
+                note_created_at,
             })
         })
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-
-    let mut stmt_hl = conn
-        .prepare("SELECT created_at FROM highlights WHERE created_at >= ?1")
-        .map_err(|err| err.to_string())?;
-    let highlight_created_at = stmt_hl
-        .query_map(params![cutoff], |r| r.get::<_, String>(0))
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-
-    let mut stmt_notes = conn
-        .prepare("SELECT created_at FROM notes WHERE created_at >= ?1")
-        .map_err(|err| err.to_string())?;
-    let note_created_at = stmt_notes
-        .query_map(params![cutoff], |r| r.get::<_, String>(0))
-        .map_err(|err| err.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| err.to_string())?;
-
-    Ok(ActivityStatsRawPayload {
-        items,
-        highlight_created_at,
-        note_created_at,
-    })
+        .await
 }
 
 // ============================================================================
@@ -2734,173 +3386,248 @@ pub struct SeedSampleLibraryPayload {
 
 /// Atomically and idempotently seeds the sample library inside a single `BEGIN IMMEDIATE` transaction.
 #[tauri::command]
-pub fn db_seed_sample_library(
+pub async fn db_seed_sample_library(
     state: tauri::State<'_, DbState>,
     payload: SeedSampleLibraryPayload,
 ) -> Result<(), String> {
-    let mut conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| format!("Error iniciando transacción de colección de ejemplo: {err}"))?;
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Validate payload inputs BEFORE locking DB mutex.
+        for shelf in &payload.shelves {
+            validate_shelf_category(&shelf.category)?;
+        }
+        for tag in &payload.tags {
+            validate_hex_color(&tag.color)?;
+        }
+        let mut item_paths = Vec::with_capacity(payload.items.len());
+        for spec in &payload.items {
+            validate_item_type(&spec.item_type)?;
+            validate_item_status(&spec.status)?;
+            validate_file_format(&spec.file_format)?;
+            let file_path = format!("sample/{}.{}", spec.slug, spec.file_format);
+            validate_item_file_path(&file_path)?;
+            item_paths.push(file_path);
+        }
+        for hl in &payload.highlights {
+            validate_highlight_color(&hl.color)?;
+        }
 
-    let existing_sample_count: i64 = tx
-        .query_row("SELECT COUNT(*) FROM items WHERE file_path GLOB 'sample/*'", [], |r| r.get(0))
-        .unwrap_or(0);
-    if existing_sample_count > 0 {
-        return Ok(());
-    }
+        let mut conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| format!("Error iniciando transacción de colección de ejemplo: {err}"))?;
 
-    let now = utc_now_iso(&tx)?;
-    let mut shelf_id_by_key: HashMap<String, String> = HashMap::new();
-
-    for shelf in &payload.shelves {
-        validate_shelf_category(&shelf.category)?;
-        let parent_id = shelf
-            .parent_key
-            .as_ref()
-            .and_then(|pk| shelf_id_by_key.get(pk))
-            .cloned();
-
-        let existing_id: Option<String> = match &parent_id {
-            Some(pid) => tx
-                .query_row(
-                    "SELECT id FROM shelves WHERE lower(name) = lower(?1) AND parent_id = ?2 LIMIT 1",
-                    params![shelf.name, pid],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|err| err.to_string())?,
-            None => tx
-                .query_row(
-                    "SELECT id FROM shelves WHERE lower(name) = lower(?1) AND parent_id IS NULL LIMIT 1",
-                    params![shelf.name],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|err| err.to_string())?,
+        let has_samples: bool = {
+            let mut stmt = tx
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM items WHERE file_path GLOB 'sample/*')")
+                .map_err(|err| format!("Error verificando colección de ejemplo: {err}"))?;
+            stmt.query_row([], |r| r.get::<_, i64>(0))
+                .map(|v| v != 0)
+                .map_err(|err| format!("Error verificando colección de ejemplo: {err}"))?
         };
+        if has_samples {
+            return Ok(());
+        }
 
-        let resolved_id = match existing_id {
-            Some(id) => id,
-            None => {
-                let id = uuid::Uuid::new_v4().to_string();
-                tx.execute(
+        let now = utc_now_iso();
+        let mut shelf_id_by_key: HashMap<String, String> = HashMap::new();
+
+        {
+            let mut stmt_find_child = tx
+                .prepare_cached(
+                    "SELECT id FROM shelves WHERE lower(name) = lower(?1) AND parent_id = ?2 LIMIT 1",
+                )
+                .map_err(|err| err.to_string())?;
+            let mut stmt_find_root = tx
+                .prepare_cached(
+                    "SELECT id FROM shelves WHERE lower(name) = lower(?1) AND parent_id IS NULL LIMIT 1",
+                )
+                .map_err(|err| err.to_string())?;
+            let mut stmt_insert_shelf = tx
+                .prepare_cached(
                     "INSERT INTO shelves (id, name, parent_id, category, sort_order, created_at, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![id, shelf.name, parent_id, shelf.category, shelf.sort_order, now, now],
                 )
                 .map_err(|err| err.to_string())?;
-                id
-            }
-        };
-        shelf_id_by_key.insert(shelf.key.clone(), resolved_id);
-    }
 
-    let mut tag_id_by_key: HashMap<String, String> = HashMap::new();
-    for tag in &payload.tags {
-        validate_hex_color(&tag.color)?;
-        let existing_id: Option<String> = tx
-            .query_row(
-                "SELECT id FROM tags WHERE name = ?1 COLLATE NOCASE LIMIT 1",
-                params![tag.name],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|err| err.to_string())?;
-        let resolved_id = match existing_id {
-            Some(id) => id,
-            None => {
-                let id = uuid::Uuid::new_v4().to_string();
-                tx.execute(
+            for shelf in &payload.shelves {
+                let parent_id = shelf
+                    .parent_key
+                    .as_ref()
+                    .and_then(|pk| shelf_id_by_key.get(pk))
+                    .cloned();
+
+                let existing_id: Option<String> = match &parent_id {
+                    Some(pid) => stmt_find_child
+                        .query_row(params![shelf.name, pid], |r| r.get(0))
+                        .optional()
+                        .map_err(|err| err.to_string())?,
+                    None => stmt_find_root
+                        .query_row(params![shelf.name], |r| r.get(0))
+                        .optional()
+                        .map_err(|err| err.to_string())?,
+                };
+
+                let resolved_id = match existing_id {
+                    Some(id) => id,
+                    None => {
+                        let id = uuid::Uuid::new_v4().to_string();
+                        stmt_insert_shelf
+                            .execute(params![
+                                id,
+                                shelf.name,
+                                parent_id,
+                                shelf.category,
+                                shelf.sort_order,
+                                now,
+                                now
+                            ])
+                            .map_err(|err| err.to_string())?;
+                        id
+                    }
+                };
+                shelf_id_by_key.insert(shelf.key.clone(), resolved_id);
+            }
+        }
+
+        let mut tag_id_by_key: HashMap<String, String> = HashMap::new();
+        {
+            let mut stmt_find_tag = tx
+                .prepare_cached("SELECT id FROM tags WHERE name = ?1 COLLATE NOCASE LIMIT 1")
+                .map_err(|err| err.to_string())?;
+            let mut stmt_insert_tag = tx
+                .prepare_cached(
                     "INSERT INTO tags (id, name, color, created_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![id, tag.name, tag.color, now],
                 )
                 .map_err(|err| err.to_string())?;
-                id
+
+            for tag in &payload.tags {
+                let existing_id: Option<String> = stmt_find_tag
+                    .query_row(params![tag.name], |r| r.get(0))
+                    .optional()
+                    .map_err(|err| err.to_string())?;
+                let resolved_id = match existing_id {
+                    Some(id) => id,
+                    None => {
+                        let id = uuid::Uuid::new_v4().to_string();
+                        stmt_insert_tag
+                            .execute(params![id, tag.name, tag.color, now])
+                            .map_err(|err| err.to_string())?;
+                        id
+                    }
+                };
+                tag_id_by_key.insert(tag.key.clone(), resolved_id);
             }
-        };
-        tag_id_by_key.insert(tag.key.clone(), resolved_id);
-    }
+        }
 
-    let mut item_id_by_slug: HashMap<String, String> = HashMap::new();
-    for spec in &payload.items {
-        validate_item_type(&spec.item_type)?;
-        validate_item_status(&spec.status)?;
-        validate_file_format(&spec.file_format)?;
-        let file_path = format!("sample/{}.{}", spec.slug, spec.file_format);
-        validate_item_file_path(&file_path)?;
-
-        let item_id = uuid::Uuid::new_v4().to_string();
-        tx.execute(
-            "INSERT INTO items (
-                id, title, author, type, status, file_path, cover_path, file_format,
-                file_size, page_count, current_page, is_favorite, notes, last_opened_at,
-                created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, 0, ?8, ?9, 0, ?10, ?11, ?12, ?12)",
-            params![
-                item_id,
-                spec.title,
-                spec.author,
-                spec.item_type,
-                spec.status,
-                file_path,
-                spec.file_format,
-                spec.page_count.max(0),
-                spec.current_page.max(0),
-                spec.notes,
-                spec.opened_at,
-                now,
-            ],
-        )
-        .map_err(|err| err.to_string())?;
-
-        for sk in &spec.shelves {
-            if let Some(shelf_id) = shelf_id_by_key.get(sk) {
-                tx.execute(
+        let mut item_id_by_slug: HashMap<String, String> = HashMap::new();
+        {
+            let mut stmt_insert_item = tx
+                .prepare_cached(
+                    "INSERT INTO items (
+                        id, title, author, type, status, file_path, cover_path, file_format,
+                        file_size, page_count, current_page, is_favorite, notes, last_opened_at,
+                        created_at, updated_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, 0, ?8, ?9, 0, ?10, ?11, ?12, ?12)",
+                )
+                .map_err(|err| err.to_string())?;
+            let mut stmt_link_shelf = tx
+                .prepare_cached(
                     "INSERT INTO item_shelves (item_id, shelf_id) VALUES (?1, ?2)
                      ON CONFLICT(item_id, shelf_id) DO NOTHING",
-                    params![item_id, shelf_id],
                 )
                 .map_err(|err| err.to_string())?;
-            }
-        }
-        for tk in &spec.tags {
-            if let Some(tag_id) = tag_id_by_key.get(tk) {
-                tx.execute(
+            let mut stmt_link_tag = tx
+                .prepare_cached(
                     "INSERT INTO item_tags (item_id, tag_id) VALUES (?1, ?2)
                      ON CONFLICT(item_id, tag_id) DO NOTHING",
-                    params![item_id, tag_id],
                 )
                 .map_err(|err| err.to_string())?;
+
+            for (spec, file_path) in payload.items.iter().zip(item_paths.iter()) {
+                let item_id = uuid::Uuid::new_v4().to_string();
+                stmt_insert_item
+                    .execute(params![
+                        item_id,
+                        spec.title,
+                        spec.author,
+                        spec.item_type,
+                        spec.status,
+                        file_path,
+                        spec.file_format,
+                        spec.page_count.max(0),
+                        spec.current_page.max(0),
+                        spec.notes,
+                        spec.opened_at,
+                        now,
+                    ])
+                    .map_err(|err| err.to_string())?;
+
+                for sk in &spec.shelves {
+                    if let Some(shelf_id) = shelf_id_by_key.get(sk) {
+                        stmt_link_shelf
+                            .execute(params![item_id, shelf_id])
+                            .map_err(|err| err.to_string())?;
+                    }
+                }
+                for tk in &spec.tags {
+                    if let Some(tag_id) = tag_id_by_key.get(tk) {
+                        stmt_link_tag
+                            .execute(params![item_id, tag_id])
+                            .map_err(|err| err.to_string())?;
+                    }
+                }
+                item_id_by_slug.insert(spec.slug.clone(), item_id);
             }
         }
-        item_id_by_slug.insert(spec.slug.clone(), item_id);
-    }
 
-    for hl in &payload.highlights {
-        validate_highlight_color(&hl.color)?;
-        if let Some(item_id) = item_id_by_slug.get(&hl.item_slug) {
-            let hl_id = uuid::Uuid::new_v4().to_string();
-            tx.execute(
-                "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-                params![hl_id, item_id, hl.quote_text, hl.note_markdown, hl.page_number, hl.color, now],
-            )
-            .map_err(|err| err.to_string())?;
+        {
+            let mut stmt_insert_hl = tx
+                .prepare_cached(
+                    "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                )
+                .map_err(|err| err.to_string())?;
+
+            for hl in &payload.highlights {
+                if let Some(item_id) = item_id_by_slug.get(&hl.item_slug) {
+                    let hl_id = uuid::Uuid::new_v4().to_string();
+                    stmt_insert_hl
+                        .execute(params![
+                            hl_id,
+                            item_id,
+                            hl.quote_text,
+                            hl.note_markdown,
+                            hl.page_number,
+                            hl.color,
+                            now
+                        ])
+                        .map_err(|err| err.to_string())?;
+                }
+            }
         }
-    }
 
-    tx.commit()
-        .map_err(|err| format!("Error confirmando colección de ejemplo: {err}"))
+        tx.commit()
+            .map_err(|err| format!("Error confirmando colección de ejemplo: {err}"))
+    })
+    .await
+    .map_err(|_| "Error interno cargando colección de ejemplo.".to_string())?
 }
 
 #[tauri::command]
-pub fn db_clear_sample_library(state: tauri::State<'_, DbState>) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-    // Uses case-sensitive GLOB instead of case-insensitive LIKE.
-    conn.execute("DELETE FROM items WHERE file_path GLOB 'sample/*'", [])
-        .map_err(|err| format!("Error limpiando colección de ejemplo: {err}"))?;
-    Ok(())
+pub async fn db_clear_sample_library(state: tauri::State<'_, DbState>) -> Result<(), String> {
+    state
+        .with_conn(|conn| {
+            // Uses case-sensitive GLOB instead of case-insensitive LIKE.
+            conn.prepare_cached("DELETE FROM items WHERE file_path GLOB 'sample/*'")
+                .map_err(|err| format!("Error preparando limpieza de ejemplo: {err}"))?
+                .execute([])
+                .map_err(|err| format!("Error limpiando colección de ejemplo: {err}"))?;
+            Ok(())
+        })
+        .await
 }
 
 #[cfg(test)]
@@ -2914,24 +3641,47 @@ mod tests {
     }
 
     #[test]
-    fn runs_all_five_migrations_and_verifies_pragmas() {
+    fn runs_all_six_migrations_and_verifies_pragmas() {
         let conn = test_conn();
         let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
-        let rt: i64 = conn.query_row("PRAGMA recursive_triggers", [], |r| r.get(0)).unwrap();
+        let rt: i64 = conn
+            .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
+            .unwrap();
+        let temp_store: i64 = conn.query_row("PRAGMA temp_store", [], |r| r.get(0)).unwrap();
+        let cache_size: i64 = conn.query_row("PRAGMA cache_size", [], |r| r.get(0)).unwrap();
         assert_eq!(fk, 1);
         assert_eq!(rt, 1);
+        assert_eq!(temp_store, 2); // MEMORY
+        assert_eq!(cache_size, -16000);
 
-        let version: String = conn.query_row("SELECT sqlite_version()", [], |r| r.get(0)).unwrap();
+        let applied: Vec<i64> = conn
+            .prepare("SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(applied, vec![1, 2, 3, 4, 5, 6]);
+
+        let version: String = conn
+            .query_row("SELECT sqlite_version()", [], |r| r.get(0))
+            .unwrap();
         // Verify upgraded SQLite >= 3.54.0 (patches CVE-2025-29087, 6965, 7709, CVE-2026-119375)
         let parts: Vec<u32> = version.split('.').filter_map(|p| p.parse().ok()).collect();
-        assert!(parts.len() >= 2 && (parts[0] > 3 || (parts[0] == 3 && parts[1] >= 54)), "SQLite version too old: {version}");
+        assert!(
+            parts.len() >= 2 && (parts[0] > 3 || (parts[0] == 3 && parts[1] >= 54)),
+            "SQLite version too old: {version}"
+        );
     }
 
     #[test]
     fn blocks_attach_database_via_authorizer() {
         let conn = test_conn();
         let res = conn.execute("ATTACH DATABASE ':memory:' AS evil", []);
-        assert!(res.is_err(), "ATTACH DATABASE must be denied by SQLite authorizer");
+        assert!(
+            res.is_err(),
+            "ATTACH DATABASE must be denied by SQLite authorizer"
+        );
     }
 
     #[test]
@@ -2947,21 +3697,60 @@ mod tests {
             "INSERT INTO items (id, title, file_path, cover_path, file_format) VALUES ('id2', 'Bad', 'books/id2.pdf', 'covers/../evil.webp', 'pdf')",
             [],
         );
-        assert!(res_cover.is_err(), "Traversal cover_path must be rejected by trigger");
+        assert!(
+            res_cover.is_err(),
+            "Traversal cover_path must be rejected by trigger"
+        );
 
         let res_color = conn.execute(
             "INSERT INTO tags (id, name, color) VALUES ('t1', 'bad', 'red;url(evil)')",
             [],
         );
-        assert!(res_color.is_err(), "Non-hex tag color must be rejected by trigger");
+        assert!(
+            res_color.is_err(),
+            "Non-hex tag color must be rejected by trigger"
+        );
+
+        // Verify scoped items_security_validate_update still blocks invalid updates
+        conn.execute(
+            "INSERT INTO items (id, title, file_path, file_format) VALUES ('id3', 'Valid', 'books/id3.pdf', 'pdf')",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "UPDATE items SET status = 'reading', title = 'Updated' WHERE id = 'id3'",
+                [],
+            )
+            .is_ok());
+        assert!(conn
+            .execute(
+                "UPDATE items SET cover_path = 'covers/../bad.webp' WHERE id = 'id3'",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "UPDATE items SET current_page = -5 WHERE id = 'id3'",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute("UPDATE items SET is_favorite = 2 WHERE id = 'id3'", [])
+            .is_err());
     }
 
     #[test]
     fn shelf_self_parent_and_fk_conflicts_are_enforced() {
         let conn = test_conn();
-        conn.execute("INSERT INTO shelves (id, name, category) VALUES ('s1', 'Root', 'custom')", []).unwrap();
+        conn.execute(
+            "INSERT INTO shelves (id, name, category) VALUES ('s1', 'Root', 'custom')",
+            [],
+        )
+        .unwrap();
         assert!(
-            conn.execute("UPDATE shelves SET parent_id = 's1' WHERE id = 's1'", []).is_err(),
+            conn.execute("UPDATE shelves SET parent_id = 's1' WHERE id = 's1'", [])
+                .is_err(),
             "Self-parent shelf must fail"
         );
         // ON CONFLICT DO NOTHING still rejects missing foreign keys
@@ -2977,8 +3766,123 @@ mod tests {
 
     #[test]
     fn fts_smoke_test_runs_cleanly_in_memory() {
-        let result = db_run_fts_smoke_test().unwrap();
+        let result = run_fts_smoke_test_sync().unwrap();
         assert!(result.ok);
         assert_eq!(result.matched_title.as_deref(), Some("Filosofía Local-First"));
+    }
+
+    #[test]
+    fn external_content_fts_tracks_updates_and_cascade_deletes() {
+        let conn = test_conn();
+        conn.execute(
+            "INSERT INTO items (id, title, author, file_path, file_format, notes)
+             VALUES ('i1', 'Filosofía Política', 'Autor', 'books/i1.pdf', 'pdf', 'Apuntes iniciales')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color)
+             VALUES ('h1', 'i1', 'Cita epistemológica', 'Nota propia', 3, 'amber')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, title, content, folder, tags_json, item_id)
+             VALUES ('n1', 'Resumen', 'Contenido sobre hermenéutica', 'Estudio', '[\"etica\"]', 'i1')",
+            [],
+        )
+        .unwrap();
+
+        let item_docs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM items_fts_docsize", [], |r| r.get(0))
+            .unwrap();
+        let hl_docs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM highlights_fts_docsize", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(item_docs, 1);
+        assert_eq!(hl_docs, 1);
+
+        // Update item title & delete item (ON DELETE CASCADE must clean highlights_fts via trigger)
+        conn.execute(
+            "UPDATE items SET title = 'Metafísica Contemporánea' WHERE id = 'i1'",
+            [],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM items WHERE id = 'i1'", []).unwrap();
+
+        let item_docs_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM items_fts_docsize", [], |r| r.get(0))
+            .unwrap();
+        let hl_docs_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM highlights_fts_docsize", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(item_docs_after, 0);
+        assert_eq!(hl_docs_after, 0);
+
+        // SQLite FTS5 built-in integrity check verifies external content synchronization
+        conn.execute("INSERT INTO items_fts(items_fts) VALUES('integrity-check')", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO highlights_fts(highlights_fts) VALUES('integrity-check')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO notes_fts(notes_fts) VALUES('integrity-check')", [])
+            .unwrap();
+    }
+
+    #[test]
+    fn utc_iso_formatter_handles_epoch_and_leap_years() {
+        assert_eq!(format_unix_millis_iso(0, 0), "1970-01-01T00:00:00.000Z");
+        // 2000-02-29T12:34:56.789Z (leap century)
+        assert_eq!(
+            format_unix_millis_iso(951_827_696, 789),
+            "2000-02-29T12:34:56.789Z"
+        );
+        // 2024-02-29T23:59:59.005Z (leap year)
+        assert_eq!(
+            format_unix_millis_iso(1_709_251_199, 5),
+            "2024-02-29T23:59:59.005Z"
+        );
+    }
+
+    #[test]
+    fn clean_bounded_text_fast_and_slow_paths_match() {
+        assert_eq!(clean_bounded_text("Hola mundo", 64), "Hola mundo");
+        assert_eq!(clean_bounded_text("a\0b\0c", 64), "abc");
+        assert_eq!(clean_bounded_text("Café📚123", 5), "Café📚");
+    }
+
+    #[test]
+    fn shelf_tree_u32_aggregation_counts_distinct_descendant_items() {
+        let mk_shelf = |id: &str, parent_id: Option<&str>| Shelf {
+            id: id.to_string(),
+            name: id.to_string(),
+            parent_id: parent_id.map(str::to_string),
+            category: "custom".to_string(),
+            sort_order: 0,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let shelves = vec![
+            mk_shelf("root", None),
+            mk_shelf("child_a", Some("root")),
+            mk_shelf("child_b", Some("root")),
+        ];
+        // item_1 belongs to both child_a and child_b -> root must count it once
+        let links = vec![
+            ("item_1".to_string(), "child_a".to_string()),
+            ("item_1".to_string(), "child_b".to_string()),
+            ("item_2".to_string(), "child_b".to_string()),
+            ("item_3".to_string(), "root".to_string()),
+        ];
+
+        let res = aggregate_shelf_counts(shelves, links);
+        assert_eq!(res[0].direct_item_count, 1);
+        assert_eq!(res[0].item_count, 3);
+        assert_eq!(res[1].direct_item_count, 1);
+        assert_eq!(res[1].item_count, 1);
+        assert_eq!(res[2].direct_item_count, 2);
+        assert_eq!(res[2].item_count, 2);
     }
 }

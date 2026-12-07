@@ -15,6 +15,7 @@ interface CoverImageProps {
   fit?: CoverFitMode;
   maxHeight?: string;
   slotRatio?: number;
+  readingPercent?: number;
   className?: string;
   children?: ReactNode;
 }
@@ -34,6 +35,11 @@ const DEFAULT_SLOT_RATIO = 2 / 3;
 const MAX_RATIO_CACHE = 2000;
 
 const aspectRatioCache = new Map<string, number>();
+
+function getRatioCacheKey(url: string): string {
+  const queryIndex = url.indexOf('?');
+  return queryIndex >= 0 ? url.slice(0, queryIndex) : url;
+}
 
 export function clampCoverAspectRatio(
   naturalWidth: number,
@@ -69,21 +75,23 @@ export const CoverImage = memo(function CoverImage({
   fit = 'contain',
   maxHeight,
   slotRatio = DEFAULT_SLOT_RATIO,
+  readingPercent,
   className,
   children,
 }: CoverImageProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [loadedRatio, setLoadedRatio] = useState<{
-    url: string;
+    key: string;
     ratio: number;
   } | null>(null);
 
   const safeAssetUrl = isSafeAssetUrl(assetUrl) ? assetUrl : null;
+  const cacheKey = safeAssetUrl ? getRatioCacheKey(safeAssetUrl) : null;
   const showImage = Boolean(safeAssetUrl && failedUrl !== safeAssetUrl);
 
-  const cachedRatio = safeAssetUrl ? aspectRatioCache.get(safeAssetUrl) : undefined;
+  const cachedRatio = cacheKey ? aspectRatioCache.get(cacheKey) : undefined;
   const naturalRatio =
-    (loadedRatio?.url === safeAssetUrl ? loadedRatio.ratio : undefined) ??
+    (loadedRatio?.key === cacheKey ? loadedRatio.ratio : undefined) ??
     cachedRatio;
 
   let frameClassName = 'w-full';
@@ -117,12 +125,12 @@ export const CoverImage = memo(function CoverImage({
     <div
       style={frameStyle}
       className={cn(
-        '@container relative overflow-hidden rounded-md bg-secondary/40 shadow-[0_10px_24px_-12px_rgba(0,0,0,0.22)] ring-1 ring-black/[0.08] dark:shadow-[0_14px_30px_-12px_rgba(0,0,0,0.8)] dark:ring-white/[0.08]',
+        'relative overflow-hidden rounded-md bg-secondary/40 shadow-[0_10px_24px_-12px_rgba(0,0,0,0.22)] ring-1 ring-black/[0.08] dark:shadow-[0_14px_30px_-12px_rgba(0,0,0,0.8)] dark:ring-white/[0.08]',
         frameClassName,
         className,
       )}
     >
-      {showImage && safeAssetUrl ? (
+      {showImage && safeAssetUrl && cacheKey ? (
         <img
           src={safeAssetUrl}
           alt={title}
@@ -135,17 +143,26 @@ export const CoverImage = memo(function CoverImage({
               event.currentTarget.naturalHeight,
             );
             if (ratio === null) return;
-            if (aspectRatioCache.size >= MAX_RATIO_CACHE) {
-              aspectRatioCache.clear();
+            if (
+              aspectRatioCache.size >= MAX_RATIO_CACHE &&
+              !aspectRatioCache.has(cacheKey)
+            ) {
+              const oldestKey = aspectRatioCache.keys().next().value;
+              if (oldestKey !== undefined) {
+                aspectRatioCache.delete(oldestKey);
+              }
             }
-            aspectRatioCache.set(safeAssetUrl, ratio);
-            setLoadedRatio((prev) =>
-              prev &&
-              prev.url === safeAssetUrl &&
-              Math.abs(prev.ratio - ratio) < 0.005
-                ? prev
-                : { url: safeAssetUrl, ratio },
-            );
+            aspectRatioCache.set(cacheKey, ratio);
+            setLoadedRatio((prev) => {
+              const effectiveCurrent =
+                (prev?.key === cacheKey ? prev.ratio : undefined) ??
+                cachedRatio ??
+                slotRatio;
+              if (Math.abs(ratio - effectiveCurrent) < 0.005) {
+                return prev;
+              }
+              return { key: cacheKey, ratio };
+            });
           }}
           onError={() => setFailedUrl(safeAssetUrl)}
           className={cn(
@@ -163,6 +180,17 @@ export const CoverImage = memo(function CoverImage({
           compact={compact}
         />
       )}
+      {readingPercent !== undefined && readingPercent > 0 ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-black/55"
+        >
+          <div
+            className="h-full bg-accent-brand"
+            style={{ width: `${Math.min(100, Math.max(0, readingPercent))}%` }}
+          />
+        </div>
+      ) : null}
       {children}
     </div>
   );

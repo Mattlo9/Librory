@@ -1,5 +1,5 @@
 import { BarChart3, BookOpen, TrendingUp } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useState } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDurationCompact } from '@/features/pomodoro/lib/formatTime';
 import { useStudyEvolutionStats } from '@/features/stats/hooks/useStudyStats';
@@ -15,6 +15,8 @@ interface StudyEvolutionCardProps {
 }
 
 type EvolutionChartMode = 'period' | 'cumulative';
+
+const NUMBER_FMT = new Intl.NumberFormat('es');
 
 const GRANULARITY_OPTIONS: Array<{
   value: StudyEvolutionGranularity;
@@ -94,9 +96,17 @@ function shouldShowEvolutionXLabel(
 ): boolean {
   if (granularity === 'year' || total <= 6) return true;
   if (granularity === 'day30') {
-    return index === 0 || index === total - 1 || (index % 5 === 0 && total - 1 - index >= 3);
+    return (
+      index === 0 ||
+      index === total - 1 ||
+      (index % 5 === 0 && total - 1 - index >= 3)
+    );
   }
-  return index === 0 || index === total - 1 || (index % 2 === 0 && total - 1 - index >= 2);
+  return (
+    index === 0 ||
+    index === total - 1 ||
+    (index % 2 === 0 && total - 1 - index >= 2)
+  );
 }
 
 function formatBucketDetail(bucket: StudyEvolutionBucket): string {
@@ -104,7 +114,7 @@ function formatBucketDetail(bucket: StudyEvolutionBucket): string {
   return `${bucket.fullLabel}: ${formatDurationCompact(bucket.focusSeconds)} (${bucket.sessions} ${sessionsLabel}) · Acumulado: ${formatDurationCompact(bucket.cumulativeSeconds)}`;
 }
 
-function PeriodSummaryCard({
+const PeriodSummaryCard = memo(function PeriodSummaryCard({
   title,
   summary,
   comparisonLabel,
@@ -150,36 +160,62 @@ function PeriodSummaryCard({
       </p>
     </div>
   );
+});
+
+interface StudyEvolutionChartProps {
+  buckets: StudyEvolutionBucket[];
+  granularity: StudyEvolutionGranularity;
+  chartMode: EvolutionChartMode;
+  periodTotalSeconds: number;
+  periodSessions: number;
+  averageBucketSeconds: number;
+  averageActiveBucketSeconds: number;
+  bestBucket: StudyEvolutionBucket | null;
 }
 
 /**
- * Dedicated Pomodoro accumulated focus time & chronological evolution card
- * with Day/Week/Month/Year toggles, period bars vs cumulative curve, and book breakdown.
+ * Isolated interactive evolution chart + live hover caption so hovering bars never
+ * re-renders summary cards, header toggles, or the per-book breakdown table.
  */
-export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
-  const [granularity, setGranularity] =
-    useState<StudyEvolutionGranularity>('day14');
-  const [chartMode, setChartMode] = useState<EvolutionChartMode>('period');
+const StudyEvolutionChart = memo(function StudyEvolutionChart({
+  buckets,
+  granularity,
+  chartMode,
+  periodTotalSeconds,
+  periodSessions,
+  averageBucketSeconds,
+  averageActiveBucketSeconds,
+  bestBucket,
+}: StudyEvolutionChartProps) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const gradientId = useId();
 
-  const evolutionQuery = useStudyEvolutionStats(granularity, true);
+  useEffect(() => {
+    setHoveredIndex(null);
+  }, [granularity, chartMode]);
+
+  const bucketDetails = useMemo(
+    () => buckets.map((bucket) => formatBucketDetail(bucket)),
+    [buckets],
+  );
 
   const { yMaxSeconds, ticks } = useMemo(() => {
-    const buckets = evolutionQuery.data?.buckets ?? [];
-    const maxVal = Math.max(
-      0,
-      ...buckets.map((b) =>
-        chartMode === 'period' ? b.focusSeconds : b.cumulativeSeconds,
-      ),
-    );
+    let maxVal = 0;
+    for (const bucket of buckets) {
+      const value =
+        chartMode === 'period' ? bucket.focusSeconds : bucket.cumulativeSeconds;
+      if (value > maxVal) maxVal = value;
+    }
     return computeNiceDurationAxis(maxVal);
-  }, [evolutionQuery.data?.buckets, chartMode]);
+  }, [buckets, chartMode]);
 
   const cumulativeGeometry = useMemo(() => {
-    const buckets = evolutionQuery.data?.buckets ?? [];
     if (buckets.length === 0) {
-      return { linePoints: '', areaPath: '', coords: [] as Array<{ xPct: number; yPct: number }> };
+      return {
+        linePoints: '',
+        areaPath: '',
+        coords: [] as Array<{ xPct: number; yPct: number }>,
+      };
     }
 
     const n = buckets.length;
@@ -197,7 +233,9 @@ export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
       };
     });
 
-    const linePoints = coords.map((p) => `${p.svgX.toFixed(2)},${p.svgY.toFixed(2)}`).join(' ');
+    const linePoints = coords
+      .map((p) => `${p.svgX.toFixed(2)},${p.svgY.toFixed(2)}`)
+      .join(' ');
     const first = coords[0]!;
     const last = coords[coords.length - 1]!;
     const areaPath =
@@ -212,170 +250,18 @@ export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
       areaPath,
       coords: coords.map(({ xPct, yPct }) => ({ xPct, yPct })),
     };
-  }, [evolutionQuery.data?.buckets, yMaxSeconds]);
+  }, [buckets, yMaxSeconds]);
 
-  if (evolutionQuery.isLoading) {
-    return (
-      <section
-        aria-label="Evolución de tiempo Pomodoro"
-        className="space-y-4 rounded-xl border border-border bg-card p-5"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Skeleton className="h-5 w-56" />
-          <Skeleton className="h-7 w-64 rounded-lg" />
-        </div>
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 4 }, (_, idx) => (
-            <Skeleton key={idx} className="h-20 rounded-lg" />
-          ))}
-        </div>
-        <Skeleton className="h-52 w-full rounded-lg" />
-        <Skeleton className="h-24 w-full rounded-lg" />
-      </section>
-    );
-  }
-
-  const data = evolutionQuery.data;
-  if (!data) return null;
-
-  const {
-    buckets,
-    summaries,
-    bookBreakdown,
-    periodTotalSeconds,
-    periodSessions,
-    averageBucketSeconds,
-    averageActiveBucketSeconds,
-    bestBucket,
-  } = data;
-
-  const hoveredBucket =
-    hoveredIndex !== null ? (buckets[hoveredIndex] ?? null) : null;
+  const hoveredDetail =
+    hoveredIndex !== null ? (bucketDetails[hoveredIndex] ?? null) : null;
 
   const averagePct =
     chartMode === 'period' && averageBucketSeconds > 0
       ? Math.min(100, Math.max(0, (averageBucketSeconds / yMaxSeconds) * 100))
       : null;
 
-  const maxBookSeconds = Math.max(
-    1,
-    ...bookBreakdown.map((b) => b.focusSeconds),
-  );
-
   return (
-    <section
-      aria-label="Evolución de tiempo Pomodoro"
-      className="space-y-4 rounded-xl border border-border bg-card p-5"
-    >
-      {/* Header + controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">
-            Evolución de estudio (Pomodoro)
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Tiempo enfocado acumulado y evolución por día, semana, mes y año.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Granularidad de evolución"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-border/60 bg-secondary/50 p-0.5"
-          >
-            {GRANULARITY_OPTIONS.map((opt) => {
-              const active = granularity === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setGranularity(opt.value);
-                    setHoveredIndex(null);
-                  }}
-                  className={cn(
-                    'rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    active
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            role="group"
-            aria-label="Modo de visualización"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-border/60 bg-secondary/50 p-0.5"
-          >
-            {CHART_MODE_OPTIONS.map((opt) => {
-              const active = chartMode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setChartMode(opt.value)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    active
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {opt.value === 'period' ? (
-                    <BarChart3 className="size-3" />
-                  ) : (
-                    <TrendingUp className="size-3" />
-                  )}
-                  <span>{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* 4 Summary cards: Hoy / Esta semana / Este mes / Total acumulado */}
-      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-        <PeriodSummaryCard
-          title="Hoy"
-          summary={summaries.today}
-          comparisonLabel="vs ayer"
-        />
-        <PeriodSummaryCard
-          title="Esta semana"
-          summary={summaries.thisWeek}
-          comparisonLabel="vs sem. ant."
-        />
-        <PeriodSummaryCard
-          title="Este mes"
-          summary={summaries.thisMonth}
-          comparisonLabel="vs mes ant."
-        />
-        <div className="rounded-lg border border-border/50 bg-secondary/45 px-3.5 py-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] text-muted-foreground">Total acumulado</p>
-            <span className="font-mono text-[10.5px] tabular-nums text-muted-foreground">
-              histórico
-            </span>
-          </div>
-          <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-foreground">
-            {formatDurationCompact(summaries.allTimeSeconds)}
-          </p>
-          <p className="mt-0.5 font-mono text-[10.5px] tabular-nums text-muted-foreground">
-            {summaries.allTimeSessions.toLocaleString('es')}{' '}
-            {summaries.allTimeSessions === 1 ? 'sesión' : 'sesiones'}
-          </p>
-        </div>
-      </div>
-
-      {/* Interactive chart */}
+    <>
       <div className="space-y-1.5 pt-1">
         <div className="flex items-stretch gap-2">
           {/* Y-axis duration ticks */}
@@ -430,15 +316,20 @@ export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
                 <div
                   className={cn(
                     'relative z-10 flex h-full items-end px-1',
-                    granularity === 'day30' ? 'gap-1 sm:gap-1.5' : 'gap-2 sm:gap-3.5',
+                    granularity === 'day30'
+                      ? 'gap-1 sm:gap-1.5'
+                      : 'gap-2 sm:gap-3.5',
                   )}
                 >
                   {buckets.map((bucket, idx) => {
                     const heightPct =
                       bucket.focusSeconds > 0
-                        ? Math.max(2.5, (bucket.focusSeconds / yMaxSeconds) * 100)
+                        ? Math.max(
+                            2.5,
+                            (bucket.focusSeconds / yMaxSeconds) * 100,
+                          )
                         : 0;
-                    const detail = formatBucketDetail(bucket);
+                    const detail = bucketDetails[idx] ?? '';
                     const dimmed =
                       hoveredIndex !== null && hoveredIndex !== idx;
 
@@ -525,7 +416,8 @@ export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 z-15"
                 >
-                  {hoveredIndex !== null && cumulativeGeometry.coords[hoveredIndex] ? (
+                  {hoveredIndex !== null &&
+                  cumulativeGeometry.coords[hoveredIndex] ? (
                     <div
                       className="absolute inset-y-0 w-px bg-emerald-500/45"
                       style={{
@@ -566,7 +458,7 @@ export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
                 {/* Interactive hit-columns */}
                 <div className="relative z-20 flex h-full items-stretch">
                   {buckets.map((bucket, idx) => {
-                    const detail = formatBucketDetail(bucket);
+                    const detail = bucketDetails[idx] ?? '';
                     return (
                       <button
                         key={bucket.key}
@@ -624,16 +516,197 @@ export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
 
       {/* Live hover / summary detail line */}
       <p className="min-h-4 text-[11px] text-muted-foreground">
-        {hoveredBucket ? (
-          <span className="font-medium text-foreground">
-            {formatBucketDetail(hoveredBucket)}
-          </span>
+        {hoveredDetail ? (
+          <span className="font-medium text-foreground">{hoveredDetail}</span>
         ) : periodTotalSeconds > 0 ? (
           `Total del rango: ${formatDurationCompact(periodTotalSeconds)} (${periodSessions} ${periodSessions === 1 ? 'sesión' : 'sesiones'}) · Promedio por periodo activo: ${formatDurationCompact(averageActiveBucketSeconds)}${bestBucket ? ` · Mejor: ${bestBucket.fullLabel} (${formatDurationCompact(bestBucket.focusSeconds)})` : ''}`
         ) : (
           'Aún no hay sesiones Pomodoro registradas en este rango.'
         )}
       </p>
+    </>
+  );
+});
+
+/**
+ * Dedicated Pomodoro accumulated focus time & chronological evolution card
+ * with Day/Week/Month/Year toggles, period bars vs cumulative curve, and book breakdown.
+ */
+export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
+  const [granularity, setGranularity] =
+    useState<StudyEvolutionGranularity>('day14');
+  const [chartMode, setChartMode] = useState<EvolutionChartMode>('period');
+
+  const evolutionQuery = useStudyEvolutionStats(granularity, true);
+
+  const maxBookSeconds = useMemo(() => {
+    const breakdown = evolutionQuery.data?.bookBreakdown;
+    if (!breakdown || breakdown.length === 0) return 1;
+    let maxVal = 1;
+    for (const entry of breakdown) {
+      if (entry.focusSeconds > maxVal) {
+        maxVal = entry.focusSeconds;
+      }
+    }
+    return maxVal;
+  }, [evolutionQuery.data?.bookBreakdown]);
+
+  if (evolutionQuery.isLoading) {
+    return (
+      <section
+        aria-label="Evolución de tiempo Pomodoro"
+        className="space-y-4 rounded-xl border border-border bg-card p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Skeleton className="h-5 w-56" />
+          <Skeleton className="h-7 w-64 rounded-lg" />
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }, (_, idx) => (
+            <Skeleton key={idx} className="h-20 rounded-lg" />
+          ))}
+        </div>
+        <Skeleton className="h-52 w-full rounded-lg" />
+        <Skeleton className="h-24 w-full rounded-lg" />
+      </section>
+    );
+  }
+
+  const data = evolutionQuery.data;
+  if (!data) return null;
+
+  const {
+    buckets,
+    summaries,
+    bookBreakdown,
+    periodTotalSeconds,
+    periodSessions,
+    averageBucketSeconds,
+    averageActiveBucketSeconds,
+    bestBucket,
+  } = data;
+
+  return (
+    <section
+      aria-label="Evolución de tiempo Pomodoro"
+      className="space-y-4 rounded-xl border border-border bg-card p-5"
+    >
+      {/* Header + controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold tracking-tight text-foreground">
+            Evolución de estudio (Pomodoro)
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Tiempo enfocado acumulado y evolución por día, semana, mes y año.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Granularidad de evolución"
+            className="inline-flex items-center gap-0.5 rounded-lg border border-border/60 bg-secondary/50 p-0.5"
+          >
+            {GRANULARITY_OPTIONS.map((opt) => {
+              const active = granularity === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setGranularity(opt.value)}
+                  className={cn(
+                    'rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    active
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Modo de visualización"
+            className="inline-flex items-center gap-0.5 rounded-lg border border-border/60 bg-secondary/50 p-0.5"
+          >
+            {CHART_MODE_OPTIONS.map((opt) => {
+              const active = chartMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setChartMode(opt.value)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    active
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {opt.value === 'period' ? (
+                    <BarChart3 className="size-3" />
+                  ) : (
+                    <TrendingUp className="size-3" />
+                  )}
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* 4 Summary cards: Hoy / Esta semana / Este mes / Total acumulado */}
+      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <PeriodSummaryCard
+          title="Hoy"
+          summary={summaries.today}
+          comparisonLabel="vs ayer"
+        />
+        <PeriodSummaryCard
+          title="Esta semana"
+          summary={summaries.thisWeek}
+          comparisonLabel="vs sem. ant."
+        />
+        <PeriodSummaryCard
+          title="Este mes"
+          summary={summaries.thisMonth}
+          comparisonLabel="vs mes ant."
+        />
+        <div className="rounded-lg border border-border/50 bg-secondary/45 px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] text-muted-foreground">Total acumulado</p>
+            <span className="font-mono text-[10.5px] tabular-nums text-muted-foreground">
+              histórico
+            </span>
+          </div>
+          <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-foreground">
+            {formatDurationCompact(summaries.allTimeSeconds)}
+          </p>
+          <p className="mt-0.5 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+            {NUMBER_FMT.format(summaries.allTimeSessions)}{' '}
+            {summaries.allTimeSessions === 1 ? 'sesión' : 'sesiones'}
+          </p>
+        </div>
+      </div>
+
+      {/* Interactive chart + hover caption */}
+      <StudyEvolutionChart
+        buckets={buckets}
+        granularity={granularity}
+        chartMode={chartMode}
+        periodTotalSeconds={periodTotalSeconds}
+        periodSessions={periodSessions}
+        averageBucketSeconds={averageBucketSeconds}
+        averageActiveBucketSeconds={averageActiveBucketSeconds}
+        bestBucket={bestBucket}
+      />
 
       {/* Per-book time breakdown */}
       <div className="space-y-2.5 border-t border-border/60 pt-3">

@@ -1,0 +1,30 @@
+/* Tokens CSS para EmbedPDF v3 alineados con Studio Claro y Obsidian & Zinc Studio */
+embedpdf-viewer {
+  --epdf-accent: #4f46e5;
+  --epdf-background: #ffffff;
+  --epdf-surface: #f8f8fa;
+  --epdf-surface-raised: #ffffff;
+  --epdf-text: #09090b;
+  --epdf-text-muted: #63636e;
+  --epdf-border: #e4e4e7;
+  --epdf-hover: #ececf0;
+  --epdf-canvas: #f1f1f4;
+  --epdf-tooltip: #18181b;
+  --epdf-tooltip-text: #fafafa;
+  --epdf-radius: 0.5rem;
+  --epdf-font: "Geist Variable", "Inter", system-ui, -apple-system, sans-serif;
+}
+
+.dark embedpdf-viewer {
+  --epdf-accent: #818cf8;
+  --epdf-background: #09090b;
+  --epdf-surface: #0e0e11;
+  --epdf-surface-raised: #121216;
+  --epdf-text: #f4f4f5;
+  --epdf-text-muted: #8e8e98;
+  --epdf-border: #23232a;
+  --epdf-hover: #1c1c22;
+  --epdf-canvas: #070709;
+  --epdf-tooltip: #18181d;
+  --epdf-tooltip-text: #f4f4f5;
+}

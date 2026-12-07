@@ -64,13 +64,16 @@ export function collectDescendantShelfIds(shelves: Shelf[], rootId: string): str
 
   const visited = new Set<string>();
   const queue = [rootId];
+  let head = 0;
 
-  while (queue.length > 0) {
-    const current = queue.shift();
+  while (head < queue.length) {
+    const current = queue[head++];
     if (!current || visited.has(current)) continue;
     visited.add(current);
 
-    for (const childId of childrenByParent.get(current) ?? []) {
+    const children = childrenByParent.get(current);
+    if (!children) continue;
+    for (const childId of children) {
       if (!visited.has(childId)) {
         queue.push(childId);
       }
@@ -90,9 +93,10 @@ export function getShelfBreadcrumb(shelfId: string, shelfById: Map<string, Shelf
 
   while (current && !visited.has(current.id)) {
     visited.add(current.id);
-    segments.unshift(current.name);
+    segments.push(current.name);
     current = current.parent_id ? shelfById.get(current.parent_id) : undefined;
   }
 
+  segments.reverse();
   return segments;
 }

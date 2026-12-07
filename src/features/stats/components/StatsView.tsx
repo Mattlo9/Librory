@@ -34,6 +34,8 @@ interface StatsViewProps {
   onImportFiles: () => void;
 }
 
+const NUMBER_FMT = new Intl.NumberFormat('es');
+
 const STATUS_BAR_CLASS: Record<ItemStatus, string> = {
   inbox: 'bg-amber-400',
   to_read: 'bg-zinc-400',
@@ -42,24 +44,28 @@ const STATUS_BAR_CLASS: Record<ItemStatus, string> = {
   finished: 'bg-emerald-500',
 };
 
-const STATS_LOADING_SKELETON = (
+const READING_STATS_TOP_SKELETON = (
   <div
     role="status"
-    aria-label="Cargando estadísticas"
-    className="mx-auto max-w-6xl space-y-6 px-6 py-6"
+    aria-label="Cargando estadísticas de lectura"
+    className="space-y-6"
   >
-    <Skeleton className="h-72 rounded-xl" />
-    <Skeleton className="h-80 rounded-xl" />
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {Array.from({ length: 4 }, (_, idx) => (
         <Skeleton key={idx} className="h-28 rounded-xl" />
       ))}
     </div>
-    <Skeleton className="h-44 rounded-xl" />
     <div className="grid gap-5 lg:grid-cols-2">
       <Skeleton className="h-64 rounded-xl" />
       <Skeleton className="h-64 rounded-xl" />
     </div>
+  </div>
+);
+
+const READING_STATS_BOTTOM_SKELETON = (
+  <div className="grid gap-5 lg:grid-cols-2">
+    <Skeleton className="h-56 rounded-xl" />
+    <Skeleton className="h-56 rounded-xl" />
   </div>
 );
 
@@ -72,7 +78,7 @@ function InProgressCard({
   onOpenItem: (id: string) => void;
   onOpenReader: (id: string) => void;
 }) {
-  const assetUrl = useAssetUrl(item.cover_path, item.updated_at);
+  const assetUrl = useAssetUrl(item.cover_path);
   const canReadLocally = isItemReadableLocally(item.file_path, item.file_format);
   const isEpub = item.file_format === 'epub';
   const pct =
@@ -144,7 +150,8 @@ function RecentlyFinishedRow({
   item: LibraryItem;
   onOpenItem: (id: string) => void;
 }) {
-  const assetUrl = useAssetUrl(item.cover_path, item.updated_at);
+  const assetUrl = useAssetUrl(item.cover_path);
+  const unitLabel = item.file_format === 'epub' ? 'caps.' : 'págs.';
 
   return (
     <button
@@ -175,7 +182,9 @@ function RecentlyFinishedRow({
         variant="secondary"
         className="shrink-0 rounded-md font-mono text-[10px] font-normal tabular-nums text-muted-foreground"
       >
-        {item.page_count > 0 ? `${item.page_count} págs.` : item.file_format.toUpperCase()}
+        {item.page_count > 0
+          ? `${item.page_count} ${unitLabel}`
+          : item.file_format.toUpperCase()}
       </Badge>
     </button>
   );
@@ -189,38 +198,12 @@ export function StatsView({
   onImportFiles,
 }: StatsViewProps) {
   const statsQuery = useReadingStats(true);
-
-  if (statsQuery.isLoading) {
-    return STATS_LOADING_SKELETON;
-  }
-
   const stats = statsQuery.data;
-  if (!stats || stats.totals.totalItems === 0) {
-    return (
-      <div className="mx-auto max-w-6xl space-y-6 px-6 py-6">
-        <StudyOverviewCard onOpenItem={onOpenItem} />
-        <StudyEvolutionCard onOpenItem={onOpenItem} />
-        <ActivityChartCard />
-        <div className="py-8">
-          <EmptyState
-            icon={<BarChart3 className="size-5" />}
-            title="Aún no hay datos de lectura"
-            description="Importa libros o documentos a tu biblioteca para seguir tus libros terminados, páginas leídas y ritmo mensual."
-            actions={
-              <Button type="button" size="sm" onClick={onImportFiles}>
-                <Upload className="size-4" />
-                Importar PDF / EPUB
-              </Button>
-            }
-          />
-        </div>
-      </div>
-    );
-  }
+  const hasReadingStats = Boolean(stats && stats.totals.totalItems > 0);
 
-  const { totals } = stats;
+  const totals = stats?.totals ?? null;
   const pagesPercent =
-    totals.totalLibraryPages > 0
+    totals && totals.totalLibraryPages > 0
       ? Math.min(
           100,
           Math.round((totals.totalPagesRead / totals.totalLibraryPages) * 100),
@@ -235,325 +218,351 @@ export function StatsView({
       {/* 0b. Tiempo acumulado y evolución temporal del Pomodoro */}
       <StudyEvolutionCard onOpenItem={onOpenItem} />
 
-      {/* 1. Tarjetas KPI */}
-      <section
-        aria-label="Resumen de lectura"
-        className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
-      >
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Libros terminados</span>
-            <BookCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
-              {totals.finishedCount}
-            </span>
-            <span className="font-mono text-xs tabular-nums text-muted-foreground">
-              / {totals.totalItems}
-            </span>
-          </div>
-          <div className="mt-3 space-y-1">
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-              <div
-                className="h-full rounded-full bg-emerald-500"
-                style={{ width: `${totals.completionRate}%` }}
-              />
-            </div>
-            <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
-              {totals.completionRate}% de la biblioteca completado
-            </p>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Páginas leídas</span>
-            <BookOpen className="size-4 text-accent-brand" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
-              {totals.totalPagesRead.toLocaleString('es')}
-            </span>
-            {totals.totalLibraryPages > 0 ? (
-              <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                / {totals.totalLibraryPages.toLocaleString('es')}
-              </span>
-            ) : null}
-          </div>
-          <div className="mt-3 space-y-1">
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-              <div
-                className="h-full rounded-full bg-accent-brand"
-                style={{ width: `${pagesPercent}%` }}
-              />
-            </div>
-            <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
-              {totals.totalLibraryPages > 0
-                ? `${pagesPercent}% del total registrado`
-                : 'Suma páginas leyendo PDFs'}
-            </p>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>En lectura</span>
-            <Layers className="size-4 text-accent-brand" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
-              {totals.readingCount}
-            </span>
-            <span className="font-mono text-xs tabular-nums text-muted-foreground">
-              activos
-            </span>
-          </div>
-          <div className="mt-3 space-y-1">
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-              <div
-                className="h-full rounded-full bg-accent-brand/80"
-                style={{ width: `${totals.averageActiveProgress}%` }}
-              />
-            </div>
-            <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
-              {totals.averageActiveProgress}% progreso medio · {totals.toReadCount} por leer
-            </p>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Subrayados y notas</span>
-            <Highlighter className="size-4 text-amber-600 dark:text-amber-400" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
-              {totals.totalHighlights}
-            </span>
-            <span className="font-mono text-xs tabular-nums text-muted-foreground">
-              citas
-            </span>
-          </div>
-          <div className="mt-3 flex items-center justify-between">
-            <span className="font-mono text-[11px] text-muted-foreground">
-              {totals.inboxCount} en Inbox
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigateSection('highlights')}
-              className="text-xs font-medium text-accent-brand hover:underline"
-            >
-              Ver subrayados
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. Lecturas en progreso */}
-      {stats.inProgressItems.length > 0 ? (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold tracking-tight text-foreground">
-              Lecturas en progreso
-            </h2>
-            <span className="font-mono text-[11px] text-muted-foreground">
-              {stats.inProgressItems.length} recientes
-            </span>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {stats.inProgressItems.map((item) => (
-              <InProgressCard
-                key={item.id}
-                item={item}
-                onOpenItem={onOpenItem}
-                onOpenReader={onOpenReader}
-              />
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {/* 3. Distribución por estado y tipo */}
-      <section className="grid gap-5 lg:grid-cols-2">
-        <div className="rounded-xl border border-border bg-card p-5">
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">
-            Distribución por estado
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Proporción de recursos según su etapa de lectura.
-          </p>
-
-          <div className="mt-4 space-y-3">
-            {stats.byStatus.map(({ status, count }) => {
-              const pct =
-                totals.totalItems > 0
-                  ? Math.round((count / totals.totalItems) * 100)
-                  : 0;
-              return (
-                <div key={status} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-2 text-foreground">
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'size-2 rounded-full',
-                          STATUS_BAR_CLASS[status],
-                        )}
-                      />
-                      <span>{ITEM_STATUS_LABELS[status]}</span>
-                    </span>
-                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                      {count} ({pct}%)
-                    </span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
-                    <div
-                      className={cn(
-                        'h-full rounded-full transition-[width]',
-                        STATUS_BAR_CLASS[status],
-                      )}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
+      {/* 1-3. Resumen de lectura (skeleton inline sin bloquear las tarjetas de estudio ni actividad) */}
+      {statsQuery.isLoading ? (
+        READING_STATS_TOP_SKELETON
+      ) : hasReadingStats && stats && totals ? (
+        <>
+          {/* 1. Tarjetas KPI */}
+          <section
+            aria-label="Resumen de lectura"
+            className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
+          >
+            <div className="rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Libros terminados</span>
+                <BookCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
+                  {totals.finishedCount}
+                </span>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  / {totals.totalItems}
+                </span>
+              </div>
+              <div className="mt-3 space-y-1">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full bg-emerald-500"
+                    style={{ width: `${totals.completionRate}%` }}
+                  />
                 </div>
-              );
-            })}
-          </div>
-        </div>
+                <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {totals.completionRate}% de la biblioteca completado
+                </p>
+              </div>
+            </div>
 
-        <div className="rounded-xl border border-border bg-card p-5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
+            <div className="rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Páginas leídas</span>
+                <BookOpen className="size-4 text-accent-brand" />
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
+                  {NUMBER_FMT.format(totals.totalPagesRead)}
+                </span>
+                {totals.totalLibraryPages > 0 ? (
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    / {NUMBER_FMT.format(totals.totalLibraryPages)}
+                  </span>
+                ) : null}
+              </div>
+              <div className="mt-3 space-y-1">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full bg-accent-brand"
+                    style={{ width: `${pagesPercent}%` }}
+                  />
+                </div>
+                <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {totals.totalLibraryPages > 0
+                    ? `${pagesPercent}% del total registrado`
+                    : 'Suma páginas leyendo PDFs'}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>En lectura</span>
+                <Layers className="size-4 text-accent-brand" />
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
+                  {totals.readingCount}
+                </span>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  activos
+                </span>
+              </div>
+              <div className="mt-3 space-y-1">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full bg-accent-brand/80"
+                    style={{ width: `${totals.averageActiveProgress}%` }}
+                  />
+                </div>
+                <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {totals.averageActiveProgress}% progreso medio ·{' '}
+                  {totals.toReadCount} por leer
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Subrayados y notas</span>
+                <Highlighter className="size-4 text-amber-600 dark:text-amber-400" />
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
+                  {totals.totalHighlights}
+                </span>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  citas
+                </span>
+              </div>
+              <div className="mt-3 flex items-center justify-between">
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {totals.inboxCount} en Inbox
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('highlights')}
+                  className="text-xs font-medium text-accent-brand hover:underline"
+                >
+                  Ver subrayados
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* 2. Lecturas en progreso */}
+          {stats.inProgressItems.length > 0 ? (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                  Lecturas en progreso
+                </h2>
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {stats.inProgressItems.length} recientes
+                </span>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {stats.inProgressItems.map((item) => (
+                  <InProgressCard
+                    key={item.id}
+                    item={item}
+                    onOpenItem={onOpenItem}
+                    onOpenReader={onOpenReader}
+                  />
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {/* 3. Distribución por estado y tipo */}
+          <section className="grid gap-5 lg:grid-cols-2">
+            <div className="rounded-xl border border-border bg-card p-5">
               <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                Tipos y formatos
+                Distribución por estado
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Composición de tu biblioteca local.
+                Proporción de recursos según su etapa de lectura.
               </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Badge
-                variant="secondary"
-                className="rounded-md font-mono text-[10.5px] font-normal tabular-nums"
-              >
-                PDF: {totals.pdfCount}
-              </Badge>
-              <Badge
-                variant="secondary"
-                className="rounded-md font-mono text-[10.5px] font-normal tabular-nums"
-              >
-                EPUB: {totals.epubCount}
-              </Badge>
-            </div>
-          </div>
 
-          <div className="mt-4 space-y-3">
-            {stats.byType.map(({ type, count }) => {
-              const pct =
-                totals.totalItems > 0
-                  ? Math.round((count / totals.totalItems) * 100)
-                  : 0;
-              return (
-                <div key={type} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-foreground">
-                      {ITEM_TYPE_LABELS[type]}
-                    </span>
-                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                      {count} ({pct}%)
-                    </span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
-                    <div
-                      className="h-full rounded-full bg-accent-brand/80 transition-[width]"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
+              <div className="mt-4 space-y-3">
+                {stats.byStatus.map(({ status, count }) => {
+                  const pct =
+                    totals.totalItems > 0
+                      ? Math.round((count / totals.totalItems) * 100)
+                      : 0;
+                  return (
+                    <div key={status} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="flex items-center gap-2 text-foreground">
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'size-2 rounded-full',
+                              STATUS_BAR_CLASS[status],
+                            )}
+                          />
+                          <span>{ITEM_STATUS_LABELS[status]}</span>
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                          {count} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className={cn(
+                            'h-full rounded-full transition-[width]',
+                            STATUS_BAR_CLASS[status],
+                          )}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-card p-5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                    Tipos y formatos
+                  </h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Composición de tu biblioteca local.
+                  </p>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+                <div className="flex items-center gap-1.5">
+                  <Badge
+                    variant="secondary"
+                    className="rounded-md font-mono text-[10.5px] font-normal tabular-nums"
+                  >
+                    PDF: {totals.pdfCount}
+                  </Badge>
+                  <Badge
+                    variant="secondary"
+                    className="rounded-md font-mono text-[10.5px] font-normal tabular-nums"
+                  >
+                    EPUB: {totals.epubCount}
+                  </Badge>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-3">
+                {stats.byType.map(({ type, count }) => {
+                  const pct =
+                    totals.totalItems > 0
+                      ? Math.round((count / totals.totalItems) * 100)
+                      : 0;
+                  return (
+                    <div key={type} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-foreground">
+                          {ITEM_TYPE_LABELS[type]}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                          {count} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className="h-full rounded-full bg-accent-brand/80 transition-[width]"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        </>
+      ) : null}
 
       {/* 4. Actividad apilada por rango */}
       <ActivityChartCard />
 
-      {/* 5. Estanterías y terminados recientes */}
-      <section className="grid gap-5 lg:grid-cols-2">
-        <div className="rounded-xl border border-border bg-card p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold tracking-tight text-foreground">
-              Progreso por estantería
-            </h2>
-            <FolderTree className="size-4 text-muted-foreground" />
+      {/* 5. Estanterías y terminados recientes (o estado vacío si no hay libros) */}
+      {statsQuery.isLoading ? (
+        READING_STATS_BOTTOM_SKELETON
+      ) : !hasReadingStats || !stats ? (
+        <div className="py-8">
+          <EmptyState
+            icon={<BarChart3 className="size-5" />}
+            title="Aún no hay datos de lectura"
+            description="Importa libros o documentos a tu biblioteca para seguir tus libros terminados, páginas leídas y ritmo mensual."
+            actions={
+              <Button type="button" size="sm" onClick={onImportFiles}>
+                <Upload className="size-4" />
+                Importar PDF / EPUB
+              </Button>
+            }
+          />
+        </div>
+      ) : (
+        <section className="grid gap-5 lg:grid-cols-2">
+          <div className="rounded-xl border border-border bg-card p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                Progreso por estantería
+              </h2>
+              <FolderTree className="size-4 text-muted-foreground" />
+            </div>
+
+            {stats.topShelves.length === 0 ? (
+              <p className="py-8 text-center text-xs text-muted-foreground">
+                Aún no hay recursos asignados a estanterías.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {stats.topShelves.map((shelf) => {
+                  const pct =
+                    shelf.totalCount > 0
+                      ? Math.round((shelf.finishedCount / shelf.totalCount) * 100)
+                      : 0;
+                  return (
+                    <button
+                      key={shelf.id}
+                      type="button"
+                      onClick={() => onSelectShelf(shelf.id)}
+                      className="block w-full space-y-1.5 rounded-lg p-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="truncate font-medium text-foreground">
+                          {shelf.name}
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                          {shelf.finishedCount}/{shelf.totalCount} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className="h-full rounded-full bg-emerald-500 transition-[width]"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {stats.topShelves.length === 0 ? (
-            <p className="py-8 text-center text-xs text-muted-foreground">
-              Aún no hay recursos asignados a estanterías.
-            </p>
-          ) : (
-            <div className="mt-4 space-y-3">
-              {stats.topShelves.map((shelf) => {
-                const pct =
-                  shelf.totalCount > 0
-                    ? Math.round((shelf.finishedCount / shelf.totalCount) * 100)
-                    : 0;
-                return (
-                  <button
-                    key={shelf.id}
-                    type="button"
-                    onClick={() => onSelectShelf(shelf.id)}
-                    className="block w-full space-y-1.5 rounded-lg p-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="truncate font-medium text-foreground">
-                        {shelf.name}
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                        {shelf.finishedCount}/{shelf.totalCount} ({pct}%)
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                      <div
-                        className="h-full rounded-full bg-emerald-500 transition-[width]"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </button>
-                );
-              })}
+          <div className="rounded-xl border border-border bg-card p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                Terminados recientemente
+              </h2>
+              <BookCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
             </div>
-          )}
-        </div>
 
-        <div className="rounded-xl border border-border bg-card p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold tracking-tight text-foreground">
-              Terminados recientemente
-            </h2>
-            <BookCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
+            {stats.recentlyFinished.length === 0 ? (
+              <p className="py-8 text-center text-xs text-muted-foreground">
+                Aún no has marcado libros como terminados.
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-border/50">
+                {stats.recentlyFinished.map((item) => (
+                  <RecentlyFinishedRow
+                    key={item.id}
+                    item={item}
+                    onOpenItem={onOpenItem}
+                  />
+                ))}
+              </div>
+            )}
           </div>
-
-          {stats.recentlyFinished.length === 0 ? (
-            <p className="py-8 text-center text-xs text-muted-foreground">
-              Aún no has marcado libros como terminados.
-            </p>
-          ) : (
-            <div className="mt-3 divide-y divide-border/50">
-              {stats.recentlyFinished.map((item) => (
-                <RecentlyFinishedRow
-                  key={item.id}
-                  item={item}
-                  onOpenItem={onOpenItem}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

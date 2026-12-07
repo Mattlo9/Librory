@@ -1,6 +1,4 @@
-import { getVersion } from '@tauri-apps/api/app';
-import { relaunch } from '@tauri-apps/plugin-process';
-import { check, type Update } from '@tauri-apps/plugin-updater';
+import type { Update } from '@tauri-apps/plugin-updater';
 import { create } from 'zustand';
 
 export type UpdaterStatus =
@@ -64,6 +62,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   loadCurrentVersion: async () => {
     if (!isTauriEnvironment() || get().currentVersion !== null) return;
     try {
+      const { getVersion } = await import('@tauri-apps/api/app');
       const version = await getVersion();
       set({ currentVersion: version });
     } catch {
@@ -87,6 +86,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
     });
 
     try {
+      const { check } = await import('@tauri-apps/plugin-updater');
       const update = await check();
       if (!update) {
         await releasePendingUpdate();
@@ -105,6 +105,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
             downloadProgress: null,
           });
           upToDateResetTimer = window.setTimeout(() => {
+            upToDateResetTimer = null;
             if (get().status === 'up-to-date') {
               set({ status: 'idle' });
             }
@@ -152,13 +153,15 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
     let totalBytes = 0;
     let downloadedBytes = 0;
+    let lastPct: number | null = 0;
 
     try {
       await pendingUpdate.downloadAndInstall((event) => {
         if (event.event === 'Started') {
           totalBytes = event.data.contentLength ?? 0;
           downloadedBytes = 0;
-          set({ downloadProgress: totalBytes > 0 ? 0 : null });
+          lastPct = totalBytes > 0 ? 0 : null;
+          set({ downloadProgress: lastPct });
         } else if (event.event === 'Progress') {
           downloadedBytes += event.data.chunkLength;
           if (totalBytes > 0) {
@@ -166,15 +169,20 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
               100,
               Math.round((downloadedBytes / totalBytes) * 100),
             );
-            set({ downloadProgress: pct });
+            if (pct !== lastPct) {
+              lastPct = pct;
+              set({ downloadProgress: pct });
+            }
           }
         } else if (event.event === 'Finished') {
+          lastPct = 100;
           set({ status: 'ready', downloadProgress: 100 });
         }
       });
 
       pendingUpdate = null;
       set({ status: 'ready', downloadProgress: 100 });
+      const { relaunch } = await import('@tauri-apps/plugin-process');
       await relaunch();
     } catch (error) {
       const message =

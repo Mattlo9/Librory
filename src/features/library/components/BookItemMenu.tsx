@@ -8,17 +8,7 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
-import { type ComponentType, type ReactNode } from 'react';
-import {
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuRadioGroup,
-  ContextMenuRadioItem,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-} from '@/components/ui/context-menu';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,57 +41,18 @@ export interface BookItemActions {
   onToggleSelect?: (id: string, shiftKey: boolean) => void;
 }
 
-interface MenuPrimitives {
-  Item: ComponentType<{
-    variant?: 'default' | 'destructive';
-    className?: string;
-    onSelect?: (event: Event) => void;
-    children?: ReactNode;
-  }>;
-  Separator: ComponentType<{ className?: string }>;
-  Sub: ComponentType<{ children?: ReactNode }>;
-  SubTrigger: ComponentType<{ className?: string; children?: ReactNode }>;
-  SubContent: ComponentType<{ className?: string; children?: ReactNode }>;
-  RadioGroup: ComponentType<{
-    value?: string;
-    onValueChange?: (value: string) => void;
-    children?: ReactNode;
-  }>;
-  RadioItem: ComponentType<{
-    value: string;
-    className?: string;
-    children?: ReactNode;
-  }>;
+export interface BookContextMenuState {
+  item: LibraryItemWithRelations;
+  x: number;
+  y: number;
 }
-
-const CONTEXT_PRIMITIVES: MenuPrimitives = {
-  Item: ContextMenuItem,
-  Separator: ContextMenuSeparator,
-  Sub: ContextMenuSub,
-  SubTrigger: ContextMenuSubTrigger,
-  SubContent: ContextMenuSubContent,
-  RadioGroup: ContextMenuRadioGroup,
-  RadioItem: ContextMenuRadioItem,
-};
-
-const DROPDOWN_PRIMITIVES: MenuPrimitives = {
-  Item: DropdownMenuItem,
-  Separator: DropdownMenuSeparator,
-  Sub: DropdownMenuSub,
-  SubTrigger: DropdownMenuSubTrigger,
-  SubContent: DropdownMenuSubContent,
-  RadioGroup: DropdownMenuRadioGroup,
-  RadioItem: DropdownMenuRadioItem,
-};
 
 function BookMenuBody({
   item,
   actions,
-  ui,
 }: {
   item: LibraryItemWithRelations;
   actions: BookItemActions;
-  ui: MenuPrimitives;
 }) {
   const canReadLocally = isItemReadableLocally(item.file_path, item.file_format);
   const hasLocalBookFile = isSafeStoredBookPath(item.file_path);
@@ -110,31 +61,31 @@ function BookMenuBody({
   return (
     <>
       {canReadLocally && actions.onOpenReader ? (
-        <ui.Item
+        <DropdownMenuItem
           className="text-xs"
           onSelect={() => actions.onOpenReader?.(item.id)}
         >
           <BookOpen className="size-3.5" />
           <span>Leer en lector integrado</span>
-        </ui.Item>
+        </DropdownMenuItem>
       ) : null}
 
       {hasLocalBookFile ? (
-        <ui.Item
+        <DropdownMenuItem
           className="text-xs"
           onSelect={() => actions.onOpenExternally(item)}
         >
           <ExternalLink className="size-3.5" />
           <span>Abrir en app externa</span>
-        </ui.Item>
+        </DropdownMenuItem>
       ) : null}
 
-      <ui.Item className="text-xs" onSelect={() => actions.onSelect(item.id)}>
+      <DropdownMenuItem className="text-xs" onSelect={() => actions.onSelect(item.id)}>
         <Pencil className="size-3.5" />
         <span>Ver / editar ficha</span>
-      </ui.Item>
+      </DropdownMenuItem>
 
-      <ui.Item
+      <DropdownMenuItem
         className="text-xs"
         onSelect={() => actions.onToggleFavorite(item)}
       >
@@ -146,27 +97,27 @@ function BookMenuBody({
           )}
         />
         <span>{isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}</span>
-      </ui.Item>
+      </DropdownMenuItem>
 
       {actions.onToggleSelect ? (
-        <ui.Item
+        <DropdownMenuItem
           className="text-xs"
           onSelect={() => actions.onToggleSelect?.(item.id, false)}
         >
           <CheckSquare className="size-3.5" />
           <span>Seleccionar</span>
-        </ui.Item>
+        </DropdownMenuItem>
       ) : null}
 
-      <ui.Separator />
+      <DropdownMenuSeparator />
 
-      <ui.Sub>
-        <ui.SubTrigger className="text-xs">
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className="text-xs">
           <CircleDot className="size-3.5" />
           <span>Cambiar estado</span>
-        </ui.SubTrigger>
-        <ui.SubContent className="w-44">
-          <ui.RadioGroup
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="w-44">
+          <DropdownMenuRadioGroup
             value={item.status}
             onValueChange={(value) => {
               const nextStatus = value as ItemStatus;
@@ -176,48 +127,112 @@ function BookMenuBody({
             }}
           >
             {ITEM_STATUSES.map((status) => (
-              <ui.RadioItem key={status} value={status} className="text-xs">
+              <DropdownMenuRadioItem key={status} value={status} className="text-xs">
                 {ITEM_STATUS_LABELS[status]}
-              </ui.RadioItem>
+              </DropdownMenuRadioItem>
             ))}
-          </ui.RadioGroup>
-        </ui.SubContent>
-      </ui.Sub>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
 
-      <ui.Separator />
+      <DropdownMenuSeparator />
 
-      <ui.Item
+      <DropdownMenuItem
         variant="destructive"
         className="text-xs"
         onSelect={() => actions.onRequestDelete(item)}
       >
         <Trash2 className="size-3.5" />
         <span>Eliminar</span>
-      </ui.Item>
+      </DropdownMenuItem>
     </>
   );
 }
 
-/** Right-click context menu content for a book item. */
-export function BookContextMenuContent({
-  item,
+/**
+ * Single shared right-click context menu for an entire grid or list view.
+ * Renders zero Radix Menu primitives until a user right-clicks a book item.
+ */
+export const SharedBookContextMenu = memo(function SharedBookContextMenu({
+  state,
   actions,
+  onClose,
 }: {
-  item: LibraryItemWithRelations;
+  state: BookContextMenuState | null;
   actions: BookItemActions;
+  onClose: () => void;
 }) {
-  return (
-    <ContextMenuContent
-      className="w-52"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <BookMenuBody item={item} actions={actions} ui={CONTEXT_PRIMITIVES} />
-    </ContextMenuContent>
-  );
-}
+  const [closingState, setClosingState] = useState<BookContextMenuState | null>(null);
+  const unmountTimerRef = useRef<number | null>(null);
 
-/** Hover/focus `...` dropdown button for a book item. */
-export function BookDropdownMenu({
+  useEffect(() => {
+    if (unmountTimerRef.current !== null) {
+      window.clearTimeout(unmountTimerRef.current);
+      unmountTimerRef.current = null;
+    }
+    if (state) {
+      setClosingState(state);
+    } else {
+      unmountTimerRef.current = window.setTimeout(() => {
+        unmountTimerRef.current = null;
+        setClosingState(null);
+      }, 220);
+    }
+  }, [state]);
+
+  useEffect(() => {
+    return () => {
+      if (unmountTimerRef.current !== null) {
+        window.clearTimeout(unmountTimerRef.current);
+      }
+    };
+  }, []);
+
+  const displayState = state ?? closingState;
+  if (!displayState) {
+    return null;
+  }
+
+  return (
+    <DropdownMenu
+      open={Boolean(state)}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        <span
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            left: `${displayState.x}px`,
+            top: `${displayState.y}px`,
+            width: 1,
+            height: 1,
+            pointerEvents: 'none',
+          }}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        key={`${displayState.item.id}:${displayState.x}:${displayState.y}`}
+        align="start"
+        side="bottom"
+        sideOffset={2}
+        className="w-52"
+        onClick={(e) => e.stopPropagation()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+      >
+        <BookMenuBody item={displayState.item} actions={actions} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+});
+
+/**
+ * Hover/focus `...` dropdown button for a book item.
+ * Lazily mounts Radix DropdownMenu only when opened, keeping idle cards free of menu fibers.
+ */
+export const BookDropdownMenu = memo(function BookDropdownMenu({
   item,
   actions,
   triggerClassName,
@@ -226,8 +241,62 @@ export function BookDropdownMenu({
   actions: BookItemActions;
   triggerClassName: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const unmountTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (unmountTimerRef.current !== null) {
+        window.clearTimeout(unmountTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
+    if (unmountTimerRef.current !== null) {
+      window.clearTimeout(unmountTimerRef.current);
+      unmountTimerRef.current = null;
+    }
+    setOpen(nextOpen);
+    if (nextOpen) {
+      setMounted(true);
+    } else {
+      unmountTimerRef.current = window.setTimeout(() => {
+        unmountTimerRef.current = null;
+        setMounted(false);
+      }, 250);
+    }
+  }, []);
+
+  if (!mounted) {
+    return (
+      <button
+        type="button"
+        aria-label={`Opciones de ${item.title}`}
+        aria-haspopup="menu"
+        aria-expanded={false}
+        title="Opciones"
+        onClick={(e) => {
+          e.stopPropagation();
+          handleOpenChange(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            e.stopPropagation();
+            handleOpenChange(true);
+          }
+        }}
+        className={triggerClassName}
+      >
+        <MoreHorizontal className="size-3.5" />
+      </button>
+    );
+  }
+
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={handleOpenChange}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -244,8 +313,8 @@ export function BookDropdownMenu({
         className="w-52"
         onClick={(e) => e.stopPropagation()}
       >
-        <BookMenuBody item={item} actions={actions} ui={DROPDOWN_PRIMITIVES} />
+        <BookMenuBody item={item} actions={actions} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
+});

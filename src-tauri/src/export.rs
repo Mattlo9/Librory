@@ -1,8 +1,9 @@
 use crate::validation::{
-    ensure_not_symlink, ensure_within_dir, is_windows_reserved_name, reject_unsafe_os_path,
+    ensure_not_symlink, is_windows_reserved_name, reject_unsafe_os_path,
+    strip_windows_verbatim_prefix,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -40,10 +41,11 @@ fn is_forbidden_filename_char(ch: char) -> bool {
 
 pub fn sanitize_filename(raw: &str) -> String {
     let trimmed_raw = raw.trim();
-    let without_ext = if trimmed_raw.len() >= 3
-        && trimmed_raw[trimmed_raw.len() - 3..].eq_ignore_ascii_case(".md")
+    let raw_bytes = trimmed_raw.as_bytes();
+    let without_ext = if raw_bytes.len() >= 3
+        && raw_bytes[raw_bytes.len() - 3..].eq_ignore_ascii_case(b".md")
     {
-        &trimmed_raw[..trimmed_raw.len() - 3]
+        &trimmed_raw[..raw_bytes.len() - 3]
     } else {
         trimmed_raw
     };
@@ -198,12 +200,9 @@ fn write_single_markdown_checked(target_path: &Path, content: &str) -> Result<St
             .map_err(|_| "No se pudo escribir el archivo Markdown.".to_string())?;
         tmp.sync_all()
             .map_err(|_| "No se pudo confirmar la escritura del archivo Markdown.".to_string())?;
+        drop(tmp);
 
         ensure_not_symlink(&resolved)?;
-        if resolved.exists() {
-            fs::remove_file(&resolved)
-                .map_err(|_| "No se pudo reemplazar el archivo destino seleccionado.".to_string())?;
-        }
         fs::rename(&tmp_path, &resolved)
             .map_err(|_| "No se pudo guardar el archivo Markdown.".to_string())?;
         Ok(())
@@ -244,21 +243,44 @@ fn export_vault_to_root(
     let canonical_root = fs::canonicalize(root)
         .map_err(|_| "No se pudo resolver la carpeta de la bóveda.".to_string())?;
 
+    let mut validated_dirs: HashMap<Vec<String>, PathBuf> = HashMap::new();
+    validated_dirs.insert(Vec::new(), canonical_root.clone());
+
     let mut used_keys = HashSet::new();
     let mut exported_count = 0usize;
 
     for entry in entries {
-        let mut target_dir = canonical_root.clone();
-        for seg in sanitize_folder_segments(&entry.folder) {
-            target_dir.push(seg);
-            ensure_not_symlink(&target_dir)?;
-            if !target_dir.exists() {
-                fs::create_dir(&target_dir)
-                    .map_err(|_| "No se pudo crear la subcarpeta de notas.".to_string())?;
+        let segments = sanitize_folder_segments(&entry.folder);
+        let target_dir = if let Some(cached) = validated_dirs.get(&segments) {
+            cached.clone()
+        } else {
+            let mut current = canonical_root.clone();
+            let mut prefix = Vec::with_capacity(segments.len());
+            for seg in segments {
+                prefix.push(seg);
+                if let Some(cached_prefix) = validated_dirs.get(&prefix) {
+                    current = cached_prefix.clone();
+                    continue;
+                }
+                if let Some(last_seg) = prefix.last() {
+                    current.push(last_seg);
+                }
+                ensure_not_symlink(&current)?;
+                if !current.exists() {
+                    fs::create_dir(&current)
+                        .map_err(|_| "No se pudo crear la subcarpeta de notas.".to_string())?;
+                }
+                ensure_not_symlink(&current)?;
+                let canonical_seg = fs::canonicalize(&current)
+                    .map_err(|_| "No se pudo resolver la subcarpeta de notas.".to_string())?;
+                if !canonical_seg.starts_with(&canonical_root) {
+                    return Err("La ruta solicitada escapa del directorio permitido.".to_string());
+                }
+                current = canonical_seg;
+                validated_dirs.insert(prefix.clone(), current.clone());
             }
-            ensure_not_symlink(&target_dir)?;
-            target_dir = ensure_within_dir(&canonical_root, &target_dir)?;
-        }
+            current
+        };
 
         write_unique_vault_file(
             &target_dir,
@@ -271,7 +293,7 @@ fn export_vault_to_root(
 
     Ok(VaultExportReport {
         exported_count,
-        root_dir: canonical_root.to_string_lossy().to_string(),
+        root_dir: strip_windows_verbatim_prefix(&canonical_root),
     })
 }
 
@@ -413,6 +435,16 @@ mod tests {
         assert_eq!(fs::read_to_string(unique_dir.join("Raiz.md")).unwrap(), "# Raiz");
 
         let _ = fs::remove_dir_all(&unique_dir);
+    }
+
+    #[test]
+    fn sanitizes_multibyte_unicode_and_emoji_filenames_without_panicking() {
+        assert_eq!(sanitize_filename("Café 1"), "Café 1.md");
+        assert_eq!(sanitize_filename("Año 2"), "Año 2.md");
+        assert_eq!(sanitize_filename("Resumen 📚"), "Resumen 📚.md");
+        assert_eq!(sanitize_filename("Nota nº 1"), "Nota nº 1.md");
+        assert_eq!(sanitize_filename("Café 1.MD"), "Café 1.md");
+        assert_eq!(sanitize_filename("Índ"), "Índ.md");
     }
 
     #[test]

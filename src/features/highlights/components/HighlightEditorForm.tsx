@@ -124,7 +124,7 @@ export function HighlightEditorForm({
                 title={HIGHLIGHT_COLOR_LABELS[c]}
                 onClick={() => setColor(c)}
                 className={cn(
-                  'flex size-6 items-center justify-center rounded-full border transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'flex size-6 items-center justify-center rounded-full border transition-[transform,opacity,border-color,background-color] outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   active
                     ? 'border-foreground bg-secondary scale-105'
                     : 'border-border/70 bg-transparent opacity-75 hover:opacity-100',

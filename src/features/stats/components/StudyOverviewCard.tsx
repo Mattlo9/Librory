@@ -13,6 +13,8 @@ interface StudyOverviewCardProps {
   onOpenItem: (itemId: string) => void;
 }
 
+const NUMBER_FMT = new Intl.NumberFormat('es');
+
 const RANGE_OPTIONS: Array<{ value: StudyStatsRange; label: string }> = [
   { value: 'all', label: 'Todo' },
   { value: '30d', label: '30d' },
@@ -30,7 +32,7 @@ export function StudyOverviewCard({ onOpenItem }: StudyOverviewCardProps) {
     return (
       <section
         aria-label="Resumen de estudio"
-        className="rounded-xl border border-border bg-card p-5 space-y-4"
+        className="space-y-4 rounded-xl border border-border bg-card p-5"
       >
         <div className="flex items-center justify-between">
           <Skeleton className="h-5 w-40" />
@@ -64,7 +66,7 @@ export function StudyOverviewCard({ onOpenItem }: StudyOverviewCardProps) {
   return (
     <section
       aria-label="Resumen de estudio"
-      className="rounded-xl border border-border bg-card p-5 space-y-4"
+      className="space-y-4 rounded-xl border border-border bg-card p-5"
     >
       {/* Header + Range selector */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -109,7 +111,7 @@ export function StudyOverviewCard({ onOpenItem }: StudyOverviewCardProps) {
         <div className="rounded-lg border border-border/50 bg-secondary/50 px-3.5 py-2.5">
           <p className="text-[11px] text-muted-foreground">Sesiones</p>
           <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-foreground">
-            {study.totalSessions.toLocaleString('es')}
+            {NUMBER_FMT.format(study.totalSessions)}
           </p>
         </div>
 

@@ -1,7 +1,7 @@
 use crate::validation::{
-    ensure_not_symlink, ensure_within_dir, validate_book_relative_path,
-    validate_cover_relative_path, validate_epub_magic, validate_external_http_url,
-    validate_item_id, validate_pdf_magic, validate_webp_magic,
+    ensure_not_symlink, ensure_within_dir, strip_windows_verbatim_prefix,
+    validate_book_relative_path, validate_cover_relative_path, validate_epub_magic,
+    validate_external_http_url, validate_item_id, validate_pdf_magic, validate_webp_magic,
 };
 use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
@@ -127,7 +127,19 @@ pub async fn read_book_file(
 
         let file = File::open(&canonical)
             .map_err(|_| "No se pudo abrir el libro local.".to_string())?;
-        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        let file_meta = file
+            .metadata()
+            .map_err(|_| "No se pudo inspeccionar el libro local.".to_string())?;
+        if !file_meta.is_file() {
+            return Err("El recurso solicitado no es un archivo regular válido.".to_string());
+        }
+        let file_len = file_meta.len();
+        if file_len > MAX_BOOK_READ_BYTES {
+            return Err("El archivo supera el límite máximo permitido para lectura integrada (256 MB).".to_string());
+        }
+
+        // Reserve `file_len + 1` bytes so `read_to_end` observes EOF without doubling capacity.
+        let mut bytes = Vec::with_capacity((file_len as usize).saturating_add(1));
         file.take(MAX_BOOK_READ_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "Error leyendo el archivo local.".to_string())?;
@@ -141,22 +153,37 @@ pub async fn read_book_file(
     .map_err(|_| "Error interno al leer el libro local.".to_string())?
 }
 
-/// Validates and stores a WebP cover image under `covers/<item_id>.webp`.
+/// Validates and stores a WebP cover image under `covers/<item_id>.webp` from a raw binary IPC body.
 #[tauri::command]
 pub async fn write_cover_webp(
     app: tauri::AppHandle,
-    item_id: String,
-    bytes: Vec<u8>,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        validate_item_id(&item_id)?;
-        if bytes.is_empty() || bytes.len() > MAX_COVER_WRITE_BYTES {
-            return Err("La portada excede el tamaño máximo permitido (5 MB).".to_string());
-        }
-        if !validate_webp_magic(&bytes) {
-            return Err("La portada debe tener formato WebP válido.".to_string());
-        }
+    let item_id = request
+        .headers()
+        .get("x-item-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .ok_or_else(|| "Falta el identificador de portada (x-item-id).".to_string())?
+        .to_string();
+    validate_item_id(&item_id)?;
 
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            if raw.is_empty() || raw.len() > MAX_COVER_WRITE_BYTES {
+                return Err("La portada excede el tamaño máximo permitido (5 MB).".to_string());
+            }
+            if !validate_webp_magic(raw) {
+                return Err("La portada debe tener formato WebP válido.".to_string());
+            }
+            raw.clone()
+        }
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("La portada debe enviarse como bytes WebP sin codificar.".to_string());
+        }
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
         let app_data = app
             .path()
             .app_data_dir()
@@ -183,13 +210,10 @@ pub async fn write_cover_webp(
             tmp_file
                 .sync_all()
                 .map_err(|_| "No se pudo sincronizar la portada en disco.".to_string())?;
+            drop(tmp_file);
             restrict_file_permissions(&tmp_path);
 
             ensure_not_symlink(&target)?;
-            if target.exists() {
-                fs::remove_file(&target)
-                    .map_err(|_| "No se pudo reemplazar la portada anterior.".to_string())?;
-            }
             fs::rename(&tmp_path, &target)
                 .map_err(|_| "No se pudo guardar la portada en la biblioteca.".to_string())?;
             Ok(())
@@ -266,9 +290,15 @@ pub async fn open_stored_book(
         let mut header = [0u8; 1024];
         let mut file = File::open(&canonical)
             .map_err(|_| "No se pudo leer el archivo del libro.".to_string())?;
-        let n = file
-            .read(&mut header)
-            .map_err(|_| "No se pudo validar el archivo del libro.".to_string())?;
+        let mut n = 0usize;
+        while n < header.len() {
+            match file.read(&mut header[n..]) {
+                Ok(0) => break,
+                Ok(read_bytes) => n += read_bytes,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return Err("No se pudo validar el archivo del libro.".to_string()),
+            }
+        }
         let valid_magic = match ext {
             "pdf" => validate_pdf_magic(&header[..n]),
             "epub" => validate_epub_magic(&header[..n]),
@@ -278,26 +308,7 @@ pub async fn open_stored_book(
             return Err("El archivo almacenado no coincide con la firma de formato esperada.".to_string());
         }
 
-        let open_target = {
-            let raw = canonical.to_string_lossy();
-            #[cfg(windows)]
-            {
-                if let Some(stripped) = raw.strip_prefix(r"\\?\") {
-                    let b = stripped.as_bytes();
-                    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
-                        stripped.to_string()
-                    } else {
-                        raw.into_owned()
-                    }
-                } else {
-                    raw.into_owned()
-                }
-            }
-            #[cfg(not(windows))]
-            {
-                raw.into_owned()
-            }
-        };
+        let open_target = strip_windows_verbatim_prefix(&canonical);
 
         app.opener()
             .open_path(open_target.as_str(), None::<&str>)
@@ -324,9 +335,10 @@ pub async fn reveal_stored_book(
 
         ensure_not_symlink(&candidate)?;
         let canonical = ensure_within_dir(&books_dir, &candidate)?;
+        let reveal_target = strip_windows_verbatim_prefix(&canonical);
 
         app.opener()
-            .reveal_item_in_dir(canonical)
+            .reveal_item_in_dir(reveal_target)
             .map_err(|_| "No se pudo mostrar el archivo en el explorador.".to_string())
     })
     .await
@@ -337,7 +349,12 @@ pub async fn reveal_stored_book(
 #[tauri::command]
 pub async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let parsed = validate_external_http_url(&url)?;
-    app.opener()
-        .open_url(parsed.as_str(), None::<&str>)
-        .map_err(|_| "No se pudo abrir el enlace en el navegador.".to_string())
+    let target_url = parsed.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_url(target_url.as_str(), None::<&str>)
+            .map_err(|_| "No se pudo abrir el enlace en el navegador.".to_string())
+    })
+    .await
+    .map_err(|_| "Error interno al abrir el enlace en el navegador.".to_string())?
 }

@@ -60,10 +60,11 @@ export const TypeFilterBar = memo(function TypeFilterBar({
 }: TypeFilterBarProps) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const buttonRefs = useRef<Partial<Record<ItemType | 'all', HTMLButtonElement | null>>>({});
+  const activeTypeRef = useRef<ItemType | 'all'>(activeType);
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
 
   const measureIndicator = useCallback(() => {
-    const activeButton = buttonRefs.current[activeType];
+    const activeButton = buttonRefs.current[activeTypeRef.current];
     if (!activeButton) return;
     const nextLeft = activeButton.offsetLeft + 4;
     const nextWidth = Math.max(0, activeButton.offsetWidth - 8);
@@ -72,16 +73,20 @@ export const TypeFilterBar = memo(function TypeFilterBar({
         ? prev
         : { left: nextLeft, width: nextWidth },
     );
-  }, [activeType]);
+  }, []);
 
   useLayoutEffect(() => {
+    activeTypeRef.current = activeType;
     measureIndicator();
+  }, [activeType, counts, measureIndicator]);
+
+  useLayoutEffect(() => {
     const listEl = listRef.current;
     if (!listEl || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measureIndicator);
     observer.observe(listEl);
     return () => observer.disconnect();
-  }, [measureIndicator, counts]);
+  }, [measureIndicator]);
 
   return (
     <nav
@@ -135,10 +140,9 @@ export const TypeFilterBar = memo(function TypeFilterBar({
           {indicator ? (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-0 left-0 h-[2px] rounded-full bg-accent-brand transition-[transform,width] duration-200 ease-out motion-reduce:transition-none"
+              className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-px origin-left bg-accent-brand transition-transform duration-200 ease-out will-change-transform motion-reduce:transition-none"
               style={{
-                width: `${indicator.width}px`,
-                transform: `translateX(${indicator.left}px)`,
+                transform: `translateX(${indicator.left}px) scaleX(${indicator.width})`,
               }}
             />
           ) : null}

@@ -9,7 +9,7 @@ import {
   Search,
   Upload,
 } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -48,6 +48,138 @@ interface LibraryHeaderProps {
 
 const SORT_OPTIONS: SortOption[] = ['created_desc', 'title_asc', 'author_asc'];
 
+function clearLiveCoverVars(): void {
+  if (typeof document === 'undefined') return;
+  const rootStyle = document.documentElement.style;
+  rootStyle.removeProperty('--cover-w-live');
+  rootStyle.removeProperty('--list-cover-w-live');
+  rootStyle.removeProperty('--list-row-h-live');
+}
+
+function applyLiveCoverVar(isListMode: boolean, size: number): void {
+  if (typeof document === 'undefined') return;
+  const rootStyle = document.documentElement.style;
+  if (isListMode) {
+    rootStyle.setProperty('--list-cover-w-live', `${size}px`);
+    rootStyle.setProperty('--list-row-h-live', `${Math.round(size * 1.5 + 22)}px`);
+  } else {
+    rootStyle.setProperty('--cover-w-live', `${size}px`);
+  }
+}
+
+const CoverSizeControl = memo(function CoverSizeControl() {
+  const viewMode = useUiStore((s) => s.viewMode);
+  const coverSize = useUiStore((s) => s.coverSize);
+  const setCoverSize = useUiStore((s) => s.setCoverSize);
+  const listCoverSize = useUiStore((s) => s.listCoverSize);
+  const setListCoverSize = useUiStore((s) => s.setListCoverSize);
+
+  const isListMode = viewMode === 'list';
+  const committedSize = isListMode ? listCoverSize : coverSize;
+  const [dragSize, setDragSize] = useState<number | null>(null);
+
+  useEffect(() => {
+    setDragSize(null);
+    clearLiveCoverVars();
+    return () => {
+      clearLiveCoverVars();
+    };
+  }, [isListMode]);
+
+  const activeSize = dragSize ?? committedSize;
+  const sliderValue = useMemo(() => [activeSize], [activeSize]);
+
+  const handleValueChange = useCallback(
+    (values: number[]) => {
+      const next = values[0];
+      if (typeof next !== 'number') return;
+      setDragSize(next);
+      applyLiveCoverVar(isListMode, next);
+    },
+    [isListMode],
+  );
+
+  const handleValueCommit = useCallback(
+    (values: number[]) => {
+      const next = values[0];
+      setDragSize(null);
+      clearLiveCoverVars();
+      if (typeof next !== 'number') return;
+      if (isListMode) {
+        setListCoverSize(next);
+      } else {
+        setCoverSize(next);
+      }
+    },
+    [isListMode, setCoverSize, setListCoverSize],
+  );
+
+  const label = isListMode
+    ? 'Tamaño de portadas en lista'
+    : 'Tamaño de portadas en galería';
+
+  return (
+    <div
+      title={label}
+      className="hidden items-center gap-2 rounded-md border border-border/70 bg-secondary/40 px-2.5 py-1 sm:flex"
+    >
+      <BookMarked className="size-3 text-muted-foreground" />
+      <Slider
+        aria-label={label}
+        value={sliderValue}
+        min={isListMode ? 36 : 110}
+        max={isListMode ? 104 : 240}
+        step={4}
+        onValueChange={handleValueChange}
+        onValueCommit={handleValueCommit}
+        className="w-24 [&_[data-slot=slider-range]]:bg-accent-brand [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-accent-brand"
+      />
+      <span
+        aria-hidden="true"
+        className="w-8 text-right font-mono text-[10.5px] tabular-nums text-muted-foreground"
+      >
+        {activeSize}
+      </span>
+    </div>
+  );
+});
+
+const SelectionModeButton = memo(function SelectionModeButton() {
+  const selectionMode = useUiStore((s) => s.selectionMode);
+  const selectedCount = useUiStore((s) => s.selectedItemIds.length);
+  const setSelectionMode = useUiStore((s) => s.setSelectionMode);
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant={selectionMode ? 'secondary' : 'outline'}
+          size={selectedCount > 0 ? 'sm' : 'icon-sm'}
+          aria-pressed={selectionMode}
+          aria-label="Selección múltiple"
+          onClick={() => setSelectionMode(!selectionMode)}
+          className={cn(
+            selectedCount > 0 && 'h-8 gap-1.5 px-2 text-xs',
+            selectionMode &&
+              'border-accent-brand/50 bg-accent-brand/15 text-foreground hover:bg-accent-brand/20',
+          )}
+        >
+          <CheckSquare className="size-3.5" />
+          {selectedCount > 0 ? (
+            <span className="font-mono text-[11px] tabular-nums">
+              {selectedCount}
+            </span>
+          ) : null}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {selectionMode ? 'Salir de selección múltiple' : 'Selección múltiple'}
+      </TooltipContent>
+    </Tooltip>
+  );
+});
+
 export const LibraryHeader = memo(function LibraryHeader({
   segments,
   showViewControls,
@@ -59,10 +191,6 @@ export const LibraryHeader = memo(function LibraryHeader({
   const historyLength = useUiStore((s) => s.history.length);
   const goBack = useUiStore((s) => s.goBack);
   const goForward = useUiStore((s) => s.goForward);
-  const coverSize = useUiStore((s) => s.coverSize);
-  const setCoverSize = useUiStore((s) => s.setCoverSize);
-  const listCoverSize = useUiStore((s) => s.listCoverSize);
-  const setListCoverSize = useUiStore((s) => s.setListCoverSize);
   const coverFit = useUiStore((s) => s.coverFit);
   const setCoverFit = useUiStore((s) => s.setCoverFit);
   const viewMode = useUiStore((s) => s.viewMode);
@@ -71,18 +199,13 @@ export const LibraryHeader = memo(function LibraryHeader({
   const setSortBy = useUiStore((s) => s.setSortBy);
   const groupByShelf = useUiStore((s) => s.groupByShelf);
   const setGroupByShelf = useUiStore((s) => s.setGroupByShelf);
-  const selectionMode = useUiStore((s) => s.selectionMode);
-  const selectedCount = useUiStore((s) => s.selectedItemIds.length);
-  const setSelectionMode = useUiStore((s) => s.setSelectionMode);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
 
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < historyLength - 1;
-  const isListMode = viewMode === 'list';
-  const activeCoverSize = isListMode ? listCoverSize : coverSize;
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-background/90 px-5 backdrop-blur-sm">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-background px-5">
       <div className="flex min-w-0 items-center gap-2">
         <SidebarTrigger className="size-8 text-muted-foreground hover:text-foreground" />
         <Separator orientation="vertical" className="h-4" />
@@ -139,46 +262,7 @@ export const LibraryHeader = memo(function LibraryHeader({
       <div className="flex shrink-0 items-center gap-2.5">
         {showViewControls ? (
           <>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div className="hidden items-center gap-2 rounded-md border border-border/70 bg-secondary/40 px-2.5 py-1 sm:flex">
-                  <BookMarked className="size-3 text-muted-foreground" />
-                  <Slider
-                    aria-label={
-                      isListMode
-                        ? 'Tamaño de portadas en lista'
-                        : 'Tamaño de portadas en galería'
-                    }
-                    value={[activeCoverSize]}
-                    min={isListMode ? 36 : 110}
-                    max={isListMode ? 104 : 240}
-                    step={4}
-                    onValueChange={(values) => {
-                      const next = values[0];
-                      if (typeof next === 'number') {
-                        if (isListMode) {
-                          setListCoverSize(next);
-                        } else {
-                          setCoverSize(next);
-                        }
-                      }
-                    }}
-                    className="w-24 [&_[data-slot=slider-range]]:bg-accent-brand [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-accent-brand"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="w-8 text-right font-mono text-[10.5px] tabular-nums text-muted-foreground"
-                  >
-                    {activeCoverSize}
-                  </span>
-                </div>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {isListMode
-                  ? `Tamaño de portadas en lista (${listCoverSize}px)`
-                  : `Tamaño de portadas en galería (${coverSize}px)`}
-              </TooltipContent>
-            </Tooltip>
+            <CoverSizeControl />
 
             <ToggleGroup
               type="single"
@@ -265,33 +349,7 @@ export const LibraryHeader = memo(function LibraryHeader({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant={selectionMode ? 'secondary' : 'outline'}
-                  size={selectedCount > 0 ? 'sm' : 'icon-sm'}
-                  aria-pressed={selectionMode}
-                  aria-label="Selección múltiple"
-                  onClick={() => setSelectionMode(!selectionMode)}
-                  className={cn(
-                    selectedCount > 0 && 'h-8 gap-1.5 px-2 text-xs',
-                    selectionMode &&
-                      'border-accent-brand/50 bg-accent-brand/15 text-foreground hover:bg-accent-brand/20',
-                  )}
-                >
-                  <CheckSquare className="size-3.5" />
-                  {selectedCount > 0 ? (
-                    <span className="font-mono text-[11px] tabular-nums">
-                      {selectedCount}
-                    </span>
-                  ) : null}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {selectionMode ? 'Salir de selección múltiple' : 'Selección múltiple'}
-              </TooltipContent>
-            </Tooltip>
+            <SelectionModeButton />
           </>
         ) : null}
 

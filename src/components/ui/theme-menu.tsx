@@ -1,4 +1,5 @@
 import { Monitor, Moon, Sun } from 'lucide-react';
+import { memo } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -38,7 +39,7 @@ const THEME_OPTIONS: Array<{
  * Dropdown selector for Light / Dark / System theme preference.
  * Uses native `title` so it works both inside and outside SidebarProvider's TooltipProvider.
  */
-export function ThemeMenu({
+export const ThemeMenu = memo(function ThemeMenu({
   variant = 'outline',
   size = 'icon-sm',
   align = 'end',
@@ -86,4 +87,4 @@ export function ThemeMenu({
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
+});

@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import { libraryKeys } from '@/features/library/hooks/useLibraryData';
 import { isTauriRuntime } from '@/services/db';
 import {
+  computeStudyEvolutionStats,
+  computeStudyOverviewStats,
   createStudySession,
-  getStudyEvolutionStats,
-  getStudyOverviewStats,
+  listFocusSessions,
   listPomodoroBookOptions,
 } from '@/services/studySessionRepository';
 import type {
@@ -13,28 +15,56 @@ import type {
   StudyStatsRange,
 } from '@/types/domain';
 
+const FOCUS_SESSIONS_QUERY_KEY = [
+  ...libraryKeys.studyStatsRoot,
+  'sessions',
+] as const;
+
+export function useFocusSessions(enabled: boolean) {
+  const tauriActive = isTauriRuntime();
+  return useQuery({
+    queryKey: FOCUS_SESSIONS_QUERY_KEY,
+    queryFn: listFocusSessions,
+    enabled: tauriActive && enabled,
+  });
+}
+
 export function useStudyOverviewStats(
   range: StudyStatsRange,
   enabled: boolean,
 ) {
-  const tauriActive = isTauriRuntime();
-  return useQuery({
-    queryKey: libraryKeys.studyStats(range),
-    queryFn: () => getStudyOverviewStats(range),
-    enabled: tauriActive && enabled,
-  });
+  const sessionsQuery = useFocusSessions(enabled);
+  const data = useMemo(
+    () =>
+      sessionsQuery.data
+        ? computeStudyOverviewStats(sessionsQuery.data, range)
+        : undefined,
+    [sessionsQuery.data, range],
+  );
+
+  return {
+    ...sessionsQuery,
+    data,
+  };
 }
 
 export function useStudyEvolutionStats(
   granularity: StudyEvolutionGranularity,
   enabled: boolean,
 ) {
-  const tauriActive = isTauriRuntime();
-  return useQuery({
-    queryKey: libraryKeys.studyEvolution(granularity),
-    queryFn: () => getStudyEvolutionStats(granularity),
-    enabled: tauriActive && enabled,
-  });
+  const sessionsQuery = useFocusSessions(enabled);
+  const data = useMemo(
+    () =>
+      sessionsQuery.data
+        ? computeStudyEvolutionStats(sessionsQuery.data, granularity)
+        : undefined,
+    [sessionsQuery.data, granularity],
+  );
+
+  return {
+    ...sessionsQuery,
+    data,
+  };
 }
 
 export function usePomodoroBookOptions(enabled: boolean) {
@@ -43,7 +73,6 @@ export function usePomodoroBookOptions(enabled: boolean) {
     queryKey: libraryKeys.pomodoroBookOptions,
     queryFn: listPomodoroBookOptions,
     enabled: tauriActive && enabled,
-    staleTime: 1000 * 15,
   });
 }
 
@@ -52,10 +81,9 @@ export function useCreateStudySession() {
   return useMutation({
     mutationFn: (input: CreateStudySessionInput) => createStudySession(input),
     onSuccess: () => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.studyStatsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
-      ]);
+      void queryClient.invalidateQueries({
+        queryKey: libraryKeys.studyStatsRoot,
+      });
     },
   });
 }

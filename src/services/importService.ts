@@ -1,10 +1,8 @@
+import type { PDFWorker } from 'pdfjs-dist';
 import { cleanMetadataString, isSafeStoredBookPath } from '@/lib/validation';
 import {
   bulkDeleteItems,
   createItem,
-  deleteItem,
-  getItemById,
-  listAllFileHashes,
   updateItem,
 } from '@/services/bookRepository';
 import {
@@ -27,6 +25,32 @@ import type {
 const MAX_METADATA_TITLE_LEN = 512;
 const MAX_METADATA_AUTHOR_LEN = 256;
 const MAX_METADATA_EXTRACT_BYTES = 128 * 1024 * 1024; // 128 MiB cap for in-WebView cover extraction
+const IMPORT_BATCH_CONCURRENCY = 2;
+const REMOVE_FILES_CONCURRENCY = 4;
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+
+  let cursor = 0;
+  const runnerCount = Math.min(Math.max(1, concurrency), items.length);
+
+  await Promise.all(
+    Array.from({ length: runnerCount }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor;
+        cursor += 1;
+        const entry = items[idx];
+        if (entry !== undefined) {
+          await worker(entry, idx);
+        }
+      }
+    }),
+  );
+}
 
 function basenameFromPath(sourcePath: string): string {
   const normalized = sourcePath.replace(/\\/g, '/');
@@ -95,12 +119,16 @@ export function inferInitialItemType(
 async function extractDocumentMetadata(
   relativePath: string,
   format: FileFormat,
+  pdfWorker?: PDFWorker,
 ): Promise<ExtractedDocumentMeta> {
   const bytes = await readStoredFileBytes(relativePath);
 
   if (format === 'pdf') {
     const { extractPdfMetadataAndCover } = await import('@/services/pdfProcessor');
-    return extractPdfMetadataAndCover(bytes);
+    return extractPdfMetadataAndCover(bytes, {
+      worker: pdfWorker,
+      transferData: true,
+    });
   }
 
   const { extractEpubMetadataAndCover } = await import('@/services/epubProcessor');
@@ -122,112 +150,165 @@ export async function importLocalFiles(
     return summary;
   }
 
-  const knownHashes = new Set(await listAllFileHashes());
+  const batchHashes = new Set<string>();
   const total = sourcePaths.length;
+  let startedCount = 0;
 
-  for (let i = 0; i < total; i += 1) {
-    const sourcePath = sourcePaths[i];
-    if (!sourcePath) continue;
+  const pdfWorkerState: {
+    promise: Promise<PDFWorker> | null;
+    worker: PDFWorker | null;
+    destroy: ((worker: PDFWorker | null | undefined) => void) | null;
+  } = {
+    promise: null,
+    worker: null,
+    destroy: null,
+  };
 
-    const filename = basenameFromPath(sourcePath);
-    onProgress?.({
-      active: true,
-      current: i + 1,
-      total,
-      currentFilename: filename,
-    });
-
-    if (!getSupportedExtension(filename)) {
-      summary.unsupported.push(filename);
-      continue;
+  const getSharedPdfWorker = (): Promise<PDFWorker> => {
+    if (!pdfWorkerState.promise) {
+      pdfWorkerState.promise = import('@/services/pdfProcessor').then((mod) => {
+        pdfWorkerState.destroy = mod.destroyPdfWorker;
+        pdfWorkerState.worker = mod.createPdfWorker();
+        return pdfWorkerState.worker;
+      });
     }
+    return pdfWorkerState.promise;
+  };
 
-    const itemId = crypto.randomUUID();
-    let copiedFilePath: string | null = null;
-    let savedCoverPath: string | null = null;
+  try {
+    await runWithConcurrency(
+      sourcePaths,
+      IMPORT_BATCH_CONCURRENCY,
+      async (sourcePath) => {
+        if (!sourcePath) return;
 
-    try {
-      const report = await copyExternalBookToLibrary(
-        sourcePath,
-        itemId,
-        Array.from(knownHashes),
-      );
+        const filename = basenameFromPath(sourcePath);
+        startedCount += 1;
+        onProgress?.({
+          active: true,
+          current: Math.min(total, startedCount),
+          total,
+          currentFilename: filename,
+        });
 
-      if (report.status === 'duplicate') {
-        summary.duplicates.push(report.originalFilename);
-        continue;
-      }
+        if (!getSupportedExtension(filename)) {
+          summary.unsupported.push(filename);
+          return;
+        }
 
-      copiedFilePath = report.filePath;
-      knownHashes.add(report.fileHash);
+        const itemId = crypto.randomUUID();
+        let copiedFilePath: string | null = null;
+        let savedCoverPath: string | null = null;
 
-      const fallbackMeta = parseFilenameMetadata(report.originalFilename);
-      let extracted: ExtractedDocumentMeta = {
-        title: null,
-        author: null,
-        pageCount: 0,
-        coverWebpBytes: null,
-      };
-
-      if (report.fileSize <= MAX_METADATA_EXTRACT_BYTES) {
         try {
-          extracted = await extractDocumentMetadata(
-            report.filePath,
-            report.fileFormat,
+          const report = await copyExternalBookToLibrary(
+            sourcePath,
+            itemId,
+            Array.from(batchHashes),
           );
-        } catch (metaError) {
-          // Reject structural archive bombs cleanly; allow benign cover-thumbnail failures to fall back.
-          const msg = metaError instanceof Error ? metaError.message : '';
-          if (msg.includes('límite') || msg.includes('descompresión') || msg.includes('ZIP')) {
-            throw metaError;
+
+          if (report.status === 'duplicate') {
+            summary.duplicates.push(report.originalFilename);
+            return;
           }
+
+          // Guard against two concurrent workers hashing identical files in the same batch.
+          if (batchHashes.has(report.fileHash)) {
+            await removeStoredFile(report.filePath);
+            summary.duplicates.push(report.originalFilename);
+            return;
+          }
+
+          copiedFilePath = report.filePath;
+          batchHashes.add(report.fileHash);
+
+          const fallbackMeta = parseFilenameMetadata(report.originalFilename);
+          let extracted: ExtractedDocumentMeta = {
+            title: null,
+            author: null,
+            pageCount: 0,
+            coverWebpBytes: null,
+          };
+
+          if (report.fileSize <= MAX_METADATA_EXTRACT_BYTES) {
+            try {
+              const pdfWorker =
+                report.fileFormat === 'pdf'
+                  ? await getSharedPdfWorker()
+                  : undefined;
+              extracted = await extractDocumentMetadata(
+                report.filePath,
+                report.fileFormat,
+                pdfWorker,
+              );
+            } catch (metaError) {
+              // Reject structural archive bombs cleanly; allow benign cover-thumbnail failures to fall back.
+              const msg = metaError instanceof Error ? metaError.message : '';
+              if (
+                msg.includes('límite') ||
+                msg.includes('descompresión') ||
+                msg.includes('ZIP')
+              ) {
+                throw metaError;
+              }
+            }
+          }
+
+          if (extracted.coverWebpBytes) {
+            try {
+              savedCoverPath = await writeCoverWebp(
+                itemId,
+                extracted.coverWebpBytes,
+              );
+            } catch {
+              savedCoverPath = null;
+            }
+          }
+
+          const resolvedTitle =
+            cleanMetadataString(extracted.title, MAX_METADATA_TITLE_LEN) ??
+            fallbackMeta.title;
+          const resolvedAuthor =
+            cleanMetadataString(extracted.author, MAX_METADATA_AUTHOR_LEN) ??
+            fallbackMeta.author;
+
+          const item = await createItem({
+            id: itemId,
+            title: resolvedTitle,
+            author: resolvedAuthor,
+            type: inferInitialItemType(
+              report.fileFormat,
+              extracted.pageCount,
+              report.originalFilename,
+            ),
+            status: 'inbox',
+            file_path: report.filePath,
+            cover_path: savedCoverPath,
+            file_format: report.fileFormat,
+            file_hash: report.fileHash,
+            file_size: report.fileSize,
+            page_count: extracted.pageCount,
+          });
+
+          summary.imported.push(item);
+        } catch (error) {
+          await Promise.all([
+            removeStoredFile(copiedFilePath),
+            removeStoredFile(savedCoverPath),
+          ]);
+          summary.errors.push({
+            filename,
+            reason: error instanceof Error ? error.message : String(error),
+          });
         }
-      }
-
-      if (extracted.coverWebpBytes) {
-        try {
-          savedCoverPath = await writeCoverWebp(itemId, extracted.coverWebpBytes);
-        } catch {
-          savedCoverPath = null;
-        }
-      }
-
-      const resolvedTitle =
-        cleanMetadataString(extracted.title, MAX_METADATA_TITLE_LEN) ??
-        fallbackMeta.title;
-      const resolvedAuthor =
-        cleanMetadataString(extracted.author, MAX_METADATA_AUTHOR_LEN) ??
-        fallbackMeta.author;
-
-      const item = await createItem({
-        id: itemId,
-        title: resolvedTitle,
-        author: resolvedAuthor,
-        type: inferInitialItemType(
-          report.fileFormat,
-          extracted.pageCount,
-          report.originalFilename,
-        ),
-        status: 'inbox',
-        file_path: report.filePath,
-        cover_path: savedCoverPath,
-        file_format: report.fileFormat,
-        file_hash: report.fileHash,
-        file_size: report.fileSize,
-        page_count: extracted.pageCount,
-      });
-
-      summary.imported.push(item);
-    } catch (error) {
-      await Promise.all([
-        removeStoredFile(copiedFilePath),
-        removeStoredFile(savedCoverPath),
-      ]);
-      summary.errors.push({
-        filename,
-        reason: error instanceof Error ? error.message : String(error),
-      });
+      },
+    );
+  } finally {
+    if (pdfWorkerState.promise) {
+      await pdfWorkerState.promise.catch(() => null);
     }
+    pdfWorkerState.destroy?.(pdfWorkerState.worker);
+    pdfWorkerState.worker = null;
   }
 
   onProgress?.({
@@ -245,6 +326,12 @@ export async function regenerateItemCover(
 ): Promise<LibraryItem | null> {
   if (!isSafeStoredBookPath(item.file_path)) {
     return item;
+  }
+
+  if (item.file_size > MAX_METADATA_EXTRACT_BYTES) {
+    throw new Error(
+      'El archivo supera el límite máximo (128 MB) para regenerar la portada.',
+    );
   }
 
   const extracted = await extractDocumentMetadata(item.file_path, item.file_format);
@@ -276,15 +363,7 @@ export async function clearItemCover(
 }
 
 export async function deleteItemAndFiles(id: string): Promise<void> {
-  const item = await getItemById(id);
-  await deleteItem(id);
-
-  if (item) {
-    await Promise.all([
-      removeStoredFile(item.file_path),
-      removeStoredFile(item.cover_path),
-    ]);
-  }
+  await bulkDeleteItemsAndFiles([id]);
 }
 
 export async function bulkDeleteItemsAndFiles(ids: string[]): Promise<void> {
@@ -294,14 +373,19 @@ export async function bulkDeleteItemsAndFiles(ids: string[]): Promise<void> {
   // Atomic Rust transaction returns exact deleted rows so disk cleanup matches committed state.
   const deletedItems = await bulkDeleteItems(uniqueIds);
 
-  const fileRemovals: Array<Promise<void>> = [];
+  const pathsToRemove: string[] = [];
   for (const item of deletedItems) {
-    fileRemovals.push(removeStoredFile(item.file_path));
+    pathsToRemove.push(item.file_path);
     if (item.cover_path) {
-      fileRemovals.push(removeStoredFile(item.cover_path));
+      pathsToRemove.push(item.cover_path);
     }
   }
-  await Promise.all(fileRemovals);
+
+  await runWithConcurrency(
+    pathsToRemove,
+    REMOVE_FILES_CONCURRENCY,
+    (relativePath) => removeStoredFile(relativePath),
+  );
 }
 
 export async function openBookExternally(item: LibraryItem): Promise<void> {

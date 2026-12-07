@@ -1,11 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { zipSync } from 'fflate';
 import { clampCoverAspectRatio } from '@/components/ui/cover-image';
 import { parsePomodoroDurationInput } from '@/features/pomodoro/lib/formatTime';
+import { safeUnzipEpubAsync } from '@/lib/safeZip';
+import { collectDescendantShelfIds } from '@/lib/shelfTree';
 import {
   computeStudyEvolutionStats,
   type StudySessionWithItemRow,
 } from '@/services/studySessionRepository';
-import type { StudyEvolutionGranularity } from '@/types/domain';
+import { createDedupLocalStorage } from '@/store/persistStorage';
+import type { Shelf, StudyEvolutionGranularity } from '@/types/domain';
 
 function makeSessionRow(
   overrides: Partial<StudySessionWithItemRow> & {
@@ -368,5 +372,185 @@ describe('Study evolution statistics aggregation', () => {
       sessions: 1,
       sharePercent: 11.1,
     });
+  });
+
+  test('clamps pathological ancient years (0001 / 1970) in yearly granularity', () => {
+    const withAncientDates: StudySessionWithItemRow[] = [
+      ...sampleRows,
+      makeSessionRow({
+        id: 'ancient-0001',
+        local_date: '0001-01-01',
+        duration_seconds: 1500,
+      }),
+      makeSessionRow({
+        id: 'epoch-1970',
+        local_date: '1970-01-01',
+        duration_seconds: 1500,
+      }),
+    ];
+
+    const stats = computeStudyEvolutionStats(
+      withAncientDates,
+      'year',
+      referenceDate,
+    );
+    expect(stats.buckets.length <= 26).toBe(true);
+    expect(stats.buckets.length).toBe(3);
+    expect(stats.buckets[0]?.key).toBe('2024');
+    expect(stats.buckets[stats.buckets.length - 1]?.key).toBe('2026');
+  });
+});
+
+describe('Deduplicating lazy localStorage adapter (DATA-01)', () => {
+  function createCountingStorage() {
+    const backing = new Map<string, string>();
+    let setCalls = 0;
+    const storage: Storage = {
+      getItem: (k: string) => backing.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        setCalls += 1;
+        backing.set(k, v);
+      },
+      removeItem: (k: string) => {
+        backing.delete(k);
+      },
+      clear: () => backing.clear(),
+      key: (idx: number) => Array.from(backing.keys())[idx] ?? null,
+      get length() {
+        return backing.size;
+      },
+    };
+    return {
+      storage,
+      backing,
+      getSetCalls: () => setCalls,
+    };
+  }
+
+  test('skips duplicate writes, isolates swapped mock storages, and syncs on remove/rehydrate', async () => {
+    const g = globalThis as unknown as {
+      localStorage?: Storage;
+      window?: { localStorage: Storage };
+    };
+    const prevLocalStorage = g.localStorage;
+    const prevWindow = g.window;
+
+    try {
+      const mockA = createCountingStorage();
+      g.localStorage = mockA.storage;
+      g.window = { localStorage: mockA.storage };
+
+      const adapter = createDedupLocalStorage<{ count: number }>();
+
+      adapter.setItem('test-key', { state: { count: 1 }, version: 1 });
+      adapter.setItem('test-key', { state: { count: 1 }, version: 1 });
+      expect(mockA.getSetCalls()).toBe(1);
+
+      adapter.setItem('test-key', { state: { count: 2 }, version: 1 });
+      expect(mockA.getSetCalls()).toBe(2);
+
+      // Removing invalidates cache so writing the same value again persists.
+      adapter.removeItem('test-key');
+      adapter.setItem('test-key', { state: { count: 2 }, version: 1 });
+      expect(mockA.getSetCalls()).toBe(3);
+
+      // Swapping global mock storage uses a fresh WeakMap entry with zero collision.
+      const mockB = createCountingStorage();
+      mockB.backing.set(
+        'test-key',
+        JSON.stringify({ state: { count: 99 }, version: 1 }),
+      );
+      g.localStorage = mockB.storage;
+      g.window = { localStorage: mockB.storage };
+
+      const hydrated = adapter.getItem('test-key');
+      expect(hydrated).toEqual({ state: { count: 99 }, version: 1 });
+      // Identical payload after getItem skips redundant write.
+      adapter.setItem('test-key', { state: { count: 99 }, version: 1 });
+      expect(mockB.getSetCalls()).toBe(0);
+      // Changed payload writes cleanly to mockB.
+      adapter.setItem('test-key', { state: { count: 100 }, version: 1 });
+      expect(mockB.getSetCalls()).toBe(1);
+
+      // Works seamlessly with Zustand store persist.rehydrate() after storage swap.
+      const mockC = createCountingStorage();
+      mockC.backing.set(
+        'librory-ui-v1',
+        JSON.stringify({ state: { coverSize: 180 }, version: 1 }),
+      );
+      g.localStorage = mockC.storage;
+      g.window = { localStorage: mockC.storage };
+
+      const { useUiStore } = await import('@/store/uiStore');
+      await useUiStore.persist.rehydrate();
+      expect(useUiStore.getState().coverSize).toBe(180);
+
+      const writesBeforeNoop = mockC.getSetCalls();
+      useUiStore.getState().setCoverSize(180);
+      expect(mockC.getSetCalls()).toBe(writesBeforeNoop);
+    } finally {
+      if (prevLocalStorage === undefined) delete g.localStorage;
+      else g.localStorage = prevLocalStorage;
+      if (prevWindow === undefined) delete g.window;
+      else g.window = prevWindow;
+    }
+  });
+});
+
+describe('Shelf descendant BFS & async EPUB safe unzip (DATA-04, DATA-09)', () => {
+  test('collectDescendantShelfIds traverses deep trees and cycles in O(N)', () => {
+    const makeShelf = (id: string, parent_id: string | null): Shelf => ({
+      id,
+      name: id,
+      parent_id,
+      category: 'custom',
+      sort_order: 0,
+      created_at: '',
+      updated_at: '',
+    });
+
+    const shelves: Shelf[] = [
+      makeShelf('root', null),
+      makeShelf('a', 'root'),
+      makeShelf('b', 'root'),
+      makeShelf('a1', 'a'),
+      makeShelf('a2', 'a'),
+      makeShelf('a1_deep', 'a1'),
+      makeShelf('other', null),
+      // Corrupted cycle pointing back to root
+      makeShelf('cycle', 'a1_deep'),
+    ];
+    // Inject cycle edge back from root -> cycle to validate cycle safety
+    shelves[0] = makeShelf('root', 'cycle');
+
+    const descendants = collectDescendantShelfIds(shelves, 'root');
+    expect(new Set(descendants)).toEqual(
+      new Set(['root', 'a', 'b', 'a1', 'a2', 'a1_deep', 'cycle']),
+    );
+    expect(descendants).not.toContain('other');
+  });
+
+  test('safeUnzipEpubAsync unpacks valid ZIPs and rejects zip bombs identically', async () => {
+    const validZip = zipSync({
+      'META-INF/container.xml': new TextEncoder().encode('<container/>'),
+      '__proto__': new TextEncoder().encode('ignored'),
+    });
+    const map = await safeUnzipEpubAsync(validZip);
+    expect(map.get('meta-inf/container.xml')).toBeInstanceOf(Uint8Array);
+    expect(map.has('__proto__')).toBe(false);
+
+    const bombZip = zipSync({ 'bomb.xhtml': new Uint8Array(512 * 1024) }, { level: 9 });
+    let bombError: unknown = null;
+    try {
+      await safeUnzipEpubAsync(bombZip);
+    } catch (error) {
+      bombError = error;
+    }
+    expect(bombError instanceof Error).toBe(true);
+    expect(
+      /compresión|bomba ZIP/i.test(
+        bombError instanceof Error ? bombError.message : '',
+      ),
+    ).toBe(true);
   });
 });

@@ -121,21 +121,22 @@ pub fn validate_item_file_path(relative_path: &str) -> Result<(), String> {
     validate_item_id(stem)
 }
 
-/// Rejects UNC network shares, device namespaces, NUL bytes, and NTFS Alternate Data Streams.
+/// Rejects UNC network shares, device namespaces, NUL bytes, DOS reserved names,
+/// and NTFS Alternate Data Streams while allowing Windows `\\?\X:\...` verbatim disk paths.
 pub fn reject_unsafe_os_path(path: &Path) -> Result<(), String> {
     let raw = path.to_string_lossy();
     if raw.is_empty() || raw.contains('\0') {
         return Err("La ruta proporcionada no es válida.".to_string());
     }
 
-    if raw.starts_with(r"\\") || raw.starts_with("//") {
-        return Err("No se permiten rutas de red UNC o de dispositivo.".to_string());
-    }
-
+    let mut has_verbatim_disk_prefix = false;
     for component in path.components() {
         if let Component::Prefix(prefix_component) = component {
             match prefix_component.kind() {
-                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => {}
+                Prefix::Disk(_) => {}
+                Prefix::VerbatimDisk(_) => {
+                    has_verbatim_disk_prefix = true;
+                }
                 Prefix::UNC(_, _)
                 | Prefix::VerbatimUNC(_, _)
                 | Prefix::DeviceNS(_)
@@ -147,12 +148,41 @@ pub fn reject_unsafe_os_path(path: &Path) -> Result<(), String> {
             let seg_str = segment.to_string_lossy();
             // Reject NTFS Alternate Data Streams (e.g., "note.txt:.md")
             if seg_str.contains(':') {
-                return Err("La ruta contiene caracteres de flujo alternativo no permitidos.".to_string());
+                return Err(
+                    "La ruta contiene caracteres de flujo alternativo no permitidos.".to_string(),
+                );
+            }
+            if is_windows_reserved_name(&seg_str) {
+                return Err("La ruta contiene un nombre reservado del sistema.".to_string());
             }
         }
     }
 
+    if !has_verbatim_disk_prefix && (raw.starts_with(r"\\") || raw.starts_with("//")) {
+        return Err("No se permiten rutas de red UNC o de dispositivo.".to_string());
+    }
+
     Ok(())
+}
+
+/// Formats a canonical path for OS openers and UI display, stripping Windows `\\?\C:\...`
+/// verbatim disk prefixes while preserving non-disk paths intact.
+pub fn strip_windows_verbatim_prefix(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            let b = stripped.as_bytes();
+            if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+                return stripped.to_string();
+            }
+        }
+        raw.into_owned()
+    }
+    #[cfg(not(windows))]
+    {
+        raw.into_owned()
+    }
 }
 
 /// Rejects symlinks/reparse points when the path already exists.
@@ -359,8 +389,24 @@ mod tests {
     fn rejects_unc_and_ads_paths() {
         assert!(reject_unsafe_os_path(Path::new(r"\\attacker.example\share\book.pdf")).is_err());
         assert!(reject_unsafe_os_path(Path::new("//attacker.example/share/book.pdf")).is_err());
+        assert!(reject_unsafe_os_path(Path::new(r"\\?\UNC\attacker.example\share\book.pdf")).is_err());
+        assert!(reject_unsafe_os_path(Path::new(r"\\.\PhysicalDrive0")).is_err());
         assert!(reject_unsafe_os_path(Path::new(r"C:\tmp\evil.exe:.md")).is_err());
+        assert!(reject_unsafe_os_path(Path::new("CON.pdf")).is_err());
+        assert!(reject_unsafe_os_path(Path::new("nul.md")).is_err());
+        assert!(reject_unsafe_os_path(Path::new("bad\0name.pdf")).is_err());
         assert!(reject_unsafe_os_path(Path::new("valid_note.md")).is_ok());
+
+        #[cfg(windows)]
+        {
+            assert!(reject_unsafe_os_path(Path::new(r"\\?\C:\Users\Documents\book.pdf")).is_ok());
+            assert!(reject_unsafe_os_path(Path::new(r"\\?\C:\tmp\evil.exe:.md")).is_err());
+            assert!(reject_unsafe_os_path(Path::new(r"\\?\C:\tmp\CON.pdf")).is_err());
+            assert_eq!(
+                strip_windows_verbatim_prefix(Path::new(r"\\?\C:\Users\Documents\book.pdf")),
+                r"C:\Users\Documents\book.pdf"
+            );
+        }
     }
 
     #[test]
