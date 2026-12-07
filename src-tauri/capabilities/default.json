@@ -4,6 +4,8 @@
   "description": "Permisos mínimos para Librory: almacenamiento, SQLite, diálogos y apertura externa mediados exclusivamente por comandos Rust validados",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

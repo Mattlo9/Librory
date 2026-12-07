@@ -1,6 +1,7 @@
 import { FolderPlus, Library, Sparkles, Terminal, Upload } from 'lucide-react';
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { UpdateNoticeBanner } from '@/components/UpdateNoticeBanner';
 import { PomodoroEngine } from '@/features/pomodoro/components/PomodoroEngine';
 import { PomodoroNoticeBanner } from '@/features/pomodoro/components/PomodoroNoticeBanner';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -398,6 +399,7 @@ export function App() {
     <>
       <PomodoroEngine />
       <PomodoroNoticeBanner />
+      <UpdateNoticeBanner tauriActive={tauriActive} />
       {readerTarget ? (
         <div className="h-screen w-screen overflow-hidden bg-background">
           <Suspense fallback={READER_LOADING_SKELETON}>

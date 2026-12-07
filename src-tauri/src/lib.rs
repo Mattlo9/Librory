@@ -40,6 +40,7 @@ pub fn run() {
         .plugin(nav_guard)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
         .manage(import::ApprovedImportPaths::default())
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
@@ -117,6 +118,9 @@ pub fn run() {
             db::db_clear_sample_library,
         ])
         .setup(|app| {
+            #[cfg(desktop)]
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
             storage::ensure_local_storage(app.handle())?;
             let db_state = db::init_db(app.handle())?;
             app.manage(db_state);

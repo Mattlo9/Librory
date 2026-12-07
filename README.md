@@ -17,6 +17,7 @@
 - **Enfoque y estadísticas**: Incluye temporizador **Pomodoro**, registro de sesiones de estudio, mapa de calor de actividad y métricas de lectura.
 - **Privado y local-first**: Base de datos local en **SQLite** y archivos almacenados en el directorio de datos de la aplicación.
 - **Temas**: Interfaz adaptable con soporte de temas claro y oscuro.
+- **Actualizaciones automáticas**: Comprobación, descarga e instalación de nuevas versiones directamente desde la aplicación.
 
 ---
 
@@ -32,7 +33,7 @@ Sigue tu constancia diaria con el temporizador **Pomodoro**, el mapa de calor an
 
 ## Descarga e instalación
 
-Puedes descargar el instalador más reciente desde la sección de **[Releases](https://github.com/Mattlo9/Librory/releases)**.
+Puedes descargar el instalador más reciente desde la sección de **[Releases](https://github.com/Mattlo9/Librory/releases)**. A partir de `v0.2.1`, Librory incluye un actualizador automático integrado para recibir nuevas versiones sin volver a descargar la aplicación manualmente.
 
 ### Aviso de seguridad del sistema operativo
 Mientras la aplicación no cuente con certificados comerciales de firma digital, tu sistema operativo puede mostrar una advertencia al instalarla por primera vez:

@@ -1,17 +1,21 @@
 import {
   BarChart3,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock,
+  Download,
   Folder,
   Hash,
   Highlighter,
   Inbox,
   Library,
+  Loader2,
   MoreHorizontal,
   NotebookPen,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Star,
   Trash2,
@@ -55,6 +59,7 @@ import {
 import { buildShelfTree } from '@/lib/shelfTree';
 import { cn } from '@/lib/utils';
 import { isSameNavigationSection, useUiStore } from '@/store/uiStore';
+import { useUpdaterStore } from '@/store/updaterStore';
 import type {
   ShelfTreeNode,
   ShelfWithCount,
@@ -550,13 +555,7 @@ export const Sidebar = memo(function Sidebar({
         </SidebarContent>
 
         <SidebarFooter className="border-t border-sidebar-border px-3 py-2.5 group-data-[collapsible=icon]:hidden">
-          <div className="flex items-center justify-between font-mono text-[10px] text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-400/80" />
-              Local-first
-            </span>
-            <span>SQLite FTS5</span>
-          </div>
+          <SidebarUpdateStatus />
         </SidebarFooter>
       </ShadcnSidebar>
 
@@ -614,5 +613,72 @@ export const Sidebar = memo(function Sidebar({
         }}
       />
     </>
+  );
+});
+
+const SidebarUpdateStatus = memo(function SidebarUpdateStatus() {
+  const status = useUpdaterStore((s) => s.status);
+  const currentVersion = useUpdaterStore((s) => s.currentVersion);
+  const availableVersion = useUpdaterStore((s) => s.availableVersion);
+  const downloadProgress = useUpdaterStore((s) => s.downloadProgress);
+  const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
+  const showBanner = useUpdaterStore((s) => s.showBanner);
+
+  const isChecking = status === 'checking';
+  const isDownloading = status === 'downloading' || status === 'ready';
+  const hasUpdate = status === 'available';
+
+  return (
+    <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
+      <span className="flex items-center gap-1.5 truncate">
+        <span
+          aria-hidden="true"
+          className="size-1.5 shrink-0 rounded-full bg-emerald-400/80"
+        />
+        <span>{currentVersion ? `v${currentVersion}` : 'Local-first'}</span>
+      </span>
+
+      {hasUpdate ? (
+        <button
+          type="button"
+          onClick={showBanner}
+          className="inline-flex items-center gap-1 rounded-md border border-accent-brand/30 bg-accent-brand/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-brand transition-colors hover:bg-accent-brand/25"
+        >
+          <Download className="size-2.5" />
+          <span>v{availableVersion}</span>
+        </button>
+      ) : isDownloading ? (
+        <button
+          type="button"
+          onClick={showBanner}
+          className="inline-flex items-center gap-1 text-accent-brand"
+        >
+          <Loader2 className="size-2.5 animate-spin" />
+          <span>
+            {downloadProgress !== null ? `${downloadProgress}%` : 'Bajando'}
+          </span>
+        </button>
+      ) : status === 'up-to-date' ? (
+        <span className="inline-flex items-center gap-1 text-emerald-500">
+          <Check className="size-2.5" />
+          <span>Al día</span>
+        </span>
+      ) : (
+        <button
+          type="button"
+          disabled={isChecking}
+          onClick={() => void checkForUpdates({ silent: false })}
+          title="Buscar actualizaciones"
+          className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-60"
+        >
+          {isChecking ? (
+            <Loader2 className="size-2.5 animate-spin" />
+          ) : (
+            <RefreshCw className="size-2.5" />
+          )}
+          <span>{isChecking ? 'Buscando...' : 'Actualizar'}</span>
+        </button>
+      )}
+    </div>
   );
 });
