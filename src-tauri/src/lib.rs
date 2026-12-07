@@ -45,7 +45,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
                 let approved = window.app_handle().state::<import::ApprovedImportPaths>();
-                approved.approve_paths(paths.clone());
+                approved.approve_dropped_paths(paths.clone());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -104,6 +104,8 @@ pub fn run() {
             db::db_search_highlights_fts,
             db::db_delete_highlight,
             db::db_list_notes_with_items,
+            db::db_count_notes_by_item,
+            db::db_list_notes_by_item,
             db::db_get_note_by_id,
             db::db_search_notes_fts,
             db::db_create_note,

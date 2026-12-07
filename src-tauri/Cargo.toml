@@ -7,7 +7,7 @@ edition = "2021"
 
 [lib]
 name = "librory_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -33,3 +33,5 @@ strip = true
 lto = true
 codegen-units = 1
 overflow-checks = true
+panic = "abort"
+opt-level = "s"

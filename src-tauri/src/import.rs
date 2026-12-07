@@ -5,32 +5,123 @@ use crate::validation::{
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
-const IO_BUFFER_SIZE: usize = 64 * 1024;
+const IO_BUFFER_SIZE: usize = 256 * 1024; // 256 KiB heap buffer
 const MAX_IMPORT_FILE_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
 const MAX_APPROVED_PATHS: usize = 1000;
 
-/// Tracks filesystem paths explicitly selected by the user via native file dialogs or OS drag-and-drop.
+/// Bounded O(1) FIFO set with generation tracking so re-inserting a previously consumed path
+/// is never prematurely evicted by stale queue entries.
 #[derive(Default)]
+struct BoundedPathSet {
+    next_seq: u64,
+    entries: HashMap<PathBuf, u64>,
+    order: VecDeque<(u64, PathBuf)>,
+}
+
+impl BoundedPathSet {
+    fn insert(&mut self, path: PathBuf, cap: usize) {
+        if cap == 0 || self.entries.contains_key(&path) {
+            return;
+        }
+        while self.entries.len() >= cap {
+            let Some((seq, oldest)) = self.order.pop_front() else {
+                break;
+            };
+            if self.entries.get(&oldest).copied() == Some(seq) {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let seq = self.next_seq;
+        self.entries.insert(path.clone(), seq);
+        self.order.push_back((seq, path));
+    }
+
+    fn remove(&mut self, path: &Path) -> bool {
+        if self.entries.remove(path).is_some() {
+            let compact_threshold = self.entries.len().saturating_mul(2).max(64);
+            if self.order.len() > compact_threshold {
+                let entries = &self.entries;
+                self.order
+                    .retain(|(seq, candidate)| entries.get(candidate).copied() == Some(*seq));
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+#[derive(Default)]
+struct ApprovedImportPathsInner {
+    canonical: BoundedPathSet,
+    dropped: BoundedPathSet,
+}
+
+/// Tracks filesystem paths explicitly selected by the user via native file dialogs or OS drag-and-drop.
+#[derive(Default, Clone)]
 pub struct ApprovedImportPaths {
-    paths: Mutex<HashSet<PathBuf>>,
+    inner: Arc<Mutex<ApprovedImportPathsInner>>,
 }
 
 impl ApprovedImportPaths {
-    pub fn approve_paths<I: IntoIterator<Item = PathBuf>>(&self, incoming: I) {
-        let Ok(mut guard) = self.paths.lock() else {
+    /// Non-blocking O(1) path approval for `DragDropEvent::Drop` on the main UI thread.
+    /// Performs only in-memory syntax/extension validation; symlink and canonicalization checks
+    /// run inside `import_book_file`'s `spawn_blocking` worker with zero race conditions.
+    pub fn approve_dropped_paths<I: IntoIterator<Item = PathBuf>>(&self, incoming: I) {
+        let mut accepted = Vec::new();
+        for path in incoming {
+            if reject_unsafe_os_path(&path).is_err() {
+                continue;
+            }
+            if detect_supported_format(&path).is_err() {
+                continue;
+            }
+            accepted.push(path);
+        }
+        if accepted.is_empty() {
+            return;
+        }
+        let Ok(mut guard) = self.inner.lock() else {
             return;
         };
-        if guard.len() > MAX_APPROVED_PATHS {
-            guard.clear();
+        for path in accepted {
+            guard.dropped.insert(path, MAX_APPROVED_PATHS);
         }
+    }
+
+    /// Registers already-validated canonical paths (e.g., resolved inside `pick_importable_files`'s
+    /// `spawn_blocking` task) without holding the mutex during disk syscalls.
+    pub fn approve_canonical_paths<I: IntoIterator<Item = PathBuf>>(&self, incoming: I) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        for canonical in incoming {
+            guard.canonical.insert(canonical, MAX_APPROVED_PATHS);
+        }
+    }
+
+    /// Validates, checks symlinks, and canonicalizes paths outside the mutex before approving.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn approve_paths<I: IntoIterator<Item = PathBuf>>(&self, incoming: I) {
+        let mut canonical_batch = Vec::new();
         for path in incoming {
             if reject_unsafe_os_path(&path).is_err() {
                 continue;
@@ -42,22 +133,56 @@ impl ApprovedImportPaths {
                 continue;
             }
             if let Ok(canonical) = fs::canonicalize(&path) {
-                guard.insert(canonical);
+                canonical_batch.push(canonical);
             }
+        }
+        if !canonical_batch.is_empty() {
+            self.approve_canonical_paths(canonical_batch);
         }
     }
 
-    fn consume_if_approved(&self, path: &Path) -> Result<PathBuf, String> {
-        let canonical = fs::canonicalize(path)
+    fn consume_if_approved(&self, raw_path: &Path) -> Result<PathBuf, String> {
+        let (was_dropped, has_canonical) = {
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| "Error interno al verificar permisos de importación.".to_string())?;
+            let dropped = guard.dropped.remove(raw_path);
+            let canonical_present = !guard.canonical.is_empty();
+            (dropped, canonical_present)
+        };
+
+        if was_dropped {
+            ensure_not_symlink(raw_path)?;
+            let canonical = fs::canonicalize(raw_path)
+                .map_err(|_| "No se pudo acceder al archivo seleccionado.".to_string())?;
+            ensure_not_symlink(&canonical)?;
+            reject_unsafe_os_path(&canonical)?;
+            return Ok(canonical);
+        }
+
+        if !has_canonical {
+            return Err(
+                "Solo se pueden importar archivos seleccionados explícitamente por el usuario."
+                    .to_string(),
+            );
+        }
+
+        ensure_not_symlink(raw_path)?;
+        let canonical = fs::canonicalize(raw_path)
             .map_err(|_| "No se pudo acceder al archivo seleccionado.".to_string())?;
+
         let mut guard = self
-            .paths
+            .inner
             .lock()
             .map_err(|_| "Error interno al verificar permisos de importación.".to_string())?;
-        if guard.remove(&canonical) {
+        if guard.canonical.remove(&canonical) {
             Ok(canonical)
         } else {
-            Err("Solo se pueden importar archivos seleccionados explícitamente por el usuario.".to_string())
+            Err(
+                "Solo se pueden importar archivos seleccionados explícitamente por el usuario."
+                    .to_string(),
+            )
         }
     }
 }
@@ -89,11 +214,12 @@ pub fn detect_supported_format(path: &Path) -> Result<&'static str, String> {
 
 /// Streams a single open file handle into a newly created destination file while validating magic
 /// bytes, enforcing size caps, and computing SHA-256 in one pass (eliminating TOCTOU races).
+/// Returns the open destination file handle so callers can check duplicates before invoking `sync_all()`.
 fn stream_validate_and_hash_to_file(
     source_path: &Path,
     format: &str,
     temp_dest: &Path,
-) -> Result<(String, u64), String> {
+) -> Result<(File, String, u64), String> {
     ensure_not_symlink(source_path)?;
 
     let mut source_file = File::open(source_path)
@@ -118,18 +244,18 @@ fn stream_validate_and_hash_to_file(
         .map_err(|_| "No se pudo crear el archivo destino en la biblioteca local.".to_string())?;
 
     let mut hasher = Sha256::new();
-    let mut buffer = [0u8; IO_BUFFER_SIZE];
+    let mut buffer = vec![0u8; IO_BUFFER_SIZE];
     let mut header_probe = Vec::with_capacity(1024);
     let mut header_checked = false;
     let mut total_size: u64 = 0;
 
     loop {
-        let bytes_read = source_file
-            .read(&mut buffer)
-            .map_err(|_| "Error leyendo el archivo origen.".to_string())?;
-        if bytes_read == 0 {
-            break;
-        }
+        let bytes_read = match source_file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err("Error leyendo el archivo origen.".to_string()),
+        };
 
         total_size = total_size
             .checked_add(bytes_read as u64)
@@ -162,13 +288,8 @@ fn stream_validate_and_hash_to_file(
         check_magic_header(&header_probe, format)?;
     }
 
-    dest_file
-        .sync_all()
-        .map_err(|_| "No se pudo confirmar la escritura del archivo importado.".to_string())?;
-    restrict_file_permissions(temp_dest);
-
     let hash_hex = hex::encode(hasher.finalize());
-    Ok((hash_hex, total_size))
+    Ok((dest_file, hash_hex, total_size))
 }
 
 fn check_magic_header(header: &[u8], format: &str) -> Result<(), String> {
@@ -193,36 +314,40 @@ pub async fn pick_importable_files(
     app: tauri::AppHandle,
     approved: tauri::State<'_, ApprovedImportPaths>,
 ) -> Result<Vec<String>, String> {
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
+    let (resolved, canonical_bufs) = tauri::async_runtime::spawn_blocking(move || {
+        let Some(files) = app
+            .dialog()
             .file()
             .set_title("Importar libros y documentos")
             .add_filter("Documentos (PDF, EPUB)", &["pdf", "epub"])
             .blocking_pick_files()
+        else {
+            return (Vec::new(), Vec::new());
+        };
+
+        let mut resolved = Vec::with_capacity(files.len());
+        let mut canonical_bufs = Vec::with_capacity(files.len());
+        for file_path in files {
+            if let Ok(path_buf) = file_path.into_path() {
+                if reject_unsafe_os_path(&path_buf).is_ok()
+                    && detect_supported_format(&path_buf).is_ok()
+                    && ensure_not_symlink(&path_buf).is_ok()
+                {
+                    if let Ok(canonical) = fs::canonicalize(&path_buf) {
+                        resolved.push(path_buf.to_string_lossy().to_string());
+                        canonical_bufs.push(canonical);
+                    }
+                }
+            }
+        }
+        (resolved, canonical_bufs)
     })
     .await
     .map_err(|_| "No se pudo abrir el selector de archivos.".to_string())?;
 
-    let Some(files) = picked else {
-        return Ok(Vec::new());
-    };
-
-    let mut resolved = Vec::new();
-    let mut approved_bufs = Vec::new();
-    for file_path in files {
-        if let Ok(path_buf) = file_path.into_path() {
-            if reject_unsafe_os_path(&path_buf).is_ok()
-                && detect_supported_format(&path_buf).is_ok()
-                && ensure_not_symlink(&path_buf).is_ok()
-                && fs::canonicalize(&path_buf).is_ok()
-            {
-                resolved.push(path_buf.to_string_lossy().to_string());
-                approved_bufs.push(path_buf);
-            }
-        }
+    if !canonical_bufs.is_empty() {
+        approved.approve_canonical_paths(canonical_bufs);
     }
-
-    approved.approve_paths(approved_bufs);
     Ok(resolved)
 }
 
@@ -230,9 +355,10 @@ pub async fn pick_importable_files(
 pub async fn import_book_file(
     app: tauri::AppHandle,
     approved: tauri::State<'_, ApprovedImportPaths>,
+    db: tauri::State<'_, crate::db::DbState>,
     source_path: String,
     item_id: String,
-    known_hashes: Vec<String>,
+    batch_hashes: Option<Vec<String>>,
 ) -> Result<ImportedFileReport, String> {
     validate_item_id(&item_id)?;
 
@@ -241,10 +367,13 @@ pub async fn import_book_file(
     // Validate supported extension before probing disk to prevent filesystem existence oracles.
     let format = detect_supported_format(&raw_source)?;
 
-    // Require user approval from native picker or OS drag-and-drop event.
-    let canonical_source = approved.consume_if_approved(&raw_source)?;
+    let approved_state = approved.inner().clone();
+    let db_conn = db.conn_arc();
 
     tauri::async_runtime::spawn_blocking(move || {
+        // Require user approval from native picker or OS drag-and-drop event.
+        let canonical_source = approved_state.consume_if_approved(&raw_source)?;
+
         let original_filename = canonical_source
             .file_name()
             .and_then(|value| value.to_str())
@@ -267,19 +396,36 @@ pub async fn import_book_file(
         }
         ensure_not_symlink(&target_path)?;
 
-        let temp_path = books_dir.join(format!(".import_{}_{}.{format}", item_id, uuid::Uuid::new_v4()));
+        let temp_path =
+            books_dir.join(format!(".import_{}_{}.{format}", item_id, uuid::Uuid::new_v4()));
         let stream_result = stream_validate_and_hash_to_file(&canonical_source, format, &temp_path);
 
-        let (file_hash, file_size) = match stream_result {
-            Ok(pair) => pair,
+        let (dest_file, file_hash, file_size) = match stream_result {
+            Ok(triple) => triple,
             Err(err) => {
                 let _ = fs::remove_file(&temp_path);
                 return Err(err);
             }
         };
 
-        let known_set: HashSet<String> = known_hashes.into_iter().collect();
-        if known_set.contains(&file_hash) {
+        let in_batch = batch_hashes
+            .as_ref()
+            .is_some_and(|hashes| hashes.iter().any(|h| h == &file_hash));
+        let is_duplicate = if in_batch {
+            true
+        } else {
+            match crate::db::has_file_hash_arc(&db_conn, &file_hash) {
+                Ok(exists) => exists,
+                Err(err) => {
+                    drop(dest_file);
+                    let _ = fs::remove_file(&temp_path);
+                    return Err(err);
+                }
+            }
+        };
+
+        if is_duplicate {
+            drop(dest_file);
             let _ = fs::remove_file(&temp_path);
             return Ok(ImportedFileReport {
                 status: "duplicate".to_string(),
@@ -292,12 +438,45 @@ pub async fn import_book_file(
             });
         }
 
-        // Publish atomically without overwriting an existing destination file.
-        if let Err(_) = fs::hard_link(&temp_path, &target_path) {
+        // Flush to disk ONLY after confirming the file is not a duplicate.
+        if dest_file.sync_all().is_err() {
+            drop(dest_file);
             let _ = fs::remove_file(&temp_path);
-            return Err("No se pudo finalizar la importación del archivo.".to_string());
+            return Err("No se pudo confirmar la escritura del archivo importado.".to_string());
         }
-        let _ = fs::remove_file(&temp_path);
+        drop(dest_file);
+        restrict_file_permissions(&temp_path);
+
+        // Publish atomically without overwriting an existing destination file.
+        let publish_result = match fs::hard_link(&temp_path, &target_path) {
+            Ok(()) => {
+                if fs::remove_file(&temp_path).is_err() {
+                    let _ = fs::remove_file(&temp_path);
+                }
+                Ok(())
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&temp_path);
+                Err("Ya existe un recurso con el mismo identificador.".to_string())
+            }
+            Err(_) => {
+                // Fallback for filesystems without hard-link support (e.g. exFAT/FAT32):
+                // re-verify target does not exist and is not a symlink before renaming.
+                if let Err(e) = ensure_not_symlink(&target_path) {
+                    let _ = fs::remove_file(&temp_path);
+                    Err(e)
+                } else if target_path.exists() {
+                    let _ = fs::remove_file(&temp_path);
+                    Err("Ya existe un recurso con el mismo identificador.".to_string())
+                } else if fs::rename(&temp_path, &target_path).is_err() {
+                    let _ = fs::remove_file(&temp_path);
+                    Err("No se pudo finalizar la importación del archivo.".to_string())
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        publish_result?;
 
         Ok(ImportedFileReport {
             status: "imported".to_string(),
@@ -340,7 +519,8 @@ mod tests {
 
     #[test]
     fn streams_hashes_and_rejects_spoofed_magic_bytes() {
-        let dir = std::env::temp_dir().join(format!("librory_import_test_{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("librory_import_test_{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
 
         let valid_pdf = dir.join("valid.pdf");
@@ -351,7 +531,10 @@ mod tests {
         fs::write(&valid_pdf, b"%PDF-1.7\nlibrory-local-first").unwrap();
         fs::write(&spoofed_pdf, b"MZ\x90\x00not-a-pdf").unwrap();
 
-        let (hash, size) = stream_validate_and_hash_to_file(&valid_pdf, "pdf", &dest_ok).unwrap();
+        let (dest_file, hash, size) =
+            stream_validate_and_hash_to_file(&valid_pdf, "pdf", &dest_ok).unwrap();
+        dest_file.sync_all().unwrap();
+        drop(dest_file);
         assert_eq!(size, 28);
         assert_eq!(hash.len(), 64);
         assert_eq!(fs::read(&dest_ok).unwrap(), b"%PDF-1.7\nlibrory-local-first");
@@ -364,7 +547,8 @@ mod tests {
 
     #[test]
     fn enforces_approved_import_allowlist() {
-        let dir = std::env::temp_dir().join(format!("librory_allowlist_test_{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("librory_allowlist_test_{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("doc.pdf");
         fs::write(&file, b"%PDF-1.4\n").unwrap();
@@ -379,6 +563,30 @@ mod tests {
         // Single-use consumption prevents replay
         assert!(state.consume_if_approved(&file).is_err());
 
+        // Non-blocking drag-and-drop approval flow also enforces single-use consumption
+        state.approve_dropped_paths([file.clone()]);
+        assert!(state.consume_if_approved(&file).is_ok());
+        assert!(state.consume_if_approved(&file).is_err());
+
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bounded_path_set_evicts_fifo_without_wiping_recent_entries() {
+        let mut set = BoundedPathSet::default();
+        set.insert(PathBuf::from("a.pdf"), 3);
+        set.insert(PathBuf::from("b.pdf"), 3);
+        set.insert(PathBuf::from("c.pdf"), 3);
+        // Remove and re-insert "a.pdf" so it moves to the newest position
+        assert!(set.remove(Path::new("a.pdf")));
+        set.insert(PathBuf::from("a.pdf"), 3);
+        // Inserting "d.pdf" must evict "b.pdf" (oldest live entry), NOT "a.pdf"
+        set.insert(PathBuf::from("d.pdf"), 3);
+        assert_eq!(set.len(), 3);
+        assert!(!set.remove(Path::new("b.pdf")));
+        assert!(set.remove(Path::new("a.pdf")));
+        assert!(set.remove(Path::new("c.pdf")));
+        assert!(set.remove(Path::new("d.pdf")));
+        assert!(set.is_empty());
     }
 }
