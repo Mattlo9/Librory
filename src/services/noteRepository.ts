@@ -35,6 +35,14 @@ export async function listNotesWithItems(): Promise<NoteWithItem[]> {
   return invokeDb<NoteWithItem[]>('db_list_notes_with_items');
 }
 
+export async function countNotesByItem(itemId: string): Promise<number> {
+  return invokeDb<number>('db_count_notes_by_item', { itemId });
+}
+
+export async function listNotesByItem(itemId: string): Promise<NoteWithItem[]> {
+  return invokeDb<NoteWithItem[]>('db_list_notes_by_item', { itemId });
+}
+
 export async function getNoteById(id: string): Promise<NoteWithItem | null> {
   return invokeDb<NoteWithItem | null>('db_get_note_by_id', { id });
 }

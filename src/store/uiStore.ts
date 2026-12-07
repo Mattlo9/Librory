@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { createDedupLocalStorage } from '@/store/persistStorage';
 import type {
   CoverFitMode,
   ItemStatus,
@@ -189,19 +190,19 @@ export const useUiStore = create<UiState>()(
           lastSelectedItemId: null,
         }),
 
-      setCoverSize: (coverSize) =>
-        set((state) => ({
-          coverSize: Number.isFinite(coverSize)
-            ? Math.min(240, Math.max(110, Math.round(coverSize)))
-            : state.coverSize,
-        })),
+      setCoverSize: (coverSize) => {
+        if (!Number.isFinite(coverSize)) return;
+        const next = Math.min(240, Math.max(110, Math.round(coverSize)));
+        if (next === get().coverSize) return;
+        set({ coverSize: next });
+      },
 
-      setListCoverSize: (listCoverSize) =>
-        set((state) => ({
-          listCoverSize: Number.isFinite(listCoverSize)
-            ? Math.min(104, Math.max(36, Math.round(listCoverSize)))
-            : state.listCoverSize,
-        })),
+      setListCoverSize: (listCoverSize) => {
+        if (!Number.isFinite(listCoverSize)) return;
+        const next = Math.min(104, Math.max(36, Math.round(listCoverSize)));
+        if (next === get().listCoverSize) return;
+        set({ listCoverSize: next });
+      },
 
       setCoverFit: (coverFit) => set({ coverFit }),
 
@@ -223,13 +224,16 @@ export const useUiStore = create<UiState>()(
           },
         })),
 
-      setShelfExpanded: (id, open) =>
-        set((state) => ({
+      setShelfExpanded: (id, open) => {
+        const state = get();
+        if ((state.expandedShelfIds[id] ?? true) === open) return;
+        set({
           expandedShelfIds: {
             ...state.expandedShelfIds,
             [id]: open,
           },
-        })),
+        });
+      },
 
       toggleTagsExpanded: () =>
         set((state) => ({ tagsExpanded: !state.tagsExpanded })),
@@ -327,6 +331,7 @@ export const useUiStore = create<UiState>()(
     {
       name: 'librory-ui-v1',
       version: 1,
+      storage: createDedupLocalStorage(),
       partialize: (state) => ({
         coverSize: state.coverSize,
         listCoverSize: state.listCoverSize,

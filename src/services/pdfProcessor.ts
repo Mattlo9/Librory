@@ -13,6 +13,34 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 const MAX_PDF_IMAGE_PIXELS = 16_777_216; // 16 megapixels per embedded PDF image
 const PDF_COVER_RENDER_TIMEOUT_MS = 10_000;
 
+export interface ExtractPdfOptions {
+  /** Optional reusable PDFWorker instance for amortizing worker startup across batch imports. */
+  worker?: pdfjsLib.PDFWorker;
+  /** When true, passes `pdfBytes` directly without cloning (caller must not reuse the buffer). */
+  transferData?: boolean;
+}
+
+/**
+ * Creates a reusable PDF.js worker for batch PDF metadata & cover extraction.
+ */
+export function createPdfWorker(): pdfjsLib.PDFWorker {
+  return new pdfjsLib.PDFWorker();
+}
+
+/**
+ * Safely destroys a PDF.js worker created by `createPdfWorker()`.
+ */
+export function destroyPdfWorker(
+  worker: pdfjsLib.PDFWorker | null | undefined,
+): void {
+  if (!worker) return;
+  try {
+    worker.destroy();
+  } catch {
+    // Ignore worker teardown errors.
+  }
+}
+
 function cleanPdfMetaString(
   raw: unknown,
   maxLength: number,
@@ -41,7 +69,9 @@ function cleanPdfMetaString(
 
 function readInfoField(info: unknown, key: string): unknown {
   if (typeof info !== 'object' || info === null) return undefined;
-  return Object.hasOwn(info, key) ? (info as Record<string, unknown>)[key] : undefined;
+  return Object.hasOwn(info, key)
+    ? (info as Record<string, unknown>)[key]
+    : undefined;
 }
 
 function hasMeaningfulVisualContent(canvas: HTMLCanvasElement): boolean {
@@ -87,9 +117,11 @@ function hasMeaningfulVisualContent(canvas: HTMLCanvasElement): boolean {
  */
 export async function extractPdfMetadataAndCover(
   pdfBytes: Uint8Array,
+  options?: ExtractPdfOptions,
 ): Promise<ExtractedDocumentMeta> {
   const loadingTask = pdfjsLib.getDocument({
-    data: pdfBytes.slice(),
+    data: options?.transferData ? pdfBytes : pdfBytes.slice(),
+    ...(options?.worker ? { worker: options.worker } : {}),
     maxImageSize: MAX_PDF_IMAGE_PIXELS,
     disableFontFace: true,
     enableXfa: false,
@@ -140,7 +172,7 @@ export async function extractPdfMetadataAndCover(
             Math.min(COVER_MAX_HEIGHT, Math.round(viewport.height)),
           );
 
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
           if (ctx) {
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -153,6 +185,7 @@ export async function extractPdfMetadataAndCover(
               renderTask.promise,
               new Promise<never>((_, reject) => {
                 timeoutId = window.setTimeout(() => {
+                  renderTask.promise.catch(() => {});
                   renderTask.cancel();
                   reject(new Error('Tiempo agotado renderizando portada PDF.'));
                 }, PDF_COVER_RENDER_TIMEOUT_MS);
@@ -178,10 +211,16 @@ export async function extractPdfMetadataAndCover(
       coverWebpBytes,
     };
   } finally {
-    page?.cleanup();
+    try {
+      page?.cleanup();
+    } catch {
+      // Ignore page cleanup errors.
+    }
     canvas.width = 0;
     canvas.height = 0;
-    await pdf?.cleanup();
-    await loadingTask.destroy();
+    if (pdf) {
+      await pdf.cleanup().catch(() => {});
+    }
+    await loadingTask.destroy().catch(() => {});
   }
 }

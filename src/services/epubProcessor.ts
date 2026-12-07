@@ -12,6 +12,10 @@ import type { ExtractedDocumentMeta } from '@/types/domain';
 const MAX_META_XML_BYTES = 4 * 1024 * 1024; // 4 MiB for container.xml / OPF
 const MAX_COVER_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MiB compressed cover cap
 const MAX_COVER_PIXELS = 25_000_000; // 25 megapixels max decoded bitmap
+const MAX_EAGER_COVER_CANDIDATES = 3;
+
+const EAGER_COVER_IMAGE_RE =
+  /(?:^|\/)[^/]*cover[^/]*\.(?:jpe?g|png|webp|gif|avif|bmp)$/i;
 
 function resolveOpfHref(opfPath: string, href: string): string {
   let cleanHref = (href.split('#')[0] ?? href).split('?')[0] ?? href;
@@ -106,7 +110,7 @@ async function encodeImageBytesToWebp(imageBytes: Uint8Array): Promise<Uint8Arra
     return null;
   }
 
-  const blob = new Blob([imageBytes.slice()]);
+  const blob = new Blob([imageBytes as Uint8Array<ArrayBuffer>]);
   let bitmap: ImageBitmap | null = null;
   let canvas: HTMLCanvasElement | null = null;
 
@@ -157,19 +161,45 @@ async function encodeImageBytesToWebp(imageBytes: Uint8Array): Promise<Uint8Arra
 
 /**
  * Extracts EPUB OPF metadata (dc:title, dc:creator) and cover image resized to WebP
- * using targeted zip extraction with strict zip-bomb and pixel-bomb bounds.
+ * using a single targeted zip scan in the common case, with strict zip-bomb and pixel-bomb bounds.
  */
 export async function extractEpubMetadataAndCover(
   epubBytes: Uint8Array,
 ): Promise<ExtractedDocumentMeta> {
   const containerKey = normalizeZipLookupKey('META-INF/container.xml');
-  const pass1 = safeUnzipEpub(epubBytes, {
-    onlyNormalizedPaths: new Set([containerKey]),
-    maxEntryBytes: MAX_META_XML_BYTES,
-    maxTotalUncompressedBytes: MAX_META_XML_BYTES,
+
+  let eagerCoverCount = 0;
+  let eagerCoverBytes = 0;
+
+  const extracted = safeUnzipEpub(epubBytes, {
+    maxEntryBytes: MAX_COVER_IMAGE_BYTES,
+    maxTotalUncompressedBytes: MAX_META_XML_BYTES * 2 + MAX_COVER_IMAGE_BYTES,
+    filterNormalizedPath(norm, file) {
+      if (norm === containerKey || norm.endsWith('.opf')) {
+        return true;
+      }
+      if (
+        eagerCoverCount < MAX_EAGER_COVER_CANDIDATES &&
+        EAGER_COVER_IMAGE_RE.test(norm)
+      ) {
+        const size = Number(file.originalSize);
+        if (
+          Number.isFinite(size) &&
+          size >= 0 &&
+          size <= MAX_COVER_IMAGE_BYTES &&
+          eagerCoverBytes + size <= MAX_COVER_IMAGE_BYTES
+        ) {
+          eagerCoverCount += 1;
+          eagerCoverBytes += size;
+          return true;
+        }
+      }
+      return false;
+    },
   });
-  const containerBytes = pass1.get(containerKey);
-  if (!containerBytes) {
+
+  const containerBytes = extracted.get(containerKey);
+  if (!containerBytes || containerBytes.byteLength > MAX_META_XML_BYTES) {
     return { title: null, author: null, pageCount: 0, coverWebpBytes: null };
   }
 
@@ -187,13 +217,16 @@ export async function extractEpubMetadataAndCover(
   }
 
   const opfKey = normalizeZipLookupKey(opfPath);
-  const pass2 = safeUnzipEpub(epubBytes, {
-    onlyNormalizedPaths: new Set([opfKey]),
-    maxEntryBytes: MAX_META_XML_BYTES,
-    maxTotalUncompressedBytes: MAX_META_XML_BYTES,
-  });
-  const opfBytes = pass2.get(opfKey);
+  let opfBytes = extracted.get(opfKey);
   if (!opfBytes) {
+    const opfFallback = safeUnzipEpub(epubBytes, {
+      onlyNormalizedPaths: new Set([opfKey]),
+      maxEntryBytes: MAX_META_XML_BYTES,
+      maxTotalUncompressedBytes: MAX_META_XML_BYTES,
+    });
+    opfBytes = opfFallback.get(opfKey);
+  }
+  if (!opfBytes || opfBytes.byteLength > MAX_META_XML_BYTES) {
     return { title: null, author: null, pageCount: 0, coverWebpBytes: null };
   }
 
@@ -216,12 +249,15 @@ export async function extractEpubMetadataAndCover(
   if (coverInfo && !isSvgPathOrMime(coverInfo.href, coverInfo.mediaType)) {
     const resolvedCoverPath = resolveOpfHref(opfPath, coverInfo.href);
     const coverKey = normalizeZipLookupKey(resolvedCoverPath);
-    const pass3 = safeUnzipEpub(epubBytes, {
-      onlyNormalizedPaths: new Set([coverKey]),
-      maxEntryBytes: MAX_COVER_IMAGE_BYTES,
-      maxTotalUncompressedBytes: MAX_COVER_IMAGE_BYTES,
-    });
-    const coverEntry = pass3.get(coverKey);
+    let coverEntry = extracted.get(coverKey);
+    if (!coverEntry) {
+      const coverFallback = safeUnzipEpub(epubBytes, {
+        onlyNormalizedPaths: new Set([coverKey]),
+        maxEntryBytes: MAX_COVER_IMAGE_BYTES,
+        maxTotalUncompressedBytes: MAX_COVER_IMAGE_BYTES,
+      });
+      coverEntry = coverFallback.get(coverKey);
+    }
     if (coverEntry) {
       coverWebpBytes = await encodeImageBytesToWebp(coverEntry);
     }

@@ -350,13 +350,6 @@ export interface ReadingStatsSnapshot {
     totalCount: number;
     finishedCount: number;
   }>;
-  monthlyActivity: Array<{
-    monthKey: string;
-    label: string;
-    addedCount: number;
-    finishedCount: number;
-    highlightsCount: number;
-  }>;
 }
 
 export interface StudySession {

@@ -5,7 +5,6 @@ import {
   pickImportableFiles,
   subscribeToFileDrops,
 } from '@/services/fileService';
-import { importLocalFiles } from '@/services/importService';
 import type { ImportBatchProgress, ImportBatchSummary } from '@/types/domain';
 
 const IDLE_PROGRESS: ImportBatchProgress = {
@@ -40,13 +39,32 @@ export function useImportBooks(enabled: boolean) {
       });
 
       try {
+        const { importLocalFiles } = await import('@/services/importService');
         const result = await importLocalFiles(paths, (nextProgress) => {
           setProgress(nextProgress);
         });
         setSummary(result);
 
         if (result.imported.length > 0) {
-          void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+          void Promise.all([
+            queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
+            queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
+            queryClient.invalidateQueries({
+              queryKey: libraryKeys.typeCountsRoot,
+            }),
+            queryClient.invalidateQueries({
+              queryKey: libraryKeys.statusCountsRoot,
+            }),
+            queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
+            queryClient.invalidateQueries({
+              queryKey: libraryKeys.activityStatsRoot,
+            }),
+            queryClient.invalidateQueries({
+              queryKey: libraryKeys.pomodoroBookOptions,
+            }),
+            queryClient.invalidateQueries({ queryKey: libraryKeys.shelves }),
+            queryClient.invalidateQueries({ queryKey: libraryKeys.hasSample }),
+          ]);
         }
       } finally {
         isRunningRef.current = false;
@@ -91,13 +109,15 @@ export function useImportBooks(enabled: boolean) {
         setDraggedCount(0);
         void importPaths(paths);
       },
-    }).then((cleanup) => {
-      if (disposed) {
-        cleanup();
-      } else {
-        unlisten = cleanup;
-      }
-    });
+    })
+      .then((cleanup) => {
+        if (disposed) {
+          cleanup();
+        } else {
+          unlisten = cleanup;
+        }
+      })
+      .catch(() => {});
 
     return () => {
       disposed = true;

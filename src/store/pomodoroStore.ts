@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { formatLocalDateKey } from '@/services/studySessionRepository';
+import { createDedupLocalStorage } from '@/store/persistStorage';
 import type { CreateStudySessionInput, PomodoroPhase } from '@/types/domain';
 
 export type PomodoroStatus = 'idle' | 'running' | 'paused';
@@ -231,18 +232,21 @@ export const usePomodoroStore = create<PomodoroState>()(
         if (state.status !== 'running') return;
 
         const nowMs = Date.now();
-        const segmentElapsed =
-          state.segmentStartedMs !== null
-            ? Math.max(0, Math.floor((nowMs - state.segmentStartedMs) / 1000))
-            : 0;
-        const nextAccumulated = Math.min(
-          state.plannedSeconds,
-          state.accumulatedSeconds + segmentElapsed,
+        const maxRemaining = Math.max(
+          1,
+          state.plannedSeconds - state.accumulatedSeconds,
         );
         const nextRemaining =
           state.targetEndMs !== null
-            ? Math.max(1, Math.ceil((state.targetEndMs - nowMs) / 1000))
-            : state.remainingSeconds;
+            ? Math.min(
+                maxRemaining,
+                Math.max(1, Math.round((state.targetEndMs - nowMs) / 1000)),
+              )
+            : Math.min(maxRemaining, Math.max(1, state.remainingSeconds));
+        const nextAccumulated = Math.min(
+          state.plannedSeconds,
+          Math.max(state.accumulatedSeconds, state.plannedSeconds - nextRemaining),
+        );
 
         set({
           status: 'paused',
@@ -629,6 +633,7 @@ export const usePomodoroStore = create<PomodoroState>()(
     {
       name: 'librory-pomodoro-v1',
       version: 1,
+      storage: createDedupLocalStorage(),
       partialize: (state) => ({
         focusMinutes: state.focusMinutes,
         shortBreakMinutes: state.shortBreakMinutes,

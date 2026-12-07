@@ -1,5 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useMemo } from 'react';
+import { bumpCoverNonce } from '@/features/library/hooks/useAssetUrl';
+import { collectDescendantShelfIds } from '@/lib/shelfTree';
+import { sanitizeFtsQuery } from '@/lib/text';
 import {
   bulkUpdateItemsStatus,
   createItem,
@@ -24,18 +32,9 @@ import {
   updateHighlight,
 } from '@/services/highlightRepository';
 import {
-  bulkDeleteItemsAndFiles,
-  clearItemCover,
-  deleteItemAndFiles,
-  openBookExternally,
-  regenerateItemCover,
-  revealBookInExplorer,
-} from '@/services/importService';
-import {
   bulkAssignItemsToShelf,
   bulkRemoveItemsFromShelf,
 } from '@/services/shelfRepository';
-import { collectDescendantShelfIds } from '@/lib/shelfTree';
 import { getNavigationSectionKey } from '@/store/uiStore';
 import type {
   ActivityRange,
@@ -44,6 +43,8 @@ import type {
   ItemFilter,
   ItemStatus,
   ItemType,
+  LibraryItem,
+  LibraryItemWithRelations,
   NavigationSection,
   SaveReadingProgressInput,
   ShelfWithCount,
@@ -85,6 +86,11 @@ export const libraryKeys = {
   searchHighlightsFts: (query: string) =>
     ['library', 'search-highlights-fts', query] as const,
   notes: ['library', 'notes'] as const,
+  itemNotesRoot: ['library', 'item-notes'] as const,
+  itemNotes: (itemId: string) => ['library', 'item-notes', itemId] as const,
+  itemNotesCountRoot: ['library', 'item-notes-count'] as const,
+  itemNotesCount: (itemId: string) =>
+    ['library', 'item-notes-count', itemId] as const,
   searchNotesFtsRoot: ['library', 'search-notes-fts'] as const,
   searchNotesFts: (query: string) =>
     ['library', 'search-notes-fts', query] as const,
@@ -100,6 +106,63 @@ export const libraryKeys = {
   pomodoroBookOptions: ['library', 'pomodoro-books'] as const,
   hasSample: ['library', 'has-sample'] as const,
 };
+
+function findCachedItemById(
+  queryClient: ReturnType<typeof useQueryClient>,
+  id: string,
+): LibraryItemWithRelations | undefined {
+  const detail = queryClient.getQueryData<LibraryItemWithRelations | null>(
+    libraryKeys.itemDetail(id),
+  );
+  if (detail) return detail;
+
+  const lists = queryClient.getQueriesData<LibraryItemWithRelations[]>({
+    queryKey: libraryKeys.itemsRoot,
+  });
+  for (const [, list] of lists) {
+    const found = list?.find((entry) => entry.id === id);
+    if (found) return found;
+  }
+
+  return undefined;
+}
+
+function patchItemInCaches(
+  queryClient: ReturnType<typeof useQueryClient>,
+  updated: LibraryItem,
+): void {
+  queryClient.setQueryData<LibraryItemWithRelations | null>(
+    libraryKeys.itemDetail(updated.id),
+    (prev) =>
+      prev
+        ? {
+            ...prev,
+            ...updated,
+            shelf_ids: prev.shelf_ids,
+            tag_ids: prev.tag_ids,
+          }
+        : prev,
+  );
+
+  queryClient.setQueriesData<LibraryItemWithRelations[]>(
+    { queryKey: libraryKeys.itemsRoot },
+    (prev) => {
+      if (!prev) return prev;
+      let changed = false;
+      const next = prev.map((entry) => {
+        if (entry.id !== updated.id) return entry;
+        changed = true;
+        return {
+          ...entry,
+          ...updated,
+          shelf_ids: entry.shelf_ids,
+          tag_ids: entry.tag_ids,
+        };
+      });
+      return changed ? next : prev;
+    },
+  );
+}
 
 export function useIsTauriRuntime(): boolean {
   return isTauriRuntime();
@@ -149,12 +212,12 @@ export function buildSectionFilter(
   return base;
 }
 
-export function useNavigationCounts() {
+export function useNavigationCounts(enabled = true) {
   const tauriActive = isTauriRuntime();
   return useQuery({
     queryKey: libraryKeys.navCounts,
     queryFn: getNavigationCounts,
-    enabled: tauriActive,
+    enabled: tauriActive && enabled,
   });
 }
 
@@ -162,6 +225,7 @@ export function useTypeCounts(
   section: NavigationSection,
   shelves: ShelfWithCount[],
   statusFilter: ItemStatus | 'all',
+  enabled = true,
 ) {
   const tauriActive = isTauriRuntime();
   const sectionKey = getNavigationSectionKey(section);
@@ -179,9 +243,11 @@ export function useTypeCounts(
     queryFn: () => getItemCountsByType(baseFilter),
     enabled:
       tauriActive &&
+      enabled &&
       section !== 'highlights' &&
       section !== 'notes' &&
       section !== 'stats',
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -189,6 +255,7 @@ export function useStatusCounts(
   section: NavigationSection,
   shelves: ShelfWithCount[],
   typeFilter: ItemType | 'all',
+  enabled = true,
 ) {
   const tauriActive = isTauriRuntime();
   const sectionKey = getNavigationSectionKey(section);
@@ -206,10 +273,12 @@ export function useStatusCounts(
     queryFn: () => getItemCountsByStatus(baseFilter),
     enabled:
       tauriActive &&
+      enabled &&
       section !== 'highlights' &&
       section !== 'notes' &&
       section !== 'stats' &&
       section !== 'inbox',
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -219,6 +288,7 @@ export function useLibraryItems(
   typeFilter: ItemType | 'all',
   statusFilter: ItemStatus | 'all',
   sortBy: SortOption,
+  enabled = true,
 ) {
   const tauriActive = isTauriRuntime();
   const sectionKey = getNavigationSectionKey(section);
@@ -235,29 +305,35 @@ export function useLibraryItems(
     queryFn: () => listItemsWithRelations(filter),
     enabled:
       tauriActive &&
+      enabled &&
       section !== 'highlights' &&
       section !== 'notes' &&
       section !== 'stats',
+    placeholderData: keepPreviousData,
   });
 }
 
 export function useItemDetail(id: string | null) {
   const tauriActive = isTauriRuntime();
+  const queryClient = useQueryClient();
+
   return useQuery({
     queryKey: libraryKeys.itemDetail(id ?? ''),
     queryFn: () => (id ? getItemWithRelationsById(id) : Promise.resolve(null)),
     enabled: Boolean(tauriActive && id),
+    placeholderData: () => (id ? findCachedItemById(queryClient, id) : undefined),
   });
 }
 
 export function useSearchItemsFts(query: string, enabled: boolean) {
   const tauriActive = isTauriRuntime();
-  const trimmed = query.trim();
+  const normalized = sanitizeFtsQuery(query);
 
   return useQuery({
-    queryKey: libraryKeys.searchFts(trimmed),
-    queryFn: () => searchItemsFts(trimmed, 25),
-    enabled: tauriActive && enabled && trimmed.length > 0,
+    queryKey: libraryKeys.searchFts(normalized),
+    queryFn: () => searchItemsFts(query, 25),
+    enabled: tauriActive && enabled && normalized.length > 0,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -281,21 +357,22 @@ export function useItemHighlights(itemId: string | null) {
 
 export function useSearchHighlightsFts(query: string, enabled: boolean) {
   const tauriActive = isTauriRuntime();
-  const trimmed = query.trim();
+  const normalized = sanitizeFtsQuery(query);
 
   return useQuery({
-    queryKey: libraryKeys.searchHighlightsFts(trimmed),
-    queryFn: () => searchHighlightsFts(trimmed, 50),
-    enabled: tauriActive && enabled && trimmed.length > 0,
+    queryKey: libraryKeys.searchHighlightsFts(normalized),
+    queryFn: () => searchHighlightsFts(query, 50),
+    enabled: tauriActive && enabled && normalized.length > 0,
+    placeholderData: keepPreviousData,
   });
 }
 
-export function useHasSampleItems() {
+export function useHasSampleItems(enabled = true) {
   const tauriActive = isTauriRuntime();
   return useQuery({
     queryKey: libraryKeys.hasSample,
     queryFn: hasSampleItems,
-    enabled: tauriActive,
+    enabled: tauriActive && enabled,
   });
 }
 
@@ -304,7 +381,19 @@ export function useCreateItem() {
   return useMutation({
     mutationFn: (input: CreateItemInput) => createItem(input),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.statusCountsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.activityStatsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.pomodoroBookOptions }),
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.searchFtsRoot,
+          refetchType: 'active',
+        }),
+      ]);
     },
   });
 }
@@ -314,23 +403,105 @@ export function useUpdateItem() {
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: UpdateItemInput }) =>
       updateItem(id, patch),
-    onSuccess: (_data, variables) => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.statusCountsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
-        queryClient.invalidateQueries({
-          queryKey: libraryKeys.itemDetail(variables.id),
-        }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.searchFtsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.highlights }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.notes }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.activityStatsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.studyStatsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.pomodoroBookOptions }),
-      ]);
+    onSuccess: (updated, variables) => {
+      if (updated) {
+        patchItemInCaches(queryClient, updated);
+      }
+
+      const patch = variables.patch;
+      const hasTitleOrAuthor =
+        patch.title !== undefined || patch.author !== undefined;
+      const hasType = patch.type !== undefined;
+      const hasStatus = patch.status !== undefined;
+      const hasFavorite = patch.is_favorite !== undefined;
+      const hasNotes = patch.notes !== undefined;
+      const hasPages =
+        patch.page_count !== undefined || patch.current_page !== undefined;
+      const hasLastOpened = patch.last_opened_at !== undefined;
+      const hasCover = patch.cover_path !== undefined;
+
+      const invalidations: Array<Promise<void>> = [];
+
+      if (
+        hasTitleOrAuthor ||
+        hasType ||
+        hasStatus ||
+        hasFavorite ||
+        hasLastOpened
+      ) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
+        );
+      }
+      if (hasType || hasStatus || hasFavorite || hasLastOpened) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
+          queryClient.invalidateQueries({ queryKey: libraryKeys.statusCountsRoot }),
+        );
+      }
+      if (hasStatus || hasFavorite || hasLastOpened) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
+        );
+      }
+      if (hasTitleOrAuthor || hasNotes) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.searchFtsRoot,
+            refetchType: 'active',
+          }),
+        );
+      }
+      if (hasTitleOrAuthor || hasType) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: libraryKeys.highlights }),
+        );
+      }
+      if (hasTitleOrAuthor) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: libraryKeys.notes }),
+          queryClient.invalidateQueries({ queryKey: libraryKeys.itemNotesRoot }),
+          queryClient.invalidateQueries({ queryKey: libraryKeys.studyStatsRoot }),
+        );
+      }
+      if (hasTitleOrAuthor || hasStatus) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.pomodoroBookOptions,
+          }),
+        );
+      }
+      if (hasStatus) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.activityStatsRoot,
+          }),
+        );
+      }
+      if (
+        hasTitleOrAuthor ||
+        hasType ||
+        hasStatus ||
+        hasPages ||
+        hasLastOpened ||
+        hasCover
+      ) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
+        );
+      }
+
+      if (!updated) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.itemDetail(variables.id),
+          }),
+        );
+      }
+
+      if (invalidations.length > 0) {
+        void Promise.all(invalidations);
+      }
     },
   });
 }
@@ -338,7 +509,10 @@ export function useUpdateItem() {
 export function useDeleteItem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => deleteItemAndFiles(id),
+    mutationFn: async (id: string) => {
+      const { deleteItemAndFiles } = await import('@/services/importService');
+      return deleteItemAndFiles(id);
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     },
@@ -351,7 +525,16 @@ export function useBulkUpdateItemsStatus() {
     mutationFn: ({ ids, status }: { ids: string[]; status: ItemStatus }) =>
       bulkUpdateItemsStatus(ids, status),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.itemDetailRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.statusCountsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.activityStatsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.pomodoroBookOptions }),
+      ]);
     },
   });
 }
@@ -362,7 +545,14 @@ export function useBulkAssignItemsToShelf() {
     mutationFn: ({ itemIds, shelfId }: { itemIds: string[]; shelfId: string }) =>
       bulkAssignItemsToShelf(itemIds, shelfId),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.itemDetailRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.shelves }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.statusCountsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
+      ]);
     },
   });
 }
@@ -373,7 +563,14 @@ export function useBulkRemoveItemsFromShelf() {
     mutationFn: ({ itemIds, shelfId }: { itemIds: string[]; shelfId: string }) =>
       bulkRemoveItemsFromShelf(itemIds, shelfId),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.itemDetailRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.shelves }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.statusCountsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
+      ]);
     },
   });
 }
@@ -381,7 +578,10 @@ export function useBulkRemoveItemsFromShelf() {
 export function useBulkDeleteItems() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (ids: string[]) => bulkDeleteItemsAndFiles(ids),
+    mutationFn: async (ids: string[]) => {
+      const { bulkDeleteItemsAndFiles } = await import('@/services/importService');
+      return bulkDeleteItemsAndFiles(ids);
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     },
@@ -393,16 +593,62 @@ export function useToggleItemFavorite() {
   return useMutation({
     mutationFn: ({ id, isFavorite }: { id: string; isFavorite: boolean }) =>
       updateItem(id, { is_favorite: isFavorite ? 1 : 0 }),
-    onSuccess: (_data, variables) => {
+    onMutate: async ({ id, isFavorite }) => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: libraryKeys.itemsRoot }),
+        queryClient.cancelQueries({ queryKey: libraryKeys.itemDetail(id) }),
+      ]);
+
+      const previousLists = queryClient.getQueriesData<LibraryItemWithRelations[]>(
+        { queryKey: libraryKeys.itemsRoot },
+      );
+      const previousDetail = queryClient.getQueryData<
+        LibraryItemWithRelations | null
+      >(libraryKeys.itemDetail(id));
+
+      const nextFavorite = isFavorite ? 1 : 0;
+
+      queryClient.setQueryData<LibraryItemWithRelations | null>(
+        libraryKeys.itemDetail(id),
+        (prev) => (prev ? { ...prev, is_favorite: nextFavorite } : prev),
+      );
+      queryClient.setQueriesData<LibraryItemWithRelations[]>(
+        { queryKey: libraryKeys.itemsRoot },
+        (prev) => {
+          if (!prev) return prev;
+          let changed = false;
+          const next = prev.map((entry) => {
+            if (entry.id !== id) return entry;
+            changed = true;
+            return { ...entry, is_favorite: nextFavorite };
+          });
+          return changed ? next : prev;
+        },
+      );
+
+      return { previousLists, previousDetail };
+    },
+    onError: (_error, variables, context) => {
+      if (!context) return;
+      for (const [queryKey, data] of context.previousLists) {
+        queryClient.setQueryData(queryKey, data);
+      }
+      if (context.previousDetail !== undefined) {
+        queryClient.setQueryData(
+          libraryKeys.itemDetail(variables.id),
+          context.previousDetail,
+        );
+      }
+    },
+    onSuccess: (updated) => {
+      if (updated) {
+        patchItemInCaches(queryClient, updated);
+      }
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.statusCountsRoot }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
-        queryClient.invalidateQueries({
-          queryKey: libraryKeys.itemDetail(variables.id),
-        }),
       ]);
     },
   });
@@ -411,13 +657,26 @@ export function useToggleItemFavorite() {
 export function useRegenerateItemCover() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (item: Parameters<typeof regenerateItemCover>[0]) =>
-      regenerateItemCover(item),
-    onSuccess: (_data, item) => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemDetail(item.id) }),
-      ]);
+    mutationFn: async (item: LibraryItem) => {
+      const { regenerateItemCover } = await import('@/services/importService');
+      return regenerateItemCover(item);
+    },
+    onSuccess: (updated, item) => {
+      bumpCoverNonce(updated?.cover_path ?? item.cover_path);
+      if (updated) {
+        patchItemInCaches(queryClient, updated);
+        void queryClient.invalidateQueries({
+          queryKey: libraryKeys.stats,
+          refetchType: 'none',
+        });
+      } else {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.itemDetail(item.id),
+          }),
+        ]);
+      }
     },
   });
 }
@@ -425,13 +684,26 @@ export function useRegenerateItemCover() {
 export function useClearItemCover() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (item: Parameters<typeof clearItemCover>[0]) =>
-      clearItemCover(item),
-    onSuccess: (_data, item) => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemDetail(item.id) }),
-      ]);
+    mutationFn: async (item: LibraryItem) => {
+      const { clearItemCover } = await import('@/services/importService');
+      return clearItemCover(item);
+    },
+    onSuccess: (updated, item) => {
+      bumpCoverNonce(item.cover_path);
+      if (updated) {
+        patchItemInCaches(queryClient, updated);
+        void queryClient.invalidateQueries({
+          queryKey: libraryKeys.stats,
+          refetchType: 'none',
+        });
+      } else {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.itemDetail(item.id),
+          }),
+        ]);
+      }
     },
   });
 }
@@ -439,13 +711,17 @@ export function useClearItemCover() {
 export function useOpenBookExternally() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (item: Parameters<typeof openBookExternally>[0]) =>
-      openBookExternally(item),
+    mutationFn: async (item: LibraryItem) => {
+      const { openBookExternally } = await import('@/services/importService');
+      return openBookExternally(item);
+    },
     onSuccess: (_data, item) => {
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemDetail(item.id) }),
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.itemDetail(item.id),
+        }),
       ]);
     },
   });
@@ -453,8 +729,10 @@ export function useOpenBookExternally() {
 
 export function useRevealBookInExplorer() {
   return useMutation({
-    mutationFn: (item: Parameters<typeof revealBookInExplorer>[0]) =>
-      revealBookInExplorer(item),
+    mutationFn: async (item: LibraryItem) => {
+      const { revealBookInExplorer } = await import('@/services/importService');
+      return revealBookInExplorer(item);
+    },
   });
 }
 
@@ -462,19 +740,48 @@ export function useSaveReadingProgress() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: SaveReadingProgressInput) => saveReadingProgress(input),
-    onSuccess: (_data, variables) => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.statusCountsRoot }),
+    onSuccess: (updated, variables) => {
+      const previous = findCachedItemById(queryClient, variables.itemId);
+
+      if (updated) {
+        patchItemInCaches(queryClient, updated);
+      }
+
+      const statusChanged =
+        !previous || !updated || previous.status !== updated.status;
+      const newlyOpened =
+        !previous ||
+        !updated ||
+        (previous.last_opened_at === null && updated.last_opened_at !== null);
+
+      const invalidations: Array<Promise<void>> = [
         queryClient.invalidateQueries({
-          queryKey: libraryKeys.itemDetail(variables.itemId),
+          queryKey: libraryKeys.stats,
+          refetchType: 'none',
         }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.activityStatsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.pomodoroBookOptions }),
-      ]);
+      ];
+
+      if (statusChanged || newlyOpened) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
+          queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.statusCountsRoot,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.pomodoroBookOptions,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.activityStatsRoot,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.itemsRoot,
+            refetchType: 'active',
+          }),
+        );
+      }
+
+      void Promise.all(invalidations);
     },
   });
 }
@@ -491,6 +798,7 @@ export function useCreateHighlight() {
         }),
         queryClient.invalidateQueries({
           queryKey: libraryKeys.searchHighlightsFtsRoot,
+          refetchType: 'active',
         }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
@@ -519,6 +827,7 @@ export function useUpdateHighlight() {
         }),
         queryClient.invalidateQueries({
           queryKey: libraryKeys.searchHighlightsFtsRoot,
+          refetchType: 'active',
         }),
       ]);
     },
@@ -535,6 +844,7 @@ export function useDeleteHighlight() {
         queryClient.invalidateQueries({ queryKey: libraryKeys.itemHighlightsRoot }),
         queryClient.invalidateQueries({
           queryKey: libraryKeys.searchHighlightsFtsRoot,
+          refetchType: 'active',
         }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),

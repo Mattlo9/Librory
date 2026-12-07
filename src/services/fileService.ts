@@ -1,6 +1,5 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { appDataDir, join } from '@tauri-apps/api/path';
-import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { appDataDir, sep } from '@tauri-apps/api/path';
 import {
   isSafeAssetUrl,
   isSafeHttpUrl,
@@ -27,7 +26,10 @@ export interface RustImportReport {
 
 let appDataDirPromise: Promise<string> | null = null;
 
-function getCachedAppDataDir(): Promise<string> {
+/**
+ * Resolves and caches Tauri's `appDataDir` once per application session.
+ */
+export function getAppDataDir(): Promise<string> {
   if (!appDataDirPromise) {
     appDataDirPromise = appDataDir().catch((error: unknown) => {
       appDataDirPromise = null;
@@ -35,6 +37,27 @@ function getCachedAppDataDir(): Promise<string> {
     });
   }
   return appDataDirPromise;
+}
+
+function getPlatformSeparator(root: string): string {
+  try {
+    const nativeSep = sep();
+    if (nativeSep) return nativeSep;
+  } catch {
+    // Fallback outside Tauri runtime (e.g. unit tests).
+  }
+  return root.includes('\\') ? '\\' : '/';
+}
+
+function joinValidatedStoragePathSync(root: string, relativePath: string): string {
+  const [dir, filename] = relativePath.split('/');
+  if (!dir || !filename) {
+    throw new Error('Ruta de almacenamiento local malformada.');
+  }
+  const separator = getPlatformSeparator(root);
+  const trimmedRoot =
+    root.endsWith('/') || root.endsWith('\\') ? root.slice(0, -1) : root;
+  return `${trimmedRoot}${separator}${dir}${separator}${filename}`;
 }
 
 /**
@@ -50,18 +73,39 @@ export async function ensureStorageDirectories(): Promise<StorageDiagnostics> {
 
 /**
  * Resolves a strictly validated stored relative path (`books/<id>.(pdf|epub)` or `covers/<id>.webp`)
- * to an absolute path inside appDataDir without permitting traversal segments.
+ * to an absolute path inside appDataDir without permitting traversal segments or extra IPC.
  */
 export async function getAbsoluteStoragePath(relativePath: string): Promise<string> {
   if (!isSafeStoredBookPath(relativePath) && !isSafeStoredCoverPath(relativePath)) {
     throw new Error('Ruta de almacenamiento local inválida.');
   }
-  const root = await getCachedAppDataDir();
-  const [dir, filename] = relativePath.split('/');
-  if (!dir || !filename) {
-    throw new Error('Ruta de almacenamiento local malformada.');
+  const root = await getAppDataDir();
+  return joinValidatedStoragePathSync(root, relativePath);
+}
+
+/**
+ * Synchronously builds a WebView asset URL from a pre-fetched `appDataDir` and a strictly
+ * validated cover path (`covers/<id>.webp`) with zero IPC calls.
+ */
+export function buildAssetUrlSync(
+  appDataRoot: string,
+  relativePath: string | null | undefined,
+  cacheBust?: string | number | null,
+): string | null {
+  if (!appDataRoot || !relativePath || !isSafeStoredCoverPath(relativePath)) {
+    return null;
   }
-  return join(root, dir, filename);
+
+  const absolutePath = joinValidatedStoragePathSync(appDataRoot, relativePath);
+  const assetUrl = convertFileSrc(absolutePath);
+  if (!isSafeAssetUrl(assetUrl)) {
+    return null;
+  }
+
+  if (cacheBust !== undefined && cacheBust !== null && cacheBust !== '') {
+    return `${assetUrl}?v=${encodeURIComponent(String(cacheBust))}`;
+  }
+  return assetUrl;
 }
 
 /**
@@ -69,18 +113,14 @@ export async function getAbsoluteStoragePath(relativePath: string): Promise<stri
  */
 export async function resolveAssetUrl(
   relativePath: string | null,
-  cacheBust?: string,
+  cacheBust?: string | number | null,
 ): Promise<string | null> {
   if (!relativePath || !isSafeStoredCoverPath(relativePath)) {
     return null;
   }
 
-  const absolutePath = await getAbsoluteStoragePath(relativePath);
-  const assetUrl = convertFileSrc(absolutePath);
-  if (!isSafeAssetUrl(assetUrl)) {
-    return null;
-  }
-  return cacheBust ? `${assetUrl}?v=${encodeURIComponent(cacheBust)}` : assetUrl;
+  const root = await getAppDataDir();
+  return buildAssetUrlSync(root, relativePath, cacheBust);
 }
 
 /**
@@ -98,6 +138,7 @@ export async function subscribeToFileDrops(handlers: {
   onLeave?: () => void;
   onDrop: (paths: string[]) => void;
 }): Promise<() => void> {
+  const { getCurrentWebview } = await import('@tauri-apps/api/webview');
   const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
     const payload = event.payload;
     if (payload.type === 'enter') {
@@ -115,7 +156,7 @@ export async function subscribeToFileDrops(handlers: {
 export async function copyExternalBookToLibrary(
   sourcePath: string,
   itemId: string,
-  knownHashes: string[],
+  batchHashes: string[] = [],
 ): Promise<RustImportReport> {
   if (!isSafeItemId(itemId)) {
     throw new Error('Identificador de recurso inválido.');
@@ -123,7 +164,7 @@ export async function copyExternalBookToLibrary(
   return invoke<RustImportReport>('import_book_file', {
     sourcePath,
     itemId,
-    knownHashes,
+    batchHashes,
   });
 }
 
@@ -142,9 +183,8 @@ export async function writeCoverWebp(
   if (!isSafeItemId(itemId)) {
     throw new Error('Identificador de portada inválido.');
   }
-  return invoke<string>('write_cover_webp', {
-    itemId,
-    bytes: Array.from(bytes),
+  return invoke<string>('write_cover_webp', bytes, {
+    headers: { 'x-item-id': itemId },
   });
 }
 

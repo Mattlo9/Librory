@@ -1,14 +1,62 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { libraryKeys } from '@/features/library/hooks/useLibraryData';
+import { sanitizeFtsQuery } from '@/lib/text';
 import { isTauriRuntime } from '@/services/db';
 import {
+  countNotesByItem,
   createNote,
   deleteNote,
+  listNotesByItem,
   listNotesWithItems,
   searchNotesFts,
   updateNote,
 } from '@/services/noteRepository';
-import type { CreateNoteInput, UpdateNoteInput } from '@/types/domain';
+import type {
+  CreateNoteInput,
+  NoteWithItem,
+  UpdateNoteInput,
+} from '@/types/domain';
+
+function compareNotes(a: NoteWithItem, b: NoteWithItem): number {
+  if (b.is_pinned !== a.is_pinned) {
+    return b.is_pinned - a.is_pinned;
+  }
+  return b.updated_at.localeCompare(a.updated_at);
+}
+
+function patchNoteListInPlace(
+  list: NoteWithItem[] | undefined,
+  updated: NoteWithItem,
+): NoteWithItem[] | undefined {
+  if (!list) return list;
+  const idx = list.findIndex((entry) => entry.id === updated.id);
+  if (idx < 0) return list;
+
+  const prev = list[idx]!;
+  const next = list.slice();
+  next[idx] = updated;
+
+  if (
+    prev.is_pinned !== updated.is_pinned ||
+    prev.updated_at !== updated.updated_at
+  ) {
+    const prevNeighbor = idx > 0 ? next[idx - 1] : undefined;
+    const nextNeighbor = idx < next.length - 1 ? next[idx + 1] : undefined;
+    const outOfOrder =
+      (prevNeighbor !== undefined && compareNotes(prevNeighbor, updated) > 0) ||
+      (nextNeighbor !== undefined && compareNotes(updated, nextNeighbor) > 0);
+    if (outOfOrder) {
+      next.sort(compareNotes);
+    }
+  }
+
+  return next;
+}
 
 export function useNotesList(enabled = true) {
   const tauriActive = isTauriRuntime();
@@ -19,14 +67,36 @@ export function useNotesList(enabled = true) {
   });
 }
 
+export function useItemNotesCount(itemId: string | null | undefined) {
+  const tauriActive = isTauriRuntime();
+  return useQuery({
+    queryKey: libraryKeys.itemNotesCount(itemId ?? ''),
+    queryFn: () => (itemId ? countNotesByItem(itemId) : Promise.resolve(0)),
+    enabled: Boolean(tauriActive && itemId),
+  });
+}
+
+export function useItemNotes(
+  itemId: string | null | undefined,
+  enabled = true,
+) {
+  const tauriActive = isTauriRuntime();
+  return useQuery({
+    queryKey: libraryKeys.itemNotes(itemId ?? ''),
+    queryFn: () => (itemId ? listNotesByItem(itemId) : Promise.resolve([])),
+    enabled: Boolean(tauriActive && itemId && enabled),
+  });
+}
+
 export function useSearchNotesFts(query: string, enabled: boolean) {
   const tauriActive = isTauriRuntime();
-  const trimmed = query.trim();
+  const normalized = sanitizeFtsQuery(query);
 
   return useQuery({
-    queryKey: libraryKeys.searchNotesFts(trimmed),
-    queryFn: () => searchNotesFts(trimmed, 50),
-    enabled: tauriActive && enabled && trimmed.length > 0,
+    queryKey: libraryKeys.searchNotesFts(normalized),
+    queryFn: () => searchNotesFts(query, 50),
+    enabled: tauriActive && enabled && normalized.length > 0,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -34,14 +104,32 @@ export function useCreateNote() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateNoteInput) => createNote(input),
-    onSuccess: () => {
-      void Promise.all([
+    onSuccess: (createdNote, variables) => {
+      const targetItemId = createdNote?.item_id ?? variables.item_id ?? null;
+      const invalidations: Array<Promise<void>> = [
         queryClient.invalidateQueries({ queryKey: libraryKeys.notes }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.searchNotesFtsRoot }),
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.searchNotesFtsRoot,
+          refetchType: 'active',
+        }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.activityStatsRoot }),
-      ]);
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.activityStatsRoot,
+        }),
+      ];
+
+      if (targetItemId) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.itemNotes(targetItemId),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.itemNotesCount(targetItemId),
+          }),
+        );
+      }
+
+      void Promise.all(invalidations);
     },
   });
 }
@@ -51,11 +139,44 @@ export function useUpdateNote() {
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: UpdateNoteInput }) =>
       updateNote(id, patch),
-    onSuccess: () => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.notes }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.searchNotesFtsRoot }),
-      ]);
+    onSuccess: (updatedNote, variables) => {
+      const invalidations: Array<Promise<void>> = [
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.searchNotesFtsRoot,
+          refetchType: 'active',
+        }),
+      ];
+
+      if (updatedNote) {
+        queryClient.setQueryData<NoteWithItem[]>(libraryKeys.notes, (prev) =>
+          patchNoteListInPlace(prev, updatedNote),
+        );
+
+        if (variables.patch.item_id !== undefined) {
+          invalidations.push(
+            queryClient.invalidateQueries({
+              queryKey: libraryKeys.itemNotesRoot,
+            }),
+            queryClient.invalidateQueries({
+              queryKey: libraryKeys.itemNotesCountRoot,
+            }),
+          );
+        } else if (updatedNote.item_id) {
+          queryClient.setQueryData<NoteWithItem[]>(
+            libraryKeys.itemNotes(updatedNote.item_id),
+            (prev) => patchNoteListInPlace(prev, updatedNote),
+          );
+        }
+      } else {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: libraryKeys.notes }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.itemNotesRoot,
+          }),
+        );
+      }
+
+      void Promise.all(invalidations);
     },
   });
 }
@@ -67,10 +188,18 @@ export function useDeleteNote() {
     onSuccess: () => {
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: libraryKeys.notes }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.searchNotesFtsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.itemNotesRoot }),
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.itemNotesCountRoot,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.searchNotesFtsRoot,
+          refetchType: 'active',
+        }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.activityStatsRoot }),
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.activityStatsRoot,
+        }),
       ]);
     },
   });
