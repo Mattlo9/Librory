@@ -32,6 +32,25 @@ function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+function extractErrorMessage(error: unknown, fallback: string): string {
+  if (typeof error === 'string' && error.trim()) {
+    return error.trim();
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return error.message.trim();
+  }
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string' &&
+    error.message.trim()
+  ) {
+    return error.message.trim();
+  }
+  return fallback;
+}
+
 function clearResetTimer(): void {
   if (upToDateResetTimer !== null) {
     window.clearTimeout(upToDateResetTimer);
@@ -129,10 +148,10 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
         set({ status: 'idle', errorMessage: null });
         return;
       }
-      const message =
-        error instanceof Error && error.message
-          ? error.message
-          : 'No se pudo comprobar si hay actualizaciones.';
+      const message = extractErrorMessage(
+        error,
+        'No se pudo comprobar si hay actualizaciones.',
+      );
       set({
         status: 'error',
         errorMessage: message,
@@ -185,10 +204,10 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       const { relaunch } = await import('@tauri-apps/plugin-process');
       await relaunch();
     } catch (error) {
-      const message =
-        error instanceof Error && error.message
-          ? error.message
-          : 'Ocurrió un error al descargar o instalar la actualización.';
+      const message = extractErrorMessage(
+        error,
+        'Ocurrió un error al descargar o instalar la actualización.',
+      );
       set({
         status: 'error',
         errorMessage: message,

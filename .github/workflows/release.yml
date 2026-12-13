@@ -195,8 +195,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.check.outputs.release_id }}
-          tagName: v__VERSION__
-          releaseName: 'Librory v__VERSION__'
+          tagName: ${{ needs.check.outputs.tag }}
+          releaseName: 'Librory ${{ needs.check.outputs.tag }}'
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
@@ -207,6 +207,24 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Verify latest.json manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.check.outputs.release_id }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          ASSET_URL=$(gh api "repos/${{ github.repository }}/releases/${RELEASE_ID}/assets" \
+            --jq '.[] | select(.name == "latest.json") | .url')
+          if [ -z "$ASSET_URL" ]; then
+            echo "::error::latest.json asset was not uploaded to draft release ${TAG}."
+            exit 1
+          fi
+          MANIFEST=$(gh api -H "Accept: application/octet-stream" "$ASSET_URL")
+          if printf '%s' "$MANIFEST" | grep -q '__VERSION__'; then
+            echo "::error::latest.json still contains unresolved __VERSION__ placeholder."
+            exit 1
+          fi
+
       - name: Publish draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
