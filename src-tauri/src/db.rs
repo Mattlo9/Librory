@@ -3592,31 +3592,39 @@ pub async fn db_list_flashcard_highlight_ids(
         .await
 }
 
+#[derive(Default)]
+struct FlashcardFtsFilters<'a> {
+    item_id: Option<&'a str>,
+    card_type: Option<&'a str>,
+    status: Option<&'a str>,
+    local_date: Option<&'a str>,
+}
+
 fn search_flashcards_fts(
     conn: &Connection,
     query: &str,
-    item_id: Option<&str>,
-    card_type: Option<&str>,
-    status: Option<&str>,
-    local_date: Option<&str>,
+    filters: FlashcardFtsFilters<'_>,
     limit: Option<i64>,
 ) -> Result<Vec<FlashcardWithItem>, String> {
     let match_expr = sanitize_fts_query(query);
     if match_expr.is_empty() {
         return Ok(Vec::new());
     }
-    let filter_item_id = item_id
+    let filter_item_id = filters
+        .item_id
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "all")
         .map(str::to_string);
-    let filter_card_type = match card_type
+    let filter_card_type = match filters
+        .card_type
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "all")
     {
         Some(ct) => Some(validate_flashcard_type(ct)?.to_string()),
         None => None,
     };
-    let filter_status = match status
+    let filter_status = match filters
+        .status
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "all")
     {
@@ -3626,7 +3634,8 @@ fn search_flashcards_fts(
     };
     let resolved_local_date = match filter_status.as_deref() {
         Some("due") => {
-            let date_str = local_date
+            let date_str = filters
+                .local_date
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
@@ -3692,10 +3701,12 @@ pub async fn db_search_flashcards_fts(
             search_flashcards_fts(
                 conn,
                 &query,
-                item_id.as_deref(),
-                card_type.as_deref(),
-                status.as_deref(),
-                local_date.as_deref(),
+                FlashcardFtsFilters {
+                    item_id: item_id.as_deref(),
+                    card_type: card_type.as_deref(),
+                    status: status.as_deref(),
+                    local_date: local_date.as_deref(),
+                },
                 limit,
             )
         })
@@ -6142,10 +6153,12 @@ mod tests {
         let fc_mature = search_flashcards_fts(
             &conn,
             "epistemologia",
-            Some("book-target"),
-            Some("cloze"),
-            Some("mature"),
-            None,
+            FlashcardFtsFilters {
+                item_id: Some("book-target"),
+                card_type: Some("cloze"),
+                status: Some("mature"),
+                local_date: None,
+            },
             Some(50),
         )
         .unwrap();
@@ -6155,10 +6168,11 @@ mod tests {
         let fc_due = search_flashcards_fts(
             &conn,
             "epistemologia",
-            None,
-            None,
-            Some("due"),
-            Some("2026-12-13"),
+            FlashcardFtsFilters {
+                status: Some("due"),
+                local_date: Some("2026-12-13"),
+                ..Default::default()
+            },
             Some(50),
         )
         .unwrap();
@@ -6168,10 +6182,12 @@ mod tests {
         let fc_suspended = search_flashcards_fts(
             &conn,
             "epistemologia",
-            Some("book-target"),
-            Some("recall"),
-            Some("suspended"),
-            None,
+            FlashcardFtsFilters {
+                item_id: Some("book-target"),
+                card_type: Some("recall"),
+                status: Some("suspended"),
+                local_date: None,
+            },
             Some(50),
         )
         .unwrap();

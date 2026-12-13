@@ -203,7 +203,7 @@ pub fn detect_supported_format(path: &Path) -> Result<&'static str, String> {
     let ext = path
         .extension()
         .and_then(|value| value.to_str())
-        .map(|value| value.to_ascii_lowercase());
+        .map(str::to_ascii_lowercase);
 
     match ext.as_deref() {
         Some("pdf") => Ok("pdf"),

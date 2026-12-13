@@ -132,7 +132,13 @@ jobs:
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
 
       - name: Rust clippy check
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+        shell: bash
+        run: |
+          STATUS=0
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked --message-format=json -- -D warnings > /tmp/clippy.jsonl || STATUS=$?
+          jq -r 'select(.reason == "compiler-message" and (.message.level == "error" or .message.level == "warning")) | .message.rendered' /tmp/clippy.jsonl
+          jq -r 'select(.reason == "compiler-message" and .message.level == "error") | (.message.spans | map(select(.is_primary)) | first) as $s | if $s then "::error file=\($s.file_name),line=\($s.line_start)::\(.message.message)" else "::error::\(.message.message)" end' /tmp/clippy.jsonl
+          exit "$STATUS"
 
       - name: Rust tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml

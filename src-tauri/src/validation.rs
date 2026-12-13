@@ -269,7 +269,7 @@ pub fn validate_iso_date_key(date: &str) -> Result<(), String> {
         }
         _ => 0,
     };
-    if day < 1 || day > max_day {
+    if !(1..=max_day).contains(&day) {
         return Err("Fecha fuera de rango válido.".to_string());
     }
     Ok(())
