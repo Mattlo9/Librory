@@ -249,13 +249,6 @@ export function HighlightsView({
   const trimmedQuery = debouncedQuery.trim();
   const isFtsActive = trimmedQuery.length > 0;
 
-  const allHighlightsQuery = useHighlightsList(true);
-  const ftsHighlightsQuery = useSearchHighlightsFts(trimmedQuery, isFtsActive);
-  const { idSet: flashcardHighlightIds } = useFlashcardHighlightIds(true);
-  const updateHighlight = useUpdateHighlight();
-  const deleteHighlight = useDeleteHighlight();
-  const navigate = useUiStore((s) => s.navigate);
-
   const [colorFilter, setColorFilter] = useState<HighlightColor | 'all'>('all');
   const [itemFilter, setItemFilter] = useState<string>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -264,6 +257,16 @@ export function HighlightsView({
     useState<HighlightWithItem | null>(null);
   const [flashcardSource, setFlashcardSource] =
     useState<FlashcardHighlightSource | null>(null);
+
+  const allHighlightsQuery = useHighlightsList(true);
+  const ftsHighlightsQuery = useSearchHighlightsFts(trimmedQuery, isFtsActive, {
+    color: colorFilter,
+    itemId: itemFilter,
+  });
+  const { idSet: flashcardHighlightIds } = useFlashcardHighlightIds(true);
+  const updateHighlight = useUpdateHighlight();
+  const deleteHighlight = useDeleteHighlight();
+  const navigate = useUiStore((s) => s.navigate);
 
   const copyTimerRef = useRef<number | null>(null);
 

@@ -13,7 +13,8 @@
 - **Gestión de biblioteca**: Importa archivos **PDF** y **EPUB** arrastrando y soltando o desde el explorador, con extracción automática de portadas (y portadas tipográficas cuando no hay imagen).
 - **Lector integrado**: Lee tus PDFs y EPUBs directamente dentro de la aplicación.
 - **Organización flexible**: Clasifica tu material con **estanterías jerárquicas**, **etiquetas**, **favoritos**, vista en cuadrícula o lista, acciones en lote y paleta de comandos rápida.
-- **Subrayados y notas**: Guarda *highlights* y redacta notas con vista previa en Markdown vinculadas a tus lecturas.
+- **Subrayados, notas y flashcards**: Guarda *highlights*, redacta notas con vista previa en Markdown (incluyendo exportación a **Obsidian**) y repasa tarjetas de estudio con algoritmo **SM-2** y exportación TSV compatible con **Anki**.
+- **Búsqueda full-text (FTS5)**: Busca dentro del contenido completo de libros PDF/EPUB, notas, subrayados y flashcards con filtros combinados en SQLite.
 - **Enfoque y estadísticas**: Incluye temporizador **Pomodoro**, registro de sesiones de estudio, mapa de calor de actividad y métricas de lectura.
 - **Privado y local-first**: Base de datos local en **SQLite** y archivos almacenados en el directorio de datos de la aplicación.
 - **Temas**: Interfaz adaptable con soporte de temas claro y oscuro.
@@ -76,15 +77,17 @@ Mientras la aplicación no cuente con certificados comerciales de firma digital,
 
 ### Otros comandos útiles
 ```bash
+bun run lint        # Revisión estática con Biome
 bun run typecheck   # Verificación de tipos con TypeScript
 bun test            # Ejecutar pruebas unitarias
+cargo test --locked --manifest-path src-tauri/Cargo.toml   # Pruebas del backend Rust
 ```
 
 ---
 
 ## Stack tecnológico
 
-- **Desktop & Backend**: [Tauri v2](https://v2.tauri.app/), Rust, SQLite (`tauri-plugin-sql`)
+- **Desktop & Backend**: [Tauri v2](https://v2.tauri.app/), Rust, SQLite directo (`rusqlite` en modo WAL + FTS5)
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Radix UI
 - **Estado y datos**: Zustand, TanStack Query
 - **Lectura de documentos**: `@embedpdf/viewer-react`, `pdfjs-dist`, `fflate`
@@ -96,13 +99,13 @@ bun test            # Ejecutar pruebas unitarias
 ```text
 Librory/
 ├── src/
-│   ├── components/    # Componentes de interfaz reutilizables
-│   ├── features/      # Módulos (library, reader, highlights, notes, shelves, pomodoro, stats)
-│   ├── services/      # Repositorios SQLite, importación y procesamiento PDF/EPUB
-│   └── store/         # Estado global (UI y Pomodoro)
+│   ├── components/    # Componentes de interfaz reutilizables y banner de actualizaciones
+│   ├── features/      # Módulos (library, reader, highlights, notes, flashcards, shelves, pomodoro, stats, search)
+│   ├── services/      # Repositorios SQLite tipados, importación y procesamiento PDF/EPUB
+│   └── store/         # Estado global (UI, Pomodoro, indexación y updater)
 └── src-tauri/
-    ├── migrations/    # Migraciones de SQLite
-    └── src/           # Comandos Rust, almacenamiento, importación/exportación y validación
+    ├── migrations/    # Migraciones de SQLite (001–008)
+    └── src/           # Comandos Rust, almacenamiento, SRS, importación/exportación y validación
 ```
 
 ---

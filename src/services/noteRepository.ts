@@ -47,16 +47,45 @@ export async function getNoteById(id: string): Promise<NoteWithItem | null> {
   return invokeDb<NoteWithItem | null>('db_get_note_by_id', { id });
 }
 
+export interface SearchNotesFtsOptions {
+  folder?: string | null;
+  itemId?: string | null;
+  unlinkedOnly?: boolean;
+  limit?: number;
+}
+
 export async function searchNotesFts(
   query: string,
-  limit = 50,
+  limitOrOptions: number | SearchNotesFtsOptions = 50,
 ): Promise<NoteWithItem[]> {
   if (!sanitizeFtsQuery(query)) {
     return [];
   }
-  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(200, Math.floor(limit)) : 50;
+  const opts: SearchNotesFtsOptions =
+    typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
+  const rawLimit = opts.limit ?? 50;
+  const safeLimit =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(200, Math.floor(rawLimit))
+      : 50;
+  const rawFolder = opts.folder;
+  const folder =
+    rawFolder === undefined || rawFolder === null || rawFolder === 'all'
+      ? null
+      : rawFolder === '__root__' || rawFolder.trim() === ''
+        ? ''
+        : rawFolder.trim();
+  const unlinkedOnly = Boolean(opts.unlinkedOnly || opts.itemId === '__none__');
+  const itemId =
+    !unlinkedOnly && opts.itemId && opts.itemId !== 'all'
+      ? opts.itemId
+      : null;
+
   return invokeDb<NoteWithItem[]>('db_search_notes_fts', {
     query,
+    folder,
+    itemId,
+    unlinkedOnly,
     limit: safeLimit,
   });
 }

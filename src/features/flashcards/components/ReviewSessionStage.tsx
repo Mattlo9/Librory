@@ -204,6 +204,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
   const currentCard = session.queue[0] ?? null;
   const currentCardId = currentCard?.id ?? null;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reset transient card UI state when active card or scope changes.
   useEffect(() => {
     setRevealed(false);
     setActionError(null);

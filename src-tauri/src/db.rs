@@ -66,8 +66,7 @@ const ITEMS_COLUMNS_ALIASED: &str = "i.id, i.title, i.author, i.type, i.status, 
     i.cover_path, i.file_format, i.file_hash, i.file_size, i.page_count, i.current_page, \
     i.is_favorite, i.notes, i.last_opened_at, i.created_at, i.updated_at";
 
-const SHELF_COLUMNS: &str =
-    "id, name, parent_id, category, sort_order, created_at, updated_at";
+const SHELF_COLUMNS: &str = "id, name, parent_id, category, sort_order, created_at, updated_at";
 
 const TAG_COLUMNS: &str = "id, name, color, created_at";
 
@@ -1734,8 +1733,7 @@ pub async fn db_create_item(
             clean_bounded_text(input.author.as_deref().unwrap_or("").trim(), MAX_AUTHOR_LEN);
         let item_type =
             validate_item_type(input.item_type.as_deref().unwrap_or("unsorted"))?.to_string();
-        let status =
-            validate_item_status(input.status.as_deref().unwrap_or("inbox"))?.to_string();
+        let status = validate_item_status(input.status.as_deref().unwrap_or("inbox"))?.to_string();
         let file_format = validate_file_format(&input.file_format)?.to_string();
         validate_item_file_path(&input.file_path)?;
         if let Some(ref cover) = input.cover_path {
@@ -2037,9 +2035,8 @@ pub async fn db_bulk_delete_items(
 }
 
 /// Atomically updates reading progress inside a `BEGIN IMMEDIATE` transaction without clobbering concurrent status edits.
-#[tauri::command]
-pub async fn db_save_reading_progress(
-    state: tauri::State<'_, DbState>,
+fn save_reading_progress(
+    conn: &mut Connection,
     input: SaveReadingProgressInput,
 ) -> Result<Option<LibraryItem>, String> {
     if !input.current_page.is_finite() {
@@ -2053,75 +2050,81 @@ pub async fn db_save_reading_progress(
         _ => None,
     };
 
-    state
-        .with_conn(move |conn| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(|err| format!("Error iniciando transacción de progreso: {err}"))?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| format!("Error iniciando transacción de progreso: {err}"))?;
 
-            let existing: Option<(i64, String)> = {
-                let mut stmt = tx
-                    .prepare_cached("SELECT page_count, status FROM items WHERE id = ?1 LIMIT 1")
-                    .map_err(|err| format!("Error consultando progreso actual: {err}"))?;
-                stmt.query_row(params![&input.item_id], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                })
-                .optional()
-                .map_err(|err| format!("Error leyendo progreso actual: {err}"))?
-            };
-
-            let Some((existing_page_count, existing_status)) = existing else {
-                return Ok(None);
-            };
-
-            let resolved_page_count = input_page_count.unwrap_or(existing_page_count).max(0);
-            let floored_page = (input.current_page.floor() as i64).max(1);
-            let clamped_page = if resolved_page_count > 0 {
-                floored_page.min(resolved_page_count)
-            } else {
-                floored_page
-            };
-
-            let next_status = match input.mark_finished {
-                Some(true) => "finished",
-                Some(false) if existing_status == "finished" => "reading",
-                None if existing_status == "inbox" || existing_status == "to_read" => "reading",
-                _ => existing_status.as_str(),
-            };
-
-            let now = utc_now_iso();
-            let update_sql = format!(
-                "UPDATE items
-                 SET current_page = ?1,
-                     page_count = ?2,
-                     status = ?3,
-                     last_opened_at = ?4,
-                     updated_at = ?4
-                 WHERE id = ?5
-                 RETURNING {ITEMS_COLUMNS}"
-            );
-            let updated = {
-                let mut stmt = tx
-                    .prepare_cached(&update_sql)
-                    .map_err(|err| format!("Error preparando progreso de lectura: {err}"))?;
-                stmt.query_row(
-                    params![
-                        clamped_page,
-                        resolved_page_count,
-                        next_status,
-                        now,
-                        input.item_id
-                    ],
-                    map_library_item,
-                )
-                .optional()
-                .map_err(|err| format!("Error guardando progreso de lectura: {err}"))?
-            };
-
-            tx.commit()
-                .map_err(|err| format!("Error confirmando progreso de lectura: {err}"))?;
-            Ok(updated)
+    let existing: Option<(i64, String)> = {
+        let mut stmt = tx
+            .prepare_cached("SELECT page_count, status FROM items WHERE id = ?1 LIMIT 1")
+            .map_err(|err| format!("Error consultando progreso actual: {err}"))?;
+        stmt.query_row(params![&input.item_id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
         })
+        .optional()
+        .map_err(|err| format!("Error leyendo progreso actual: {err}"))?
+    };
+
+    let Some((existing_page_count, existing_status)) = existing else {
+        return Ok(None);
+    };
+
+    let resolved_page_count = input_page_count.unwrap_or(existing_page_count).max(0);
+    let floored_page = (input.current_page.floor() as i64).max(1);
+    let clamped_page = if resolved_page_count > 0 {
+        floored_page.min(resolved_page_count)
+    } else {
+        floored_page
+    };
+
+    let next_status = match input.mark_finished {
+        Some(true) => "finished",
+        Some(false) if existing_status == "finished" => "reading",
+        None if existing_status == "inbox" || existing_status == "to_read" => "reading",
+        _ => existing_status.as_str(),
+    };
+
+    let now = utc_now_iso();
+    let update_sql = format!(
+        "UPDATE items
+         SET current_page = ?1,
+             page_count = ?2,
+             status = ?3,
+             last_opened_at = ?4,
+             updated_at = ?4
+         WHERE id = ?5
+         RETURNING {ITEMS_COLUMNS}"
+    );
+    let updated = {
+        let mut stmt = tx
+            .prepare_cached(&update_sql)
+            .map_err(|err| format!("Error preparando progreso de lectura: {err}"))?;
+        stmt.query_row(
+            params![
+                clamped_page,
+                resolved_page_count,
+                next_status,
+                now,
+                input.item_id
+            ],
+            map_library_item,
+        )
+        .optional()
+        .map_err(|err| format!("Error guardando progreso de lectura: {err}"))?
+    };
+
+    tx.commit()
+        .map_err(|err| format!("Error confirmando progreso de lectura: {err}"))?;
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn db_save_reading_progress(
+    state: tauri::State<'_, DbState>,
+    input: SaveReadingProgressInput,
+) -> Result<Option<LibraryItem>, String> {
+    state
+        .with_conn(move |conn| save_reading_progress(conn, input))
         .await
 }
 
@@ -2222,7 +2225,12 @@ pub async fn db_get_item_counts_by_status(
     let parts = build_filter_sql(&f)?;
 
     let mut counts: HashMap<String, i64> = [
-        "all", "inbox", "to_read", "reading", "reference", "finished",
+        "all",
+        "inbox",
+        "to_read",
+        "reading",
+        "reference",
+        "finished",
     ]
     .into_iter()
     .map(|k| (k.to_string(), 0))
@@ -2300,7 +2308,9 @@ pub async fn db_has_sample_items(state: tauri::State<'_, DbState>) -> Result<boo
     state
         .with_conn(|conn| {
             let mut stmt = conn
-                .prepare_cached("SELECT EXISTS(SELECT 1 FROM items WHERE file_path GLOB 'sample/*')")
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM items WHERE file_path GLOB 'sample/*')",
+                )
                 .map_err(|err| format!("Error verificando colección de ejemplo: {err}"))?;
             let exists: i64 = stmt
                 .query_row([], |r| r.get(0))
@@ -2564,12 +2574,10 @@ pub async fn db_remove_item_from_shelf(
 ) -> Result<(), String> {
     state
         .with_conn(move |conn| {
-            conn.prepare_cached(
-                "DELETE FROM item_shelves WHERE item_id = ?1 AND shelf_id = ?2",
-            )
-            .map_err(|err| format!("Error preparando desasignación de estantería: {err}"))?
-            .execute(params![item_id, shelf_id])
-            .map_err(|err| format!("Error quitando libro de estantería: {err}"))?;
+            conn.prepare_cached("DELETE FROM item_shelves WHERE item_id = ?1 AND shelf_id = ?2")
+                .map_err(|err| format!("Error preparando desasignación de estantería: {err}"))?
+                .execute(params![item_id, shelf_id])
+                .map_err(|err| format!("Error quitando libro de estantería: {err}"))?;
             Ok(())
         })
         .await
@@ -2883,64 +2891,60 @@ pub async fn db_list_highlights_by_item(
         .await
 }
 
+fn insert_highlight(conn: &Connection, input: CreateHighlightInput) -> Result<Highlight, String> {
+    let quote_text = clean_bounded_text(input.quote_text.trim(), MAX_TEXT_FIELD_LEN);
+    if quote_text.is_empty() {
+        return Err("La cita del subrayado no puede estar vacía.".to_string());
+    }
+    let color = validate_highlight_color(input.color.as_deref().unwrap_or("amber"))?.to_string();
+    if let Some(p) = input.page_number {
+        if p <= 0 {
+            return Err("El número de página del subrayado debe ser positivo.".to_string());
+        }
+    }
+    let note_md = clean_bounded_text(
+        input.note_markdown.as_deref().unwrap_or(""),
+        MAX_TEXT_FIELD_LEN,
+    );
+    let cfi = input.location_cfi.map(|c| clean_bounded_text(&c, 512));
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = utc_now_iso();
+
+    let sql = format!(
+        "INSERT INTO highlights (
+            id, item_id, quote_text, note_markdown, page_number, location_cfi, color,
+            created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         RETURNING {HIGHLIGHT_COLUMNS}"
+    );
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|err| format!("Error preparando subrayado: {err}"))?;
+    stmt.query_row(
+        params![
+            id,
+            input.item_id,
+            quote_text,
+            note_md,
+            input.page_number,
+            cfi,
+            color,
+            now,
+            now
+        ],
+        map_highlight,
+    )
+    .map_err(|err| format!("Error guardando subrayado: {err}"))
+}
+
 #[tauri::command]
 pub async fn db_create_highlight(
     state: tauri::State<'_, DbState>,
     input: CreateHighlightInput,
 ) -> Result<Highlight, String> {
-    let conn_arc = state.conn_arc();
-    tauri::async_runtime::spawn_blocking(move || {
-        // Validate and clean inputs BEFORE locking DB mutex.
-        let quote_text = clean_bounded_text(input.quote_text.trim(), MAX_TEXT_FIELD_LEN);
-        if quote_text.is_empty() {
-            return Err("La cita del subrayado no puede estar vacía.".to_string());
-        }
-        let color =
-            validate_highlight_color(input.color.as_deref().unwrap_or("amber"))?.to_string();
-        if let Some(p) = input.page_number {
-            if p <= 0 {
-                return Err("El número de página del subrayado debe ser positivo.".to_string());
-            }
-        }
-        let note_md = clean_bounded_text(
-            input.note_markdown.as_deref().unwrap_or(""),
-            MAX_TEXT_FIELD_LEN,
-        );
-        let cfi = input.location_cfi.map(|c| clean_bounded_text(&c, 512));
-        let id = uuid::Uuid::new_v4().to_string();
-        let now = utc_now_iso();
-
-        let conn = conn_arc
-            .lock()
-            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-        let sql = format!(
-            "INSERT INTO highlights (
-                id, item_id, quote_text, note_markdown, page_number, location_cfi, color,
-                created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             RETURNING {HIGHLIGHT_COLUMNS}"
-        );
-        let mut stmt = conn
-            .prepare_cached(&sql)
-            .map_err(|err| format!("Error preparando subrayado: {err}"))?;
-        stmt.query_row(
-            params![
-                id,
-                input.item_id,
-                quote_text,
-                note_md,
-                input.page_number,
-                cfi,
-                color,
-                now,
-                now
-            ],
-            map_highlight,
-        )
-        .map_err(|err| format!("Error guardando subrayado: {err}"))
-    })
-    .await
-    .map_err(|_| "Error interno al crear subrayado.".to_string())?
+    state
+        .with_conn(move |conn| insert_highlight(conn, input))
+        .await
 }
 
 #[tauri::command]
@@ -3023,36 +3027,64 @@ pub async fn db_update_highlight(
     .map_err(|_| "Error interno al actualizar subrayado.".to_string())?
 }
 
+fn search_highlights_fts(
+    conn: &Connection,
+    query: &str,
+    color: Option<&str>,
+    item_id: Option<&str>,
+    limit: Option<i64>,
+) -> Result<Vec<HighlightWithItem>, String> {
+    let match_expr = sanitize_fts_query(query);
+    if match_expr.is_empty() {
+        return Ok(Vec::new());
+    }
+    let filter_color = match color
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+    {
+        Some(c) => Some(validate_highlight_color(c)?.to_string()),
+        None => None,
+    };
+    let filter_item_id = item_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+        .map(str::to_string);
+    let safe_limit = clamp_limit(limit, 50, 200);
+
+    let sql = format!(
+        "SELECT {HIGHLIGHT_WITH_ITEM_COLUMNS}
+         FROM highlights_fts
+         INNER JOIN highlights h ON h.rowid = highlights_fts.rowid
+         INNER JOIN items i ON i.id = h.item_id
+         WHERE highlights_fts MATCH ?1
+           AND (?2 IS NULL OR h.color = ?2)
+           AND (?3 IS NULL OR h.item_id = ?3)
+         ORDER BY bm25(highlights_fts) ASC, h.created_at DESC
+         LIMIT ?4"
+    );
+    let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map(
+            params![match_expr, filter_color, filter_item_id, safe_limit],
+            map_highlight_with_item,
+        )
+        .map_err(|err| err.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+    Ok(rows)
+}
+
 #[tauri::command]
 pub async fn db_search_highlights_fts(
     state: tauri::State<'_, DbState>,
     query: String,
+    color: Option<String>,
+    item_id: Option<String>,
     limit: Option<i64>,
 ) -> Result<Vec<HighlightWithItem>, String> {
-    let match_expr = sanitize_fts_query(&query);
-    if match_expr.is_empty() {
-        return Ok(Vec::new());
-    }
-    let safe_limit = clamp_limit(limit, 50, 200);
-
     state
         .with_conn(move |conn| {
-            let sql = format!(
-                "SELECT {HIGHLIGHT_WITH_ITEM_COLUMNS}
-                 FROM highlights_fts
-                 INNER JOIN highlights h ON h.rowid = highlights_fts.rowid
-                 INNER JOIN items i ON i.id = h.item_id
-                 WHERE highlights_fts MATCH ?1
-                 ORDER BY bm25(highlights_fts) ASC, h.created_at DESC
-                 LIMIT ?2"
-            );
-            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
-            let rows = stmt
-                .query_map(params![match_expr, safe_limit], map_highlight_with_item)
-                .map_err(|err| err.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|err| err.to_string())?;
-            Ok(rows)
+            search_highlights_fts(conn, &query, color.as_deref(), item_id.as_deref(), limit)
         })
         .await
 }
@@ -3163,38 +3195,162 @@ pub async fn db_get_note_by_id(
         .await
 }
 
+fn search_notes_fts(
+    conn: &Connection,
+    query: &str,
+    folder: Option<&str>,
+    item_id: Option<&str>,
+    unlinked_only: bool,
+    limit: Option<i64>,
+) -> Result<Vec<NoteWithItem>, String> {
+    let match_expr = sanitize_fts_query(query);
+    if match_expr.is_empty() {
+        return Ok(Vec::new());
+    }
+    let filter_folder = match folder.map(str::trim) {
+        None | Some("all") => None,
+        Some("__root__") | Some("") => Some(String::new()),
+        Some(f) => Some(f.to_string()),
+    };
+    let unlinked_flag: i64 = if unlinked_only { 1 } else { 0 };
+    let filter_item_id = if unlinked_only {
+        None
+    } else {
+        item_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "all" && *s != "__none__")
+            .map(str::to_string)
+    };
+    let safe_limit = clamp_limit(limit, 50, 200);
+
+    let sql = format!(
+        "SELECT {NOTE_WITH_ITEM_COLUMNS}
+         FROM notes_fts
+         INNER JOIN notes n ON n.rowid = notes_fts.rowid
+         LEFT JOIN items i ON i.id = n.item_id
+         WHERE notes_fts MATCH ?1
+           AND (?2 IS NULL OR TRIM(n.folder) = ?2)
+           AND (?3 = 0 OR n.item_id IS NULL)
+           AND (?4 IS NULL OR n.item_id = ?4)
+         ORDER BY n.is_pinned DESC, bm25(notes_fts) ASC, n.updated_at DESC
+         LIMIT ?5"
+    );
+    let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map(
+            params![
+                match_expr,
+                filter_folder,
+                unlinked_flag,
+                filter_item_id,
+                safe_limit
+            ],
+            map_note_with_item,
+        )
+        .map_err(|err| err.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+    Ok(rows)
+}
+
 #[tauri::command]
 pub async fn db_search_notes_fts(
     state: tauri::State<'_, DbState>,
     query: String,
+    folder: Option<String>,
+    item_id: Option<String>,
+    unlinked_only: Option<bool>,
     limit: Option<i64>,
 ) -> Result<Vec<NoteWithItem>, String> {
-    let match_expr = sanitize_fts_query(&query);
-    if match_expr.is_empty() {
-        return Ok(Vec::new());
-    }
-    let safe_limit = clamp_limit(limit, 50, 200);
-
     state
         .with_conn(move |conn| {
-            let sql = format!(
-                "SELECT {NOTE_WITH_ITEM_COLUMNS}
-                 FROM notes_fts
-                 INNER JOIN notes n ON n.rowid = notes_fts.rowid
-                 LEFT JOIN items i ON i.id = n.item_id
-                 WHERE notes_fts MATCH ?1
-                 ORDER BY n.is_pinned DESC, bm25(notes_fts) ASC, n.updated_at DESC
-                 LIMIT ?2"
-            );
-            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
-            let rows = stmt
-                .query_map(params![match_expr, safe_limit], map_note_with_item)
-                .map_err(|err| err.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|err| err.to_string())?;
-            Ok(rows)
+            search_notes_fts(
+                conn,
+                &query,
+                folder.as_deref(),
+                item_id.as_deref(),
+                unlinked_only.unwrap_or(false),
+                limit,
+            )
         })
         .await
+}
+
+struct PreparedNoteInsert {
+    id: String,
+    title: String,
+    content: String,
+    folder: String,
+    tags_json: String,
+    item_id: Option<String>,
+    is_pinned: i64,
+    now: String,
+}
+
+fn prepare_note_insert(input: CreateNoteInput) -> PreparedNoteInsert {
+    let trimmed_title = clean_bounded_text(input.title.trim(), MAX_TITLE_LEN);
+    let title = if trimmed_title.is_empty() {
+        "Nota sin título".to_string()
+    } else {
+        trimmed_title
+    };
+    let content = clean_bounded_text(input.content.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN);
+    let folder = sanitize_note_folder(input.folder.as_deref().unwrap_or(""));
+    let tags = normalize_note_tags(input.tags.as_deref().unwrap_or(&[]));
+    let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".to_string());
+    let is_pinned: i64 = if input.is_pinned.unwrap_or(false) {
+        1
+    } else {
+        0
+    };
+    PreparedNoteInsert {
+        id: uuid::Uuid::new_v4().to_string(),
+        title,
+        content,
+        folder,
+        tags_json,
+        item_id: input.item_id,
+        is_pinned,
+        now: utc_now_iso(),
+    }
+}
+
+fn insert_prepared_note(
+    conn: &Connection,
+    prepared: PreparedNoteInsert,
+) -> Result<NoteWithItem, String> {
+    let sql = format!(
+        "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         RETURNING {NOTE_COLUMNS}"
+    );
+    let mut note = {
+        let mut stmt = conn
+            .prepare_cached(&sql)
+            .map_err(|err| format!("Error preparando creación de nota: {err}"))?;
+        stmt.query_row(
+            params![
+                prepared.id,
+                prepared.title,
+                prepared.content,
+                prepared.folder,
+                prepared.tags_json,
+                prepared.item_id,
+                prepared.is_pinned,
+                prepared.now,
+                prepared.now
+            ],
+            map_note_base,
+        )
+        .map_err(|err| format!("Error creando nota: {err}"))?
+    };
+    attach_note_item_meta(conn, &mut note)?;
+    Ok(note)
+}
+
+#[cfg(test)]
+fn insert_note(conn: &Connection, input: CreateNoteInput) -> Result<NoteWithItem, String> {
+    insert_prepared_note(conn, prepare_note_insert(input))
 }
 
 #[tauri::command]
@@ -3205,55 +3361,11 @@ pub async fn db_create_note(
     let conn_arc = state.conn_arc();
     tauri::async_runtime::spawn_blocking(move || {
         // Clean/normalize inputs BEFORE locking DB mutex.
-        let trimmed_title = clean_bounded_text(input.title.trim(), MAX_TITLE_LEN);
-        let title = if trimmed_title.is_empty() {
-            "Nota sin título".to_string()
-        } else {
-            trimmed_title
-        };
-        let content =
-            clean_bounded_text(input.content.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN);
-        let folder = sanitize_note_folder(input.folder.as_deref().unwrap_or(""));
-        let tags = normalize_note_tags(input.tags.as_deref().unwrap_or(&[]));
-        let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".to_string());
-        let is_pinned: i64 = if input.is_pinned.unwrap_or(false) {
-            1
-        } else {
-            0
-        };
-        let id = uuid::Uuid::new_v4().to_string();
-        let now = utc_now_iso();
-
+        let prepared = prepare_note_insert(input);
         let conn = conn_arc
             .lock()
             .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-        let sql = format!(
-            "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             RETURNING {NOTE_COLUMNS}"
-        );
-        let mut note = {
-            let mut stmt = conn
-                .prepare_cached(&sql)
-                .map_err(|err| format!("Error preparando creación de nota: {err}"))?;
-            stmt.query_row(
-                params![
-                    id,
-                    title,
-                    content,
-                    folder,
-                    tags_json,
-                    input.item_id,
-                    is_pinned,
-                    now,
-                    now
-                ],
-                map_note_base,
-            )
-            .map_err(|err| format!("Error creando nota: {err}"))?
-        };
-        attach_note_item_meta(&conn, &mut note)?;
-        Ok(note)
+        insert_prepared_note(&conn, prepared)
     })
     .await
     .map_err(|_| "Error interno al crear nota.".to_string())?
@@ -3430,7 +3542,10 @@ pub async fn db_list_due_flashcards(
                 );
                 let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
                 let rows = stmt
-                    .query_map(params![local_date, iid, safe_limit], map_flashcard_with_item)
+                    .query_map(
+                        params![local_date, iid, safe_limit],
+                        map_flashcard_with_item,
+                    )
                     .map_err(|err| err.to_string())?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|err| err.to_string())?;
@@ -3477,36 +3592,112 @@ pub async fn db_list_flashcard_highlight_ids(
         .await
 }
 
+fn search_flashcards_fts(
+    conn: &Connection,
+    query: &str,
+    item_id: Option<&str>,
+    card_type: Option<&str>,
+    status: Option<&str>,
+    local_date: Option<&str>,
+    limit: Option<i64>,
+) -> Result<Vec<FlashcardWithItem>, String> {
+    let match_expr = sanitize_fts_query(query);
+    if match_expr.is_empty() {
+        return Ok(Vec::new());
+    }
+    let filter_item_id = item_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+        .map(str::to_string);
+    let filter_card_type = match card_type
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+    {
+        Some(ct) => Some(validate_flashcard_type(ct)?.to_string()),
+        None => None,
+    };
+    let filter_status = match status
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+    {
+        Some(st @ ("due" | "new" | "learning" | "mature" | "suspended")) => Some(st.to_string()),
+        Some(_) => return Err("Estado de flashcard inválido para búsqueda.".to_string()),
+        None => None,
+    };
+    let resolved_local_date = match filter_status.as_deref() {
+        Some("due") => {
+            let date_str = local_date
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    "Fecha local requerida para filtrar tarjetas pendientes.".to_string()
+                })?;
+            validate_iso_date_key(date_str)?;
+            Some(date_str.to_string())
+        }
+        _ => None,
+    };
+    let safe_limit = clamp_limit(limit, 50, 200);
+
+    let sql = format!(
+        "SELECT {FLASHCARD_WITH_ITEM_COLUMNS}
+         FROM flashcards_fts
+         INNER JOIN flashcards f ON f.rowid = flashcards_fts.rowid
+         LEFT JOIN items i ON i.id = f.item_id
+         WHERE flashcards_fts MATCH ?1
+           AND (?2 IS NULL OR f.item_id = ?2)
+           AND (?3 IS NULL OR f.card_type = ?3)
+           AND (
+             ?4 IS NULL
+             OR (?4 = 'suspended' AND f.is_suspended = 1)
+             OR (?4 = 'due' AND f.is_suspended = 0 AND f.due_date <= ?5)
+             OR (?4 = 'new' AND f.is_suspended = 0 AND f.state = 'new')
+             OR (?4 = 'learning' AND f.is_suspended = 0 AND (f.state = 'learning' OR f.state = 'relearning'))
+             OR (?4 = 'mature' AND f.is_suspended = 0 AND f.state = 'review' AND f.interval_days >= 21)
+           )
+         ORDER BY bm25(flashcards_fts) ASC, f.updated_at DESC
+         LIMIT ?6"
+    );
+    let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map(
+            params![
+                match_expr,
+                filter_item_id,
+                filter_card_type,
+                filter_status,
+                resolved_local_date,
+                safe_limit
+            ],
+            map_flashcard_with_item,
+        )
+        .map_err(|err| err.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+    Ok(rows)
+}
+
 #[tauri::command]
 pub async fn db_search_flashcards_fts(
     state: tauri::State<'_, DbState>,
     query: String,
+    item_id: Option<String>,
+    card_type: Option<String>,
+    status: Option<String>,
+    local_date: Option<String>,
     limit: Option<i64>,
 ) -> Result<Vec<FlashcardWithItem>, String> {
-    let match_expr = sanitize_fts_query(&query);
-    if match_expr.is_empty() {
-        return Ok(Vec::new());
-    }
-    let safe_limit = clamp_limit(limit, 50, 200);
-
     state
         .with_conn(move |conn| {
-            let sql = format!(
-                "SELECT {FLASHCARD_WITH_ITEM_COLUMNS}
-                 FROM flashcards_fts
-                 INNER JOIN flashcards f ON f.rowid = flashcards_fts.rowid
-                 LEFT JOIN items i ON i.id = f.item_id
-                 WHERE flashcards_fts MATCH ?1
-                 ORDER BY bm25(flashcards_fts) ASC, f.updated_at DESC
-                 LIMIT ?2"
-            );
-            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
-            let rows = stmt
-                .query_map(params![match_expr, safe_limit], map_flashcard_with_item)
-                .map_err(|err| err.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|err| err.to_string())?;
-            Ok(rows)
+            search_flashcards_fts(
+                conn,
+                &query,
+                item_id.as_deref(),
+                card_type.as_deref(),
+                status.as_deref(),
+                local_date.as_deref(),
+                limit,
+            )
         })
         .await
 }
@@ -3894,9 +4085,8 @@ pub async fn db_delete_flashcard(
         .await
 }
 
-#[tauri::command]
-pub async fn db_review_flashcard(
-    state: tauri::State<'_, DbState>,
+fn review_flashcard(
+    conn: &mut Connection,
     input: ReviewFlashcardInput,
 ) -> Result<ReviewFlashcardResult, String> {
     validate_iso_date_key(&input.local_date)?;
@@ -3904,107 +4094,109 @@ pub async fn db_review_flashcard(
         return Err("Calificación de repaso inválida (debe ser entre 1 y 4).".to_string());
     }
     let duration_ms = input.review_duration_ms.unwrap_or(0).clamp(0, 3_600_000);
-    let conn_arc = state.conn_arc();
 
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut conn = conn_arc
-            .lock()
-            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|err| format!("Error iniciando transacción de repaso: {err}"))?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| format!("Error iniciando transacción de repaso: {err}"))?;
 
-        let current_row = {
-            let mut stmt = tx
-                .prepare_cached(
-                    "SELECT state, repetitions, interval_days, ease_factor, lapses
-                     FROM flashcards
-                     WHERE id = ?1
-                     LIMIT 1",
-                )
-                .map_err(|err| err.to_string())?;
-            stmt.query_row(params![&input.id], |r| {
-                Ok(SrsCardState {
-                    state: r.get(0)?,
-                    repetitions: r.get(1)?,
-                    interval_days: r.get(2)?,
-                    ease_factor: r.get(3)?,
-                    lapses: r.get(4)?,
-                })
+    let current_row = {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT state, repetitions, interval_days, ease_factor, lapses
+                 FROM flashcards
+                 WHERE id = ?1
+                 LIMIT 1",
+            )
+            .map_err(|err| err.to_string())?;
+        stmt.query_row(params![&input.id], |r| {
+            Ok(SrsCardState {
+                state: r.get(0)?,
+                repetitions: r.get(1)?,
+                interval_days: r.get(2)?,
+                ease_factor: r.get(3)?,
+                lapses: r.get(4)?,
             })
-            .optional()
-            .map_err(|err| err.to_string())?
-        };
-
-        let Some(current_state) = current_row else {
-            return Err("La flashcard seleccionada no existe.".to_string());
-        };
-
-        let outcome = compute_sm2_review(&current_state, input.rating, &input.local_date)?;
-        let now = utc_now_iso();
-        let review_id = uuid::Uuid::new_v4().to_string();
-
-        tx.prepare_cached(
-            "UPDATE flashcards
-             SET state = ?1,
-                 due_date = ?2,
-                 interval_days = ?3,
-                 ease_factor = ?4,
-                 repetitions = ?5,
-                 lapses = ?6,
-                 last_reviewed_at = ?7,
-                 updated_at = ?7
-             WHERE id = ?8",
-        )
-        .map_err(|err| err.to_string())?
-        .execute(params![
-            outcome.next_state,
-            outcome.next_due_date,
-            outcome.next_interval_days,
-            outcome.next_ease_factor,
-            outcome.next_repetitions,
-            outcome.next_lapses,
-            now,
-            input.id
-        ])
-        .map_err(|err| err.to_string())?;
-
-        tx.prepare_cached(
-            "INSERT INTO flashcard_reviews (
-                id, flashcard_id, rating, prev_interval_days, next_interval_days,
-                prev_ease_factor, next_ease_factor, review_duration_ms, local_date, reviewed_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        )
-        .map_err(|err| err.to_string())?
-        .execute(params![
-            review_id,
-            input.id,
-            input.rating,
-            current_state.interval_days,
-            outcome.next_interval_days,
-            current_state.ease_factor,
-            outcome.next_ease_factor,
-            duration_ms,
-            input.local_date,
-            now
-        ])
-        .map_err(|err| err.to_string())?;
-
-        let card = get_flashcard_with_item_sync(&tx, &input.id)?
-            .ok_or_else(|| "No se pudo cargar la flashcard actualizada.".to_string())?;
-
-        tx.commit()
-            .map_err(|err| format!("Error confirmando repaso de flashcard: {err}"))?;
-
-        Ok(ReviewFlashcardResult {
-            card,
-            review_id,
-            next_interval_days: outcome.next_interval_days,
-            next_due_date: outcome.next_due_date,
         })
+        .optional()
+        .map_err(|err| err.to_string())?
+    };
+
+    let Some(current_state) = current_row else {
+        return Err("La flashcard seleccionada no existe.".to_string());
+    };
+
+    let outcome = compute_sm2_review(&current_state, input.rating, &input.local_date)?;
+    let now = utc_now_iso();
+    let review_id = uuid::Uuid::new_v4().to_string();
+
+    tx.prepare_cached(
+        "UPDATE flashcards
+         SET state = ?1,
+             due_date = ?2,
+             interval_days = ?3,
+             ease_factor = ?4,
+             repetitions = ?5,
+             lapses = ?6,
+             last_reviewed_at = ?7,
+             updated_at = ?7
+         WHERE id = ?8",
+    )
+    .map_err(|err| err.to_string())?
+    .execute(params![
+        outcome.next_state,
+        outcome.next_due_date,
+        outcome.next_interval_days,
+        outcome.next_ease_factor,
+        outcome.next_repetitions,
+        outcome.next_lapses,
+        now,
+        input.id
+    ])
+    .map_err(|err| err.to_string())?;
+
+    tx.prepare_cached(
+        "INSERT INTO flashcard_reviews (
+            id, flashcard_id, rating, prev_interval_days, next_interval_days,
+            prev_ease_factor, next_ease_factor, review_duration_ms, local_date, reviewed_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )
+    .map_err(|err| err.to_string())?
+    .execute(params![
+        review_id,
+        input.id,
+        input.rating,
+        current_state.interval_days,
+        outcome.next_interval_days,
+        current_state.ease_factor,
+        outcome.next_ease_factor,
+        duration_ms,
+        input.local_date,
+        now
+    ])
+    .map_err(|err| err.to_string())?;
+
+    let card = get_flashcard_with_item_sync(&tx, &input.id)?
+        .ok_or_else(|| "No se pudo cargar la flashcard actualizada.".to_string())?;
+
+    tx.commit()
+        .map_err(|err| format!("Error confirmando repaso de flashcard: {err}"))?;
+
+    Ok(ReviewFlashcardResult {
+        card,
+        review_id,
+        next_interval_days: outcome.next_interval_days,
+        next_due_date: outcome.next_due_date,
     })
-    .await
-    .map_err(|_| "Error interno procesando repaso.".to_string())?
+}
+
+#[tauri::command]
+pub async fn db_review_flashcard(
+    state: tauri::State<'_, DbState>,
+    input: ReviewFlashcardInput,
+) -> Result<ReviewFlashcardResult, String> {
+    state
+        .with_conn(move |conn| review_flashcard(conn, input))
+        .await
 }
 
 #[tauri::command]
@@ -4116,11 +4308,18 @@ pub async fn db_get_flashcard_stats(
 // Book Full-Text Content Indexing & Search Commands
 // ============================================================================
 
-#[tauri::command]
-pub async fn db_replace_book_content_index(
-    state: tauri::State<'_, DbState>,
+struct PreparedBookContentIndex {
+    item_id: String,
+    final_status: String,
+    section_count: i64,
+    word_count: i64,
+    error_message: String,
+    cleaned_sections: Vec<(i64, String, String)>,
+}
+
+fn prepare_book_content_index(
     input: ReplaceBookContentInput,
-) -> Result<BookIndexStatus, String> {
+) -> Result<PreparedBookContentIndex, String> {
     validate_item_id(&input.item_id)?;
     let requested_status =
         validate_book_index_status(input.status.as_deref().unwrap_or("indexed"))?.to_string();
@@ -4147,7 +4346,8 @@ pub async fn db_replace_book_content_index(
             let title = clean_book_content_text(title_raw.trim(), 256)
                 .trim()
                 .to_string();
-            let cleaned_body = clean_book_content_text(&sec.content, MAX_BOOK_CONTENT_SECTION_CHARS);
+            let cleaned_body =
+                clean_book_content_text(&sec.content, MAX_BOOK_CONTENT_SECTION_CHARS);
             let body = cleaned_body.trim();
             if body.is_empty() {
                 continue;
@@ -4168,82 +4368,119 @@ pub async fn db_replace_book_content_index(
         requested_status
     };
     let section_count = cleaned_sections.len() as i64;
-    let item_id = input.item_id;
-    let conn_arc = state.conn_arc();
 
+    Ok(PreparedBookContentIndex {
+        item_id: input.item_id,
+        final_status,
+        section_count,
+        word_count,
+        error_message,
+        cleaned_sections,
+    })
+}
+
+fn apply_prepared_book_content_index(
+    conn: &mut Connection,
+    prepared: PreparedBookContentIndex,
+) -> Result<BookIndexStatus, String> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| format!("Error iniciando transacción de indexación: {err}"))?;
+
+    let item_exists: bool = {
+        let mut stmt = tx
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM items WHERE id = ?1)")
+            .map_err(|err| err.to_string())?;
+        stmt.query_row(params![&prepared.item_id], |r| r.get::<_, i64>(0))
+            .map(|v| v != 0)
+            .map_err(|err| err.to_string())?
+    };
+    if !item_exists {
+        return Err("El recurso ya no existe en la biblioteca.".to_string());
+    }
+
+    tx.prepare_cached("DELETE FROM book_content_sections WHERE item_id = ?1")
+        .map_err(|err| err.to_string())?
+        .execute(params![&prepared.item_id])
+        .map_err(|err| format!("Error limpiando secciones anteriores: {err}"))?;
+
+    if !prepared.cleaned_sections.is_empty() {
+        let mut stmt_insert = tx
+            .prepare_cached(
+                "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .map_err(|err| err.to_string())?;
+        for (page_number, section_title, content) in &prepared.cleaned_sections {
+            stmt_insert
+                .execute(params![
+                    &prepared.item_id,
+                    page_number,
+                    section_title,
+                    content
+                ])
+                .map_err(|err| format!("Error guardando sección indexada: {err}"))?;
+        }
+    }
+
+    let indexed_at = utc_now_iso();
+    tx.prepare_cached(
+        "INSERT INTO book_index_status (
+            item_id, status, section_count, word_count, error_message, indexed_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(item_id) DO UPDATE SET
+            status = excluded.status,
+            section_count = excluded.section_count,
+            word_count = excluded.word_count,
+            error_message = excluded.error_message,
+            indexed_at = excluded.indexed_at",
+    )
+    .map_err(|err| err.to_string())?
+    .execute(params![
+        &prepared.item_id,
+        &prepared.final_status,
+        prepared.section_count,
+        prepared.word_count,
+        &prepared.error_message,
+        &indexed_at
+    ])
+    .map_err(|err| format!("Error actualizando estado de indexación: {err}"))?;
+
+    tx.commit()
+        .map_err(|err| format!("Error confirmando índice del libro: {err}"))?;
+
+    Ok(BookIndexStatus {
+        item_id: prepared.item_id,
+        status: prepared.final_status,
+        section_count: prepared.section_count,
+        word_count: prepared.word_count,
+        error_message: prepared.error_message,
+        indexed_at,
+    })
+}
+
+#[cfg(test)]
+fn replace_book_content_index(
+    conn: &mut Connection,
+    input: ReplaceBookContentInput,
+) -> Result<BookIndexStatus, String> {
+    let prepared = prepare_book_content_index(input)?;
+    apply_prepared_book_content_index(conn, prepared)
+}
+
+#[tauri::command]
+pub async fn db_replace_book_content_index(
+    state: tauri::State<'_, DbState>,
+    input: ReplaceBookContentInput,
+) -> Result<BookIndexStatus, String> {
+    let conn_arc = state.conn_arc();
     tauri::async_runtime::spawn_blocking(move || {
+        // Prepare and sanitize section text BEFORE locking DB mutex.
+        let prepared = prepare_book_content_index(input)?;
         let mut conn = conn_arc
             .lock()
             .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|err| format!("Error iniciando transacción de indexación: {err}"))?;
-
-        let item_exists: bool = {
-            let mut stmt = tx
-                .prepare_cached("SELECT EXISTS(SELECT 1 FROM items WHERE id = ?1)")
-                .map_err(|err| err.to_string())?;
-            stmt.query_row(params![&item_id], |r| r.get::<_, i64>(0))
-                .map(|v| v != 0)
-                .map_err(|err| err.to_string())?
-        };
-        if !item_exists {
-            return Err("El recurso ya no existe en la biblioteca.".to_string());
-        }
-
-        tx.prepare_cached("DELETE FROM book_content_sections WHERE item_id = ?1")
-            .map_err(|err| err.to_string())?
-            .execute(params![&item_id])
-            .map_err(|err| format!("Error limpiando secciones anteriores: {err}"))?;
-
-        if !cleaned_sections.is_empty() {
-            let mut stmt_insert = tx
-                .prepare_cached(
-                    "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
-                     VALUES (?1, ?2, ?3, ?4)",
-                )
-                .map_err(|err| err.to_string())?;
-            for (page_number, section_title, content) in &cleaned_sections {
-                stmt_insert
-                    .execute(params![&item_id, page_number, section_title, content])
-                    .map_err(|err| format!("Error guardando sección indexada: {err}"))?;
-            }
-        }
-
-        let indexed_at = utc_now_iso();
-        tx.prepare_cached(
-            "INSERT INTO book_index_status (
-                item_id, status, section_count, word_count, error_message, indexed_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(item_id) DO UPDATE SET
-                status = excluded.status,
-                section_count = excluded.section_count,
-                word_count = excluded.word_count,
-                error_message = excluded.error_message,
-                indexed_at = excluded.indexed_at",
-        )
-        .map_err(|err| err.to_string())?
-        .execute(params![
-            &item_id,
-            &final_status,
-            section_count,
-            word_count,
-            &error_message,
-            &indexed_at
-        ])
-        .map_err(|err| format!("Error actualizando estado de indexación: {err}"))?;
-
-        tx.commit()
-            .map_err(|err| format!("Error confirmando índice del libro: {err}"))?;
-
-        Ok(BookIndexStatus {
-            item_id,
-            status: final_status,
-            section_count,
-            word_count,
-            error_message,
-            indexed_at,
-        })
+        apply_prepared_book_content_index(&mut conn, prepared)
     })
     .await
     .map_err(|_| "Error interno actualizando índice full-text.".to_string())?
@@ -4275,14 +4512,22 @@ pub async fn db_search_book_content_fts(
         }
         None => None,
     };
-    let filter_format = match file_format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let filter_format = match file_format
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(fmt) => {
             validate_file_format(fmt)?;
             Some(fmt.to_string())
         }
         None => None,
     };
-    let filter_type = match item_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let filter_type = match item_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(t) => {
             validate_item_type(t)?;
             Some(t.to_string())
@@ -4657,35 +4902,36 @@ pub async fn db_create_study_session(
         .await
 }
 
+fn list_pomodoro_book_options(conn: &Connection) -> Result<Vec<PomodoroBookOption>, String> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT id, title, author, status
+             FROM items
+             ORDER BY CASE WHEN status = 'reading' THEN 0 ELSE 1 END,
+                      COALESCE(last_opened_at, updated_at) DESC",
+        )
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(PomodoroBookOption {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                author: r.get(2)?,
+                status: r.get(3)?,
+            })
+        })
+        .map_err(|err| err.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+    Ok(rows)
+}
+
 #[tauri::command]
 pub async fn db_list_pomodoro_book_options(
     state: tauri::State<'_, DbState>,
 ) -> Result<Vec<PomodoroBookOption>, String> {
     state
-        .with_conn(|conn| {
-            let mut stmt = conn
-                .prepare_cached(
-                    "SELECT id, title, author, status
-                     FROM items
-                     ORDER BY CASE WHEN status = 'reading' THEN 0 ELSE 1 END,
-                              COALESCE(last_opened_at, updated_at) DESC
-                     LIMIT 100",
-                )
-                .map_err(|err| err.to_string())?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok(PomodoroBookOption {
-                        id: r.get(0)?,
-                        title: r.get(1)?,
-                        author: r.get(2)?,
-                        status: r.get(3)?,
-                    })
-                })
-                .map_err(|err| err.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|err| err.to_string())?;
-            Ok(rows)
-        })
+        .with_conn(|conn| list_pomodoro_book_options(conn))
         .await
 }
 
@@ -5293,8 +5539,12 @@ fn clear_sample_library_items(conn: &Connection) -> Result<Vec<String>, String> 
 }
 
 #[tauri::command]
-pub async fn db_clear_sample_library(state: tauri::State<'_, DbState>) -> Result<Vec<String>, String> {
-    state.with_conn(|conn| clear_sample_library_items(conn)).await
+pub async fn db_clear_sample_library(
+    state: tauri::State<'_, DbState>,
+) -> Result<Vec<String>, String> {
+    state
+        .with_conn(|conn| clear_sample_library_items(conn))
+        .await
 }
 
 #[cfg(test)]
@@ -5310,12 +5560,18 @@ mod tests {
     #[test]
     fn runs_all_eight_migrations_and_verifies_pragmas() {
         let conn = test_conn();
-        let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+        let fk: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
         let rt: i64 = conn
             .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
             .unwrap();
-        let temp_store: i64 = conn.query_row("PRAGMA temp_store", [], |r| r.get(0)).unwrap();
-        let cache_size: i64 = conn.query_row("PRAGMA cache_size", [], |r| r.get(0)).unwrap();
+        let temp_store: i64 = conn
+            .query_row("PRAGMA temp_store", [], |r| r.get(0))
+            .unwrap();
+        let cache_size: i64 = conn
+            .query_row("PRAGMA cache_size", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(fk, 1);
         assert_eq!(rt, 1);
         assert_eq!(temp_store, 2); // MEMORY
@@ -5358,7 +5614,10 @@ mod tests {
             "INSERT INTO items (id, title, file_path, file_format) VALUES ('id1', 'Bad', 'books/../library.db', 'pdf')",
             [],
         );
-        assert!(res.is_err(), "Traversal file_path must be rejected by trigger");
+        assert!(
+            res.is_err(),
+            "Traversal file_path must be rejected by trigger"
+        );
 
         let res_cover = conn.execute(
             "INSERT INTO items (id, title, file_path, cover_path, file_format) VALUES ('id2', 'Bad', 'books/id2.pdf', 'covers/../evil.webp', 'pdf')",
@@ -5397,10 +5656,7 @@ mod tests {
             )
             .is_err());
         assert!(conn
-            .execute(
-                "UPDATE items SET current_page = -5 WHERE id = 'id3'",
-                [],
-            )
+            .execute("UPDATE items SET current_page = -5 WHERE id = 'id3'", [],)
             .is_err());
         assert!(conn
             .execute("UPDATE items SET is_favorite = 2 WHERE id = 'id3'", [])
@@ -5435,7 +5691,10 @@ mod tests {
     fn fts_smoke_test_runs_cleanly_in_memory() {
         let result = run_fts_smoke_test_sync().unwrap();
         assert!(result.ok);
-        assert_eq!(result.matched_title.as_deref(), Some("Filosofía Local-First"));
+        assert_eq!(
+            result.matched_title.as_deref(),
+            Some("Filosofía Local-First")
+        );
     }
 
     #[test]
@@ -5464,7 +5723,9 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM items_fts_docsize", [], |r| r.get(0))
             .unwrap();
         let hl_docs: i64 = conn
-            .query_row("SELECT COUNT(*) FROM highlights_fts_docsize", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM highlights_fts_docsize", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(item_docs, 1);
         assert_eq!(hl_docs, 1);
@@ -5475,27 +5736,36 @@ mod tests {
             [],
         )
         .unwrap();
-        conn.execute("DELETE FROM items WHERE id = 'i1'", []).unwrap();
+        conn.execute("DELETE FROM items WHERE id = 'i1'", [])
+            .unwrap();
 
         let item_docs_after: i64 = conn
             .query_row("SELECT COUNT(*) FROM items_fts_docsize", [], |r| r.get(0))
             .unwrap();
         let hl_docs_after: i64 = conn
-            .query_row("SELECT COUNT(*) FROM highlights_fts_docsize", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM highlights_fts_docsize", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(item_docs_after, 0);
         assert_eq!(hl_docs_after, 0);
 
         // SQLite FTS5 built-in integrity check verifies external content synchronization
-        conn.execute("INSERT INTO items_fts(items_fts) VALUES('integrity-check')", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO items_fts(items_fts) VALUES('integrity-check')",
+            [],
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO highlights_fts(highlights_fts) VALUES('integrity-check')",
             [],
         )
         .unwrap();
-        conn.execute("INSERT INTO notes_fts(notes_fts) VALUES('integrity-check')", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO notes_fts(notes_fts) VALUES('integrity-check')",
+            [],
+        )
+        .unwrap();
     }
 
     #[test]
@@ -5750,8 +6020,279 @@ mod tests {
         assert_eq!(deleted, vec!["sample-1".to_string()]);
 
         let remaining: i64 = conn
-            .query_row("SELECT COUNT(*) FROM items WHERE id = 'real-1'", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM items WHERE id = 'real-1'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(remaining, 1);
+    }
+
+    #[test]
+    fn fts5_filters_push_down_before_limit_and_book_options_are_unbounded() {
+        let conn = test_conn();
+        conn.execute(
+            "INSERT INTO items (id, title, author, status, file_path, file_format, updated_at)
+             VALUES ('book-target', 'Libro Objetivo', 'Autor', 'reading', 'books/book-target.pdf', 'pdf', '2026-12-13T12:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        for idx in 0..109 {
+            let book_id = format!("book-extra-{idx:03}");
+            conn.execute(
+                "INSERT INTO items (id, title, author, status, file_path, file_format, updated_at)
+                 VALUES (?1, ?2, 'Autor', 'to_read', ?3, 'pdf', '2026-12-13T11:00:00Z')",
+                params![
+                    book_id,
+                    format!("Extra {idx:03}"),
+                    format!("books/{book_id}.pdf")
+                ],
+            )
+            .unwrap();
+        }
+
+        // Verify book options list no longer truncates at LIMIT 100 and keeps reading book first.
+        let book_options = list_pomodoro_book_options(&conn).unwrap();
+        assert_eq!(book_options.len(), 110);
+        assert_eq!(book_options[0].id, "book-target");
+
+        // Insert 60 newer distracting rows + older matching rows per domain, then verify LIMIT 50
+        // returns the matching rows when SQLite pushes filters down before LIMIT.
+        conn.execute(
+            "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color, created_at, updated_at)
+             VALUES ('hl-target', 'book-target', 'epistemologia objetivo precisa', '', 12, 'mint', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
+             VALUES ('note-folder', 'Nota Carpeta', 'epistemologia en carpeta', 'Proyectos', '[]', 'book-target', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
+             VALUES ('note-root-none', 'Nota Raiz Libre', 'epistemologia libre raiz', '', '[]', NULL, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flashcards (id, highlight_id, item_id, card_type, front_markdown, back_markdown, source_quote, page_number, state, due_date, interval_days, ease_factor, repetitions, lapses, is_suspended, created_at, updated_at)
+             VALUES ('fc-mature-due', NULL, 'book-target', 'cloze', 'La {{c1::epistemologia}} estudia el saber', '', 'epistemologia', 5, 'review', '2026-12-10', 30, 2.5, 4, 0, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flashcards (id, highlight_id, item_id, card_type, front_markdown, back_markdown, source_quote, page_number, state, due_date, interval_days, ease_factor, repetitions, lapses, is_suspended, created_at, updated_at)
+             VALUES ('fc-suspended', NULL, 'book-target', 'recall', 'Cita epistemologia suspendida', '', 'epistemologia', 7, 'new', '2026-12-20', 0, 2.5, 0, 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        for idx in 0..60 {
+            let ts = format!("2026-12-13T10:{:02}:00Z", idx % 60);
+            conn.execute(
+                "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color, created_at, updated_at)
+                 VALUES (?1, 'book-extra-000', 'epistemologia distractor comun', '', 1, 'amber', ?2, ?2)",
+                params![format!("hl-noise-{idx:02}"), ts],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
+                 VALUES (?1, ?2, 'epistemologia distractor comun', 'Archivo', '[]', 'book-extra-000', 0, ?3, ?3)",
+                params![format!("note-noise-{idx:02}"), format!("Noise {idx}"), ts],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO flashcards (id, highlight_id, item_id, card_type, front_markdown, back_markdown, source_quote, page_number, state, due_date, interval_days, ease_factor, repetitions, lapses, is_suspended, created_at, updated_at)
+                 VALUES (?1, NULL, 'book-extra-000', 'qa', 'Pregunta epistemologia distractor', 'Respuesta', '', 1, 'learning', '2026-12-30', 1, 2.5, 1, 0, 0, ?2, ?2)",
+                params![format!("fc-noise-{idx:02}"), ts],
+            )
+            .unwrap();
+        }
+
+        let hl_hits = search_highlights_fts(
+            &conn,
+            "epistemologia",
+            Some("mint"),
+            Some("book-target"),
+            Some(50),
+        )
+        .unwrap();
+        assert_eq!(hl_hits.len(), 1);
+        assert_eq!(hl_hits[0].id, "hl-target");
+
+        let note_folder_hits = search_notes_fts(
+            &conn,
+            "epistemologia",
+            Some("Proyectos"),
+            Some("book-target"),
+            false,
+            Some(50),
+        )
+        .unwrap();
+        assert_eq!(note_folder_hits.len(), 1);
+        assert_eq!(note_folder_hits[0].id, "note-folder");
+
+        let note_root_hits =
+            search_notes_fts(&conn, "epistemologia", Some(""), None, true, Some(50)).unwrap();
+        assert_eq!(note_root_hits.len(), 1);
+        assert_eq!(note_root_hits[0].id, "note-root-none");
+
+        let fc_mature = search_flashcards_fts(
+            &conn,
+            "epistemologia",
+            Some("book-target"),
+            Some("cloze"),
+            Some("mature"),
+            None,
+            Some(50),
+        )
+        .unwrap();
+        assert_eq!(fc_mature.len(), 1);
+        assert_eq!(fc_mature[0].id, "fc-mature-due");
+
+        let fc_due = search_flashcards_fts(
+            &conn,
+            "epistemologia",
+            None,
+            None,
+            Some("due"),
+            Some("2026-12-13"),
+            Some(50),
+        )
+        .unwrap();
+        assert_eq!(fc_due.len(), 1);
+        assert_eq!(fc_due[0].id, "fc-mature-due");
+
+        let fc_suspended = search_flashcards_fts(
+            &conn,
+            "epistemologia",
+            Some("book-target"),
+            Some("recall"),
+            Some("suspended"),
+            None,
+            Some(50),
+        )
+        .unwrap();
+        assert_eq!(fc_suspended.len(), 1);
+        assert_eq!(fc_suspended[0].id, "fc-suspended");
+    }
+
+    #[test]
+    fn critical_db_commands_enforce_contracts() {
+        let mut conn = test_conn();
+        conn.execute(
+            "INSERT INTO items (id, title, author, status, file_path, file_format, page_count, current_page)
+             VALUES ('book-1', 'Libro Test', 'Autor', 'inbox', 'books/book-1.pdf', 'pdf', 100, 1)",
+            [],
+        )
+        .unwrap();
+
+        // save_reading_progress transitions inbox -> reading, clamps page, and marks finished
+        let progressed = save_reading_progress(
+            &mut conn,
+            SaveReadingProgressInput {
+                item_id: "book-1".to_string(),
+                current_page: 250.0,
+                page_count: Some(120.0),
+                mark_finished: None,
+            },
+        )
+        .unwrap()
+        .expect("updated item");
+        assert_eq!(progressed.status, "reading");
+        assert_eq!(progressed.page_count, 120);
+        assert_eq!(progressed.current_page, 120);
+
+        let finished = save_reading_progress(
+            &mut conn,
+            SaveReadingProgressInput {
+                item_id: "book-1".to_string(),
+                current_page: 120.0,
+                page_count: None,
+                mark_finished: Some(true),
+            },
+        )
+        .unwrap()
+        .expect("finished item");
+        assert_eq!(finished.status, "finished");
+        assert!(save_reading_progress(
+            &mut conn,
+            SaveReadingProgressInput {
+                item_id: "missing".to_string(),
+                current_page: 1.0,
+                page_count: None,
+                mark_finished: None,
+            },
+        )
+        .unwrap()
+        .is_none());
+
+        // insert_highlight + insert_note + review_flashcard + replace_book_content_index
+        let hl = insert_highlight(
+            &conn,
+            CreateHighlightInput {
+                item_id: "book-1".to_string(),
+                quote_text: "Cita verificada".to_string(),
+                note_markdown: Some("Nota".to_string()),
+                page_number: Some(4),
+                location_cfi: None,
+                color: Some("mint".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(hl.color, "mint");
+
+        let note = insert_note(
+            &conn,
+            CreateNoteInput {
+                title: "Mi Nota".to_string(),
+                content: Some("Contenido".to_string()),
+                folder: Some("../Temp/CON".to_string()),
+                tags: Some(vec!["#tema".to_string(), "tema".to_string()]),
+                item_id: Some("book-1".to_string()),
+                is_pinned: Some(true),
+            },
+        )
+        .unwrap();
+        assert_eq!(note.folder, "Temp/_CON");
+        assert_eq!(note.is_pinned, 1);
+
+        conn.execute(
+            "INSERT INTO flashcards (id, item_id, card_type, front_markdown, back_markdown, due_date)
+             VALUES ('fc-review-1', 'book-1', 'qa', 'Pregunta', 'Respuesta', '2026-12-13')",
+            [],
+        )
+        .unwrap();
+        let review = review_flashcard(
+            &mut conn,
+            ReviewFlashcardInput {
+                id: "fc-review-1".to_string(),
+                rating: 3,
+                local_date: "2026-12-13".to_string(),
+                review_duration_ms: Some(1200),
+            },
+        )
+        .unwrap();
+        assert_eq!(review.card.repetitions, 1);
+        assert!(review.next_interval_days >= 1);
+
+        let idx_status = replace_book_content_index(
+            &mut conn,
+            ReplaceBookContentInput {
+                item_id: "book-1".to_string(),
+                sections: vec![BookContentSectionInput {
+                    page_number: 1,
+                    section_title: Some("Cap 1".to_string()),
+                    content: "Texto indexado de prueba".to_string(),
+                }],
+                status: Some("indexed".to_string()),
+                error_message: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(idx_status.status, "indexed");
+        assert_eq!(idx_status.section_count, 1);
     }
 }

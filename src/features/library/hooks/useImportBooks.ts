@@ -1,7 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { libraryKeys } from '@/features/library/hooks/useLibraryData';
-import { enqueueBooks } from '@/services/bookIndexingService';
 import {
   pickImportableFiles,
   subscribeToFileDrops,
@@ -47,6 +46,7 @@ export function useImportBooks(enabled: boolean) {
         setSummary(result);
 
         if (result.imported.length > 0) {
+          const { enqueueBooks } = await import('@/services/bookIndexingService');
           enqueueBooks(
             result.imported.map((item) => ({
               id: item.id,

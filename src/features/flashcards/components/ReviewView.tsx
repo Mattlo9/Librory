@@ -24,8 +24,8 @@ import {
   useFlashcardStats,
 } from '@/features/flashcards/hooks/useFlashcards';
 import { exportFlashcardsToAnkiTsv } from '@/features/flashcards/lib/ankiExport';
+import { formatLocalDateKey } from '@/lib/date';
 import { cn } from '@/lib/utils';
-import { formatLocalDateKey } from '@/services/studySessionRepository';
 import type { FlashcardWithItem } from '@/types/domain';
 
 interface ReviewViewProps {

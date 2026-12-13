@@ -61,7 +61,8 @@ pub fn validate_item_id(item_id: &str) -> Result<(), String> {
 /// Validates a stored book relative path (`books/<safe_id>.(pdf|epub)`).
 /// Returns `(item_id, extension)` when valid.
 pub fn validate_book_relative_path(relative_path: &str) -> Result<(&str, &str), String> {
-    if relative_path.contains('\0') || relative_path.contains('\\') || relative_path.contains("..") {
+    if relative_path.contains('\0') || relative_path.contains('\\') || relative_path.contains("..")
+    {
         return Err("Ruta de libro inválida.".to_string());
     }
     let Some(filename) = relative_path.strip_prefix("books/") else {
@@ -82,7 +83,8 @@ pub fn validate_book_relative_path(relative_path: &str) -> Result<(&str, &str), 
 
 /// Validates a stored cover relative path (`covers/<safe_id>.webp`).
 pub fn validate_cover_relative_path(relative_path: &str) -> Result<&str, String> {
-    if relative_path.contains('\0') || relative_path.contains('\\') || relative_path.contains("..") {
+    if relative_path.contains('\0') || relative_path.contains('\\') || relative_path.contains("..")
+    {
         return Err("Ruta de portada inválida.".to_string());
     }
     let Some(filename) = relative_path.strip_prefix("covers/") else {
@@ -103,7 +105,8 @@ pub fn validate_item_file_path(relative_path: &str) -> Result<(), String> {
     if validate_book_relative_path(relative_path).is_ok() {
         return Ok(());
     }
-    if relative_path.contains('\0') || relative_path.contains('\\') || relative_path.contains("..") {
+    if relative_path.contains('\0') || relative_path.contains('\\') || relative_path.contains("..")
+    {
         return Err("Ruta de recurso inválida.".to_string());
     }
     let Some(filename) = relative_path.strip_prefix("sample/") else {
@@ -231,7 +234,14 @@ pub fn validate_webp_magic(bytes: &[u8]) -> bool {
 
 pub fn validate_iso_date_key(date: &str) -> Result<(), String> {
     let bytes = date.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !(0..4)
+            .chain(5..7)
+            .chain(8..10)
+            .all(|idx| bytes[idx].is_ascii_digit())
+    {
         return Err("Formato de fecha inválido (esperado YYYY-MM-DD).".to_string());
     }
     let year: u32 = date[0..4]
@@ -243,7 +253,23 @@ pub fn validate_iso_date_key(date: &str) -> Result<(), String> {
     let day: u32 = date[8..10]
         .parse()
         .map_err(|_| "Día de fecha inválido.".to_string())?;
-    if !(1970..=2200).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if !(1970..=2200).contains(&year) || !(1..=12).contains(&month) {
+        return Err("Fecha fuera de rango válido.".to_string());
+    }
+    let is_leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    };
+    if day < 1 || day > max_day {
         return Err("Fecha fuera de rango válido.".to_string());
     }
     Ok(())
@@ -257,12 +283,26 @@ pub fn validate_hex_color(color: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn sanitize_note_folder(raw: &str) -> String {
+pub fn is_forbidden_folder_char(ch: char) -> bool {
+    ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+}
+
+pub fn sanitize_note_folder_segments(raw: &str) -> Vec<String> {
     raw.split(['/', '\\'])
         .filter_map(|seg| {
-            let cleaned: String = seg
+            let trimmed_raw = seg.trim();
+            if trimmed_raw.is_empty() || trimmed_raw == "." || trimmed_raw == ".." {
+                return None;
+            }
+            let cleaned: String = trimmed_raw
                 .chars()
-                .filter(|ch| !ch.is_control() && !matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+                .map(|ch| {
+                    if is_forbidden_folder_char(ch) {
+                        ' '
+                    } else {
+                        ch
+                    }
+                })
                 .collect::<String>()
                 .split_whitespace()
                 .collect::<Vec<_>>()
@@ -271,7 +311,10 @@ pub fn sanitize_note_folder(raw: &str) -> String {
             if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
                 return None;
             }
-            let limited: String = trimmed.chars().take(MAX_NOTE_FOLDER_SEGMENT_CHARS).collect();
+            let limited: String = trimmed
+                .chars()
+                .take(MAX_NOTE_FOLDER_SEGMENT_CHARS)
+                .collect();
             let final_seg = limited.trim_matches(|ch: char| ch == '.' || ch == ' ');
             if final_seg.is_empty() || final_seg == "." || final_seg == ".." {
                 None
@@ -282,8 +325,11 @@ pub fn sanitize_note_folder(raw: &str) -> String {
             }
         })
         .take(MAX_NOTE_FOLDER_DEPTH)
-        .collect::<Vec<_>>()
-        .join("/")
+        .collect()
+}
+
+pub fn sanitize_note_folder(raw: &str) -> String {
+    sanitize_note_folder_segments(raw).join("/")
 }
 
 /// Builds a bounded, operator-safe SQLite FTS5 prefix match expression.
@@ -342,12 +388,35 @@ pub fn validate_external_http_url(raw: &str) -> Result<Url, String> {
         || host_lower == "0.0.0.0"
         || host_lower == "[::]"
     {
-        return Err("No se permite abrir URLs locales o internas desde contenido externo.".to_string());
+        return Err(
+            "No se permite abrir URLs locales o internas desde contenido externo.".to_string(),
+        );
     }
 
     let bare_host = host_lower.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = bare_host.parse::<IpAddr>() {
-        if ip.is_loopback() || ip.is_unspecified() {
+        let is_blocked = match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+            IpAddr::V6(v6) => {
+                let mapped_blocked = v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified());
+                let segs = v6.segments();
+                let compat_blocked = if segs[0..6] == [0; 6] {
+                    let v4 = std::net::Ipv4Addr::new(
+                        (segs[6] >> 8) as u8,
+                        segs[6] as u8,
+                        (segs[7] >> 8) as u8,
+                        segs[7] as u8,
+                    );
+                    v4.is_loopback() || v4.is_unspecified()
+                } else {
+                    false
+                };
+                v6.is_loopback() || v6.is_unspecified() || mapped_blocked || compat_blocked
+            }
+        };
+        if is_blocked {
             return Err("No se permite abrir direcciones de loopback.".to_string());
         }
     }
@@ -371,7 +440,9 @@ mod tests {
 
     #[test]
     fn validates_book_and_cover_paths_strictly() {
-        assert!(validate_book_relative_path("books/550e8400-e29b-41d4-a716-446655440000.pdf").is_ok());
+        assert!(
+            validate_book_relative_path("books/550e8400-e29b-41d4-a716-446655440000.pdf").is_ok()
+        );
         assert!(validate_book_relative_path("books/item_1.epub").is_ok());
         assert!(validate_book_relative_path("books/../library.db").is_err());
         assert!(validate_book_relative_path("books/sub/book.pdf").is_err());
@@ -389,7 +460,9 @@ mod tests {
     fn rejects_unc_and_ads_paths() {
         assert!(reject_unsafe_os_path(Path::new(r"\\attacker.example\share\book.pdf")).is_err());
         assert!(reject_unsafe_os_path(Path::new("//attacker.example/share/book.pdf")).is_err());
-        assert!(reject_unsafe_os_path(Path::new(r"\\?\UNC\attacker.example\share\book.pdf")).is_err());
+        assert!(
+            reject_unsafe_os_path(Path::new(r"\\?\UNC\attacker.example\share\book.pdf")).is_err()
+        );
         assert!(reject_unsafe_os_path(Path::new(r"\\.\PhysicalDrive0")).is_err());
         assert!(reject_unsafe_os_path(Path::new(r"C:\tmp\evil.exe:.md")).is_err());
         assert!(reject_unsafe_os_path(Path::new("CON.pdf")).is_err());
@@ -419,7 +492,9 @@ mod tests {
         assert!(!validate_epub_magic(b"<html>fake epub</html>"));
 
         assert!(validate_webp_magic(b"RIFF\x24\x00\x00\x00WEBPVP8 "));
-        assert!(!validate_webp_magic(b"<svg xmlns='http://www.w3.org/2000/svg'/>"));
+        assert!(!validate_webp_magic(
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>"
+        ));
     }
 
     #[test]
@@ -432,6 +507,22 @@ mod tests {
         assert!(validate_external_http_url("http://asset.localhost/covers/a.webp").is_err());
         assert!(validate_external_http_url("http://127.0.0.1:1420").is_err());
         assert!(validate_external_http_url("http://localhost:8080").is_err());
+        assert!(validate_external_http_url("http://[::ffff:127.0.0.1]/admin").is_err());
+        assert!(validate_external_http_url("http://[::ffff:7f00:1]/admin").is_err());
+        assert!(validate_external_http_url("http://[::ffff:0.0.0.0]/").is_err());
+        assert!(validate_external_http_url("http://[0:0:0:0:0:ffff:7f00:1]/").is_err());
+        assert!(validate_external_http_url("http://[::127.0.0.1]/").is_err());
+        assert!(validate_external_http_url("https://[2606:4700:4700::1111]/").is_ok());
+    }
+
+    #[test]
+    fn validates_strict_iso_calendar_dates() {
+        assert!(validate_iso_date_key("2024-02-29").is_ok());
+        assert!(validate_iso_date_key("2026-02-28").is_ok());
+        assert!(validate_iso_date_key("2026-02-29").is_err());
+        assert!(validate_iso_date_key("2026-02-31").is_err());
+        assert!(validate_iso_date_key("2026-04-31").is_err());
+        assert!(validate_iso_date_key("2026-+1-+5").is_err());
     }
 
     #[test]
@@ -439,11 +530,25 @@ mod tests {
         let huge = "word ".repeat(500);
         let q = sanitize_fts_query(&huge);
         assert_eq!(q.split_whitespace().count(), MAX_FTS_TOKENS);
-        assert_eq!(sanitize_fts_query("foo\0bar \"baz\":*"), "\"foobar\"* \"baz\"*");
+        assert_eq!(
+            sanitize_fts_query("foo\0bar \"baz\":*"),
+            "\"foobar\"* \"baz\"*"
+        );
     }
 
     #[test]
     fn sanitizes_note_folders() {
-        assert_eq!(sanitize_note_folder("../secret/../../Libros/CON/./Notas.."), "secret/Libros/_CON/Notas");
+        assert_eq!(
+            sanitize_note_folder("../secret/../../Libros/CON/./Notas.."),
+            "secret/Libros/_CON/Notas"
+        );
+        assert_eq!(
+            sanitize_note_folder("Notas: 2026/a<b*c/CON"),
+            "Notas 2026/a b c/_CON"
+        );
+        assert_eq!(
+            crate::export::sanitize_folder_segments("Notas: 2026/a<b*c/CON"),
+            vec!["Notas 2026", "a b c", "_CON"]
+        );
     }
 }

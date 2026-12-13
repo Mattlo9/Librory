@@ -157,21 +157,35 @@ mod tests {
 
     #[test]
     fn navigation_guard_allows_only_local_app_origins() {
-        assert!(is_allowed_webview_url(&Url::parse("tauri://localhost/").unwrap()));
-        assert!(is_allowed_webview_url(&Url::parse("http://tauri.localhost/index.html").unwrap()));
-        assert!(is_allowed_webview_url(&Url::parse("https://tauri.localhost/").unwrap()));
+        assert!(is_allowed_webview_url(
+            &Url::parse("tauri://localhost/").unwrap()
+        ));
+        assert!(is_allowed_webview_url(
+            &Url::parse("http://tauri.localhost/index.html").unwrap()
+        ));
+        assert!(is_allowed_webview_url(
+            &Url::parse("https://tauri.localhost/").unwrap()
+        ));
         assert!(is_allowed_webview_url(&Url::parse("about:blank").unwrap()));
 
-        assert!(!is_allowed_webview_url(&Url::parse("https://evil.example/phish").unwrap()));
-        assert!(!is_allowed_webview_url(&Url::parse("file:///C:/Windows/win.ini").unwrap()));
-        assert!(!is_allowed_webview_url(&Url::parse("javascript:alert(1)").unwrap()));
-        assert!(!is_allowed_webview_url(&Url::parse("data:text/html,<h1>hi</h1>").unwrap()));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("https://evil.example/phish").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("file:///C:/Windows/win.ini").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("javascript:alert(1)").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("data:text/html,<h1>hi</h1>").unwrap()
+        ));
     }
 
     #[test]
     fn tauri_security_config_preserves_pdf_viewer_compatibility() {
-        let conf: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid tauri.conf.json");
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("valid tauri.conf.json");
         let security = &conf["app"]["security"];
         // `@embedpdf/viewer` bundles Preact, whose VNode cloning throws TypeError if Object.prototype is frozen.
         assert_eq!(security["freezePrototype"], serde_json::Value::Bool(false));

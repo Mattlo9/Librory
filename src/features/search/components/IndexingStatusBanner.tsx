@@ -1,11 +1,6 @@
 import { AlertCircle, BookOpenCheck, Loader2, Pause, Play, X } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  cancelIndexing,
-  pauseIndexing,
-  resumeIndexing,
-} from '@/services/bookIndexingService';
 import { useIndexingStore } from '@/store/indexingStore';
 
 const COMPLETED_TOAST_TTL_MS = 4500;
@@ -100,7 +95,11 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
                   variant="ghost"
                   size="icon-xs"
                   aria-label="Reanudar indexación"
-                  onClick={() => resumeIndexing()}
+                  onClick={() => {
+                    void import('@/services/bookIndexingService').then((m) =>
+                      m.resumeIndexing(),
+                    );
+                  }}
                 >
                   <Play className="size-3.5" />
                 </Button>
@@ -110,7 +109,11 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
                   variant="ghost"
                   size="icon-xs"
                   aria-label="Pausar indexación"
-                  onClick={() => pauseIndexing()}
+                  onClick={() => {
+                    void import('@/services/bookIndexingService').then((m) =>
+                      m.pauseIndexing(),
+                    );
+                  }}
                 >
                   <Pause className="size-3.5" />
                 </Button>
@@ -121,7 +124,11 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
               variant="ghost"
               size="icon-xs"
               aria-label="Detener indexación"
-              onClick={() => cancelIndexing()}
+              onClick={() => {
+                void import('@/services/bookIndexingService').then((m) =>
+                  m.cancelIndexing(),
+                );
+              }}
             >
               <X className="size-3.5" />
             </Button>

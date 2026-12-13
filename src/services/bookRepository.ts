@@ -1,7 +1,7 @@
+import { formatLocalDateKey } from '@/lib/date';
 import { sanitizeFtsQuery } from '@/lib/text';
 import { isSafeItemFilePath, isSafeStoredCoverPath } from '@/lib/validation';
 import { invokeDb } from '@/services/db';
-import { formatLocalDateKey } from '@/services/studySessionRepository';
 import type {
   CreateItemInput,
   FtsSearchResult,

@@ -1,9 +1,11 @@
 declare module 'bun:test' {
   export function describe(label: string, fn: () => void): void;
   export function test(label: string, fn: () => void | Promise<void>): void;
+  export function afterEach(fn: () => void | Promise<void>): void;
 
   interface Matchers<T> {
     toBe(expected: T): void;
+    toBeNull(): void;
     toEqual(expected: unknown): void;
     toBeUndefined(): void;
     toBeInstanceOf(ctor: new (...args: never[]) => unknown): void;

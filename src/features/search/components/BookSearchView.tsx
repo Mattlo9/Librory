@@ -294,6 +294,7 @@ export function BookSearchView({
     inputRef.current?.focus();
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reset pagination window back to default limit when search filters change.
   useEffect(() => {
     setResultLimit(DEFAULT_RESULT_LIMIT);
   }, [trimmedDebounced, scopedItemId, formatFilter, typeFilter]);

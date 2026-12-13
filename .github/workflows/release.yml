@@ -88,6 +88,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
 
       - name: Rust cache
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -98,11 +100,20 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
+      - name: Run frontend lint
+        run: bun run lint
+
       - name: Run frontend typecheck
         run: bun run typecheck
 
       - name: Run frontend tests
         run: bun test
+
+      - name: Run Rust formatting check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Run Rust clippy check
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 
       - name: Run Rust tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
@@ -168,27 +179,42 @@ jobs:
       release_id: ${{ steps.draft.outputs.release_id }}
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
       - name: Prepare draft release
         id: draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.check.outputs.tag }}
         run: |
+          NOTES_FILE=".github/release-notes/${TAG}.md"
+          GENERATE_NOTES=true
+          BODY_TEXT="Descarga el instalador correspondiente a tu sistema operativo desde los archivos adjuntos, o actualiza directamente desde Librory."
+          if [ -f "$NOTES_FILE" ]; then
+            BODY_TEXT="$(cat "$NOTES_FILE")"
+            GENERATE_NOTES=false
+          fi
+
           RELEASES_JSON=$(gh api --paginate "repos/${{ github.repository }}/releases")
           EXISTING_DRAFT=$(printf '%s\n' "$RELEASES_JSON" | jq -rs --arg tag "$TAG" \
             '[.[][] | select(.tag_name == $tag and .draft == true) | .id] | first // empty')
 
           if [ -n "$EXISTING_DRAFT" ]; then
             RELEASE_ID="$EXISTING_DRAFT"
+            if [ -f "$NOTES_FILE" ]; then
+              gh api --method PATCH "repos/${{ github.repository }}/releases/${RELEASE_ID}" \
+                -f body="$BODY_TEXT" >/dev/null
+            fi
           else
             RELEASE_ID=$(gh api --method POST "repos/${{ github.repository }}/releases" \
               -f tag_name="$TAG" \
               -f target_commitish="${{ github.sha }}" \
               -f name="Librory ${TAG}" \
-              -f body="Descarga el instalador correspondiente a tu sistema operativo desde los archivos adjuntos, o actualiza directamente desde Librory." \
+              -f body="$BODY_TEXT" \
               -F draft=true \
               -F prerelease=false \
-              -F generate_release_notes=true \
+              -F "generate_release_notes=${GENERATE_NOTES}" \
               --jq '.id')
           fi
 
@@ -327,6 +353,7 @@ jobs:
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
           VERSION: ${{ needs.check.outputs.version }}
           TAG: ${{ needs.check.outputs.tag }}
+          RELEASE_NOTES_FILE: .github/release-notes/${{ needs.check.outputs.tag }}.md
         run: node .github/scripts/build-latest-json.mjs
 
       - name: Publish draft release

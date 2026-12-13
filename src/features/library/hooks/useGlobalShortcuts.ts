@@ -25,6 +25,11 @@ function isEditableElement(target: EventTarget | null): boolean {
   );
 }
 
+export function hasOpenModalDialog(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
+}
+
 /**
  * Registers global desktop keyboard shortcuts once without subscribing to UI store state.
  * - Ctrl/Cmd+K: toggle command palette
@@ -51,11 +56,14 @@ export function useGlobalShortcuts(
     if (!enabled) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) {
+        return;
+      }
+
+      const modalOpen = hasOpenModalDialog();
+
       if (event.key === 'Escape') {
-        if (
-          event.defaultPrevented ||
-          document.querySelector('[role="dialog"], [role="alertdialog"]')
-        ) {
+        if (modalOpen) {
           return;
         }
         const state = useUiStore.getState();
@@ -68,6 +76,24 @@ export function useGlobalShortcuts(
           event.preventDefault();
           state.clearSelection();
         }
+        return;
+      }
+
+      if (
+        event.key.toLowerCase() === 'k' &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey
+      ) {
+        const { commandPaletteOpen, setCommandPaletteOpen } = useUiStore.getState();
+        if (!commandPaletteOpen && modalOpen) {
+          return;
+        }
+        event.preventDefault();
+        setCommandPaletteOpen(!commandPaletteOpen);
+        return;
+      }
+
+      if (modalOpen) {
         return;
       }
 
@@ -107,13 +133,6 @@ export function useGlobalShortcuts(
         }
         event.preventDefault();
         useUiStore.getState().openContentSearch();
-        return;
-      }
-
-      if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey)) {
-        event.preventDefault();
-        const { commandPaletteOpen, setCommandPaletteOpen } = useUiStore.getState();
-        setCommandPaletteOpen(!commandPaletteOpen);
         return;
       }
 

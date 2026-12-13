@@ -497,15 +497,62 @@ function parseNcxTocTitles(
   ncxPath: string,
   titleByNormPath: Map<string, string>,
 ): void {
-  const navPointRe =
-    /<navPoint\b[\s\S]*?<navLabel\b[^>]*>[\s\S]*?<text\b[^>]*>([\s\S]*?)<\/text>[\s\S]*?<content\b[^>]*>/gi;
-  let match: RegExpExecArray | null;
+  const lower = ncxXml.toLowerCase();
+  let cursor = 0;
   let count = 0;
-  while ((match = navPointRe.exec(ncxXml)) !== null && count < 4_000) {
+
+  while (count < 4_000) {
+    const navIdx = lower.indexOf('<navpoint', cursor);
+    if (navIdx === -1) break;
+    const afterPrefix = lower.charCodeAt(navIdx + 9);
+    if (
+      !Number.isNaN(afterPrefix) &&
+      afterPrefix !== 32 &&
+      afterPrefix !== 9 &&
+      afterPrefix !== 10 &&
+      afterPrefix !== 13 &&
+      afterPrefix !== 62 &&
+      afterPrefix !== 47
+    ) {
+      cursor = navIdx + 9;
+      continue;
+    }
+
+    const navOpenEnd = ncxXml.indexOf('>', navIdx);
+    if (navOpenEnd === -1) break;
     count += 1;
-    const rawLabel = stripMarkupToPlainText(match[1] ?? '');
-    const contentAttrs = parseAttributes(match[0].slice(match[0].lastIndexOf('<content')));
-    const src = contentAttrs.src;
+
+    const nextOpen = lower.indexOf('<navpoint', navOpenEnd + 1);
+    const nextClose = lower.indexOf('</navpoint', navOpenEnd + 1);
+    let ownEnd = ncxXml.length;
+    if (nextOpen !== -1 && nextOpen < ownEnd) ownEnd = nextOpen;
+    if (nextClose !== -1 && nextClose < ownEnd) ownEnd = nextClose;
+
+    const textTagIdx = lower.indexOf('<text', navOpenEnd + 1);
+    let rawLabel = '';
+    if (textTagIdx !== -1 && textTagIdx < ownEnd) {
+      const textOpenEnd = ncxXml.indexOf('>', textTagIdx);
+      if (textOpenEnd !== -1 && textOpenEnd < ownEnd) {
+        const textCloseIdx = lower.indexOf('</text>', textOpenEnd + 1);
+        if (textCloseIdx !== -1 && textCloseIdx < ownEnd) {
+          rawLabel = stripMarkupToPlainText(
+            ncxXml.slice(textOpenEnd + 1, textCloseIdx),
+          );
+        }
+      }
+    }
+
+    let src = '';
+    const contentIdx = lower.indexOf('<content', navOpenEnd + 1);
+    if (contentIdx !== -1 && contentIdx < ownEnd) {
+      const contentEnd = ncxXml.indexOf('>', contentIdx);
+      if (contentEnd !== -1 && contentEnd < ownEnd) {
+        const attrs = parseAttributes(ncxXml.slice(contentIdx, contentEnd + 1));
+        src = attrs.src ?? '';
+      }
+    }
+
+    cursor = Math.max(cursor + 1, ownEnd);
     if (!rawLabel || !src) continue;
     const norm = normalizeZipLookupKey(resolveRelativeZipPath(ncxPath, src));
     if (!titleByNormPath.has(norm)) {
@@ -520,9 +567,10 @@ function parseNavTocTitles(
   titleByNormPath: Map<string, string>,
 ): void {
   const anchorRe = /<a\b([^>]*)>([\s\S]{1,300}?)<\/a>/gi;
-  let match: RegExpExecArray | null;
   let count = 0;
-  while ((match = anchorRe.exec(navHtml)) !== null && count < 4_000) {
+  while (count < 4_000) {
+    const match = anchorRe.exec(navHtml);
+    if (match === null) break;
     count += 1;
     const attrs = parseAttributes(match[1] ?? '');
     if (!attrs.href) continue;
@@ -550,6 +598,21 @@ function extractHeadingTitle(markup: string, fallback: string): string {
   return fallback;
 }
 
+function isTextExtractableEpubEntry(normalizedPath: string): boolean {
+  if (normalizedPath === 'meta-inf/container.xml') return true;
+  const dotIdx = normalizedPath.lastIndexOf('.');
+  if (dotIdx === -1) return false;
+  const ext = normalizedPath.slice(dotIdx);
+  return (
+    ext === '.opf' ||
+    ext === '.ncx' ||
+    ext === '.xml' ||
+    ext === '.xhtml' ||
+    ext === '.html' ||
+    ext === '.htm'
+  );
+}
+
 /**
  * Extracts bounded plain-text chapter sections from an EPUB archive without touching DOM APIs.
  * Section `page_number` is 1-based spine index (`chapterIndex + 1`) to match `EpubReaderView`.
@@ -559,7 +622,9 @@ export async function extractEpubTextSections(
   options?: ExtractBookTextOptions,
 ): Promise<BookContentSectionInput[]> {
   throwIfAborted(options?.signal);
-  const filesByNormalized = await safeUnzipEpubAsync(epubBytes);
+  const filesByNormalized = await safeUnzipEpubAsync(epubBytes, {
+    filterNormalizedPath: isTextExtractableEpubEntry,
+  });
   throwIfAborted(options?.signal);
 
   const getFile = (path: string): Uint8Array | undefined =>

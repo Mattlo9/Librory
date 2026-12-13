@@ -222,8 +222,8 @@ fn stream_validate_and_hash_to_file(
 ) -> Result<(File, String, u64), String> {
     ensure_not_symlink(source_path)?;
 
-    let mut source_file = File::open(source_path)
-        .map_err(|_| "No se pudo abrir el archivo origen.".to_string())?;
+    let mut source_file =
+        File::open(source_path).map_err(|_| "No se pudo abrir el archivo origen.".to_string())?;
     let meta = source_file
         .metadata()
         .map_err(|_| "No se pudo inspeccionar el archivo origen.".to_string())?;
@@ -396,8 +396,11 @@ pub async fn import_book_file(
         }
         ensure_not_symlink(&target_path)?;
 
-        let temp_path =
-            books_dir.join(format!(".import_{}_{}.{format}", item_id, uuid::Uuid::new_v4()));
+        let temp_path = books_dir.join(format!(
+            ".import_{}_{}.{format}",
+            item_id,
+            uuid::Uuid::new_v4()
+        ));
         let stream_result = stream_validate_and_hash_to_file(&canonical_source, format, &temp_path);
 
         let (dest_file, file_hash, file_size) = match stream_result {
@@ -510,9 +513,18 @@ mod tests {
 
     #[test]
     fn detects_only_pdf_and_epub() {
-        assert_eq!(detect_supported_format(Path::new("book.pdf")).unwrap(), "pdf");
-        assert_eq!(detect_supported_format(Path::new("BOOK.PDF")).unwrap(), "pdf");
-        assert_eq!(detect_supported_format(Path::new("novel.epub")).unwrap(), "epub");
+        assert_eq!(
+            detect_supported_format(Path::new("book.pdf")).unwrap(),
+            "pdf"
+        );
+        assert_eq!(
+            detect_supported_format(Path::new("BOOK.PDF")).unwrap(),
+            "pdf"
+        );
+        assert_eq!(
+            detect_supported_format(Path::new("novel.epub")).unwrap(),
+            "epub"
+        );
         assert!(detect_supported_format(Path::new("notes.txt")).is_err());
         assert!(detect_supported_format(Path::new("no_extension")).is_err());
     }
@@ -537,7 +549,10 @@ mod tests {
         drop(dest_file);
         assert_eq!(size, 28);
         assert_eq!(hash.len(), 64);
-        assert_eq!(fs::read(&dest_ok).unwrap(), b"%PDF-1.7\nlibrory-local-first");
+        assert_eq!(
+            fs::read(&dest_ok).unwrap(),
+            b"%PDF-1.7\nlibrory-local-first"
+        );
 
         let err = stream_validate_and_hash_to_file(&spoofed_pdf, "pdf", &dest_bad);
         assert!(err.is_err());

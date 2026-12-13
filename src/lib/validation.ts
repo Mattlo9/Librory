@@ -45,6 +45,107 @@ export function isSafeAssetUrl(url: string | null | undefined): url is string {
   );
 }
 
+function parseIpv4TailToWords(quad: string): [number, number] | null {
+  const parts = quad.split('.');
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    octets.push(n);
+  }
+  const [a = 0, b = 0, c = 0, d = 0] = octets;
+  return [(a << 8) | b, (c << 8) | d];
+}
+
+function parseIpv6Hextets(hostWithoutBrackets: string): number[] | null {
+  if (!hostWithoutBrackets.includes(':')) return null;
+  const doubleColonParts = hostWithoutBrackets.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSegmentList = (raw: string, allowIpv4Tail: boolean): number[] | null => {
+    if (!raw) return [];
+    const tokens = raw.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i] ?? '';
+      if (allowIpv4Tail && i === tokens.length - 1 && tok.includes('.')) {
+        const words = parseIpv4TailToWords(tok);
+        if (!words) return null;
+        out.push(words[0], words[1]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null;
+        out.push(Number.parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  if (doubleColonParts.length === 1) {
+    const words = parseSegmentList(doubleColonParts[0] ?? '', true);
+    return words && words.length === 8 ? words : null;
+  }
+
+  const left = parseSegmentList(doubleColonParts[0] ?? '', false);
+  const right = parseSegmentList(doubleColonParts[1] ?? '', true);
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isLoopbackOrUnspecifiedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '0.0.0.0' ||
+    /^127\./.test(host)
+  ) {
+    return true;
+  }
+
+  if (host.startsWith('[') && host.endsWith(']')) {
+    const bare = host.slice(1, -1);
+    const words = parseIpv6Hextets(bare);
+    if (!words) return false;
+
+    const allZeroPrefix6 =
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0 &&
+      words[5] === 0;
+    const isIpv4Mapped =
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0 &&
+      words[5] === 0xffff;
+
+    // `::` (unspecified) and `::1` (loopback)
+    if (allZeroPrefix6 && words[6] === 0 && (words[7] === 0 || words[7] === 1)) {
+      return true;
+    }
+
+    // IPv4-mapped (`::ffff:127.x.x.x`, `::ffff:0.0.0.0`) or IPv4-compatible (`::127.x.x.x`, `::0.0.0.0`)
+    if (allZeroPrefix6 || isIpv4Mapped) {
+      const hiWord = words[6] ?? 0;
+      const loWord = words[7] ?? 0;
+      const firstOctet = (hiWord >> 8) & 0xff;
+      if (firstOctet === 127 || (hiWord === 0 && loWord === 0)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 /**
  * Validates external links: strictly `http:` or `https:`, disallowing control characters,
  * localhost, `*.localhost` (including `ipc.localhost`/`asset.localhost`), and loopback IPs.
@@ -59,18 +160,7 @@ export function isSafeHttpUrl(rawUrl: string): boolean {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return false;
     }
-    const host = parsed.hostname.toLowerCase();
-    if (
-      !host ||
-      host === 'localhost' ||
-      host.endsWith('.localhost') ||
-      host === '0.0.0.0' ||
-      host === '::1' ||
-      host === '[::1]' ||
-      host === '::' ||
-      host === '[::]' ||
-      /^127\./.test(host)
-    ) {
+    if (isLoopbackOrUnspecifiedHost(parsed.hostname)) {
       return false;
     }
     return true;

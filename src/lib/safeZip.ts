@@ -60,6 +60,8 @@ function createUnzipGuard(
     throw new Error('El archivo EPUB supera el límite máximo permitido.');
   }
 
+  const maxRawEntries = Math.max(maxEntries * 5, 10_000);
+  let rawEntries = 0;
   let seenEntries = 0;
   let totalUncompressed = 0;
   let limitViolation: string | null = null;
@@ -67,8 +69,8 @@ function createUnzipGuard(
   const filter = (file: UnzipFileInfo): boolean => {
     if (limitViolation) return false;
 
-    seenEntries += 1;
-    if (seenEntries > maxEntries) {
+    rawEntries += 1;
+    if (rawEntries > maxRawEntries) {
       limitViolation =
         'El archivo EPUB supera el límite máximo de entradas ZIP permitidas.';
       return false;
@@ -89,6 +91,13 @@ function createUnzipGuard(
     }
 
     if (limits.filterNormalizedPath && !limits.filterNormalizedPath(norm, file)) {
+      return false;
+    }
+
+    seenEntries += 1;
+    if (seenEntries > maxEntries) {
+      limitViolation =
+        'El archivo EPUB supera el límite máximo de entradas ZIP permitidas.';
       return false;
     }
 

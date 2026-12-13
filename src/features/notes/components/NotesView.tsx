@@ -327,13 +327,16 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const updateNoteMutation = useUpdateNote();
   const deleteNoteMutation = useDeleteNote();
 
+  const [folderFilter, setFolderFilter] = useState<string>('all');
+  const [bookFilterId, setBookFilterId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearch = useDebouncedValue(searchQuery, 150);
   const isSearching = debouncedSearch.trim().length > 0;
-  const searchNotesQuery = useSearchNotesFts(debouncedSearch, isSearching);
-
-  const [folderFilter, setFolderFilter] = useState<string>('all');
-  const [bookFilterId, setBookFilterId] = useState<string>('all');
+  const searchNotesQuery = useSearchNotesFts(debouncedSearch, isSearching, {
+    folder: folderFilter,
+    itemId: bookFilterId,
+    unlinkedOnly: bookFilterId === '__none__',
+  });
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<EditorViewMode>('split');
   const [draft, setDraft] = useState<NoteDraft | null>(null);
@@ -638,11 +641,12 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const linkedHighlightsQuery = useItemHighlights(activeItemId);
   const linkedHighlights = linkedHighlightsQuery.data ?? [];
 
-  const deferredPreviewContent = useDeferredValue(draft?.content ?? '');
+  const draftContent = draft?.content ?? '';
+  const deferredPreviewContent = useDeferredValue(draftContent);
 
   const selectedDraftSnippet = useMemo(
-    () => (draft ? buildSnippet(draft.content) : ''),
-    [draft?.content],
+    () => (draftContent ? buildSnippet(draftContent) : ''),
+    [draftContent],
   );
 
   const wikilinksByNoteId = useMemo(() => {

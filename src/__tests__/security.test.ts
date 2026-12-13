@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { zipSync } from 'fflate';
-import { formatClock, formatDurationCompact, formatPeakHour } from '@/features/pomodoro/lib/formatTime';
+import { Window } from 'happy-dom';
 import { buildObsidianMarkdown } from '@/features/notes/lib/obsidianExport';
+import { formatClock, formatDurationCompact, formatPeakHour } from '@/features/pomodoro/lib/formatTime';
 import { safeUnzipEpub } from '@/lib/safeZip';
 import { buildShelfTree } from '@/lib/shelfTree';
 import { sanitizeFtsQuery } from '@/lib/text';
@@ -19,117 +20,6 @@ import {
 } from '@/lib/validation';
 import { sanitizeChapterMarkupToHtml } from '@/services/epubReaderService';
 import type { NoteWithItem, ShelfWithCount } from '@/types/domain';
-
-// Minimal DOM harness for exercising `sanitizeChapterMarkupToHtml` deterministically in bun:test
-class MockAttr {
-  constructor(
-    public name: string,
-    public value: string,
-    public localName: string = name.includes(':') ? name.split(':').pop()! : name,
-  ) {}
-}
-
-class MockTextNode {
-  readonly nodeType = 3;
-  readonly childNodes: never[] = [];
-  constructor(public nodeValue: string) {}
-}
-
-function escapeHtmlAttr(v: string): string {
-  return v
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function escapeHtmlText(v: string): string {
-  return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-const VOID_TAGS = new Set(['br', 'hr', 'img', 'wbr', 'col']);
-
-class MockElement {
-  readonly nodeType = 1;
-  readonly childNodes: Array<MockElement | MockTextNode> = [];
-  readonly attributes: MockAttr[] = [];
-  readonly localName: string;
-
-  constructor(
-    public tagName: string,
-    attrs: Array<[string, string, string?]> = [],
-    children: Array<MockElement | MockTextNode> = [],
-  ) {
-    this.localName = tagName.includes(':') ? tagName.split(':').pop()! : tagName;
-    for (const [n, v, l] of attrs) {
-      this.attributes.push(new MockAttr(n, v, l));
-    }
-    this.childNodes.push(...children);
-  }
-
-  appendChild(child: MockElement | MockTextNode): void {
-    this.childNodes.push(child);
-  }
-
-  getAttribute(name: string): string | null {
-    const found = this.attributes.find((a) => a.name === name);
-    return found ? found.value : null;
-  }
-
-  setAttribute(name: string, value: string): void {
-    const existing = this.attributes.find((a) => a.name === name);
-    if (existing) {
-      existing.value = value;
-    } else {
-      this.attributes.push(new MockAttr(name, value));
-    }
-  }
-
-  getElementsByTagNameNS(_ns: string, local: string): MockElement[] {
-    const out: MockElement[] = [];
-    const visit = (el: MockElement) => {
-      for (const child of el.childNodes) {
-        if (child instanceof MockElement) {
-          if (child.localName.toLowerCase() === local.toLowerCase()) {
-            out.push(child);
-          }
-          visit(child);
-        }
-      }
-    };
-    visit(this);
-    return out;
-  }
-
-  getElementsByTagName(tag: string): MockElement[] {
-    return this.getElementsByTagNameNS('*', tag);
-  }
-
-  serialize(): string {
-    const tag = this.tagName.toLowerCase();
-    const attrStr = this.attributes
-      .map((a) => ` ${a.name}="${escapeHtmlAttr(a.value)}"`)
-      .join('');
-    if (VOID_TAGS.has(tag)) {
-      return `<${tag}${attrStr}>`;
-    }
-    const inner = this.childNodes
-      .map((c) => (c instanceof MockTextNode ? escapeHtmlText(c.nodeValue) : c.serialize()))
-      .join('');
-    return `<${tag}${attrStr}>${inner}</${tag}>`;
-  }
-
-  get innerHTML(): string {
-    return this.childNodes
-      .map((c) => (c instanceof MockTextNode ? escapeHtmlText(c.nodeValue) : c.serialize()))
-      .join('');
-  }
-}
-
-const mockOwnerDoc = {
-  createElement: (tag: string) => new MockElement(tag),
-  createTextNode: (text: string) => new MockTextNode(text),
-} as unknown as Document;
 
 describe('Path, ID & URL Validation (SEC-02, SEC-08, SEC-09, SEC-19, SEC-24)', () => {
   test('validates safe book, cover, and item paths strictly', () => {
@@ -174,6 +64,12 @@ describe('Path, ID & URL Validation (SEC-02, SEC-08, SEC-09, SEC-19, SEC-24)', (
     expect(isSafeHttpUrl('http://asset.localhost/covers/a.webp')).toBe(false);
     expect(isSafeHttpUrl('http://127.0.0.1:1420')).toBe(false);
     expect(isSafeHttpUrl('http://localhost:8080')).toBe(false);
+    expect(isSafeHttpUrl('http://[::ffff:127.0.0.1]/admin')).toBe(false);
+    expect(isSafeHttpUrl('http://[::ffff:7f00:1]/admin')).toBe(false);
+    expect(isSafeHttpUrl('http://[::ffff:0.0.0.0]/')).toBe(false);
+    expect(isSafeHttpUrl('http://[0:0:0:0:0:ffff:7f00:1]/')).toBe(false);
+    expect(isSafeHttpUrl('http://[::127.0.0.1]/')).toBe(false);
+    expect(isSafeHttpUrl('https://[2606:4700:4700::1111]/')).toBe(true);
     expect(isSafeHttpUrl('https://example.org/\nHeader: injected')).toBe(false);
   });
 
@@ -187,77 +83,87 @@ describe('Path, ID & URL Validation (SEC-02, SEC-08, SEC-09, SEC-19, SEC-24)', (
 });
 
 describe('EPUB Allowlist HTML Sanitizer (SEC-01, SEC-08)', () => {
-  test('blocks XML namespace-prefixed dangerous tags, raw-text mXSS, template, style, and DOM clobbering', () => {
-    const body = new MockElement('body', [], [
-      new MockElement('x:script', [], [new MockTextNode('alert(1)')]),
-      new MockElement('x:meta', [['http-equiv', 'refresh'], ['content', '0;url=https://evil.example']]),
-      new MockElement('x:base', [['href', 'https://evil.example/']]),
-      new MockElement('x:style', [], [new MockTextNode('body { display: none; }')]),
-      new MockElement('x:iframe', [['src', 'blob:evil']]),
-      new MockElement('xmp', [], [new MockTextNode('</xmp><img src=x onerror=alert(1)>')]),
-      new MockElement('noembed', [], [new MockTextNode('<script>evil()</script>')]),
-      new MockElement('template', [], [
-        new MockElement('script', [], [new MockTextNode('alert(2)')]),
-      ]),
-      new MockElement(
-        'p',
-        [
-          ['id', 'root'],
-          ['style', 'position:fixed;inset:0;z-index:99999'],
-          ['onclick', 'alert(3)'],
-          ['role', 'dialog'],
-        ],
-        [new MockTextNode('Safe paragraph text')],
-      ),
-      new MockElement(
-        'a',
-        [['p:href', 'javascript:alert(4)', 'href']],
-        [new MockTextNode('Bad link')],
-      ),
-      new MockElement(
-        'a',
-        [['href', 'https://example.org/ref']],
-        [new MockTextNode('External ref')],
-      ),
-      new MockElement('svg', [], [
-        new MockElement('script', [], [new MockTextNode('alert(5)')]),
-        new MockElement('image', [['xlink:href', 'images/cover.jpg', 'href']]),
-        new MockElement('image', [['xlink:href', 'images/vector.svg', 'href']]),
-      ]),
-    ]);
+  test('blocks XML namespace-prefixed dangerous tags, raw-text mXSS, template, style, and DOM clobbering with real DOMParser', () => {
+    const win = new Window();
+    try {
+      const parser = new win.DOMParser();
+      const xhtmlPayload = `<?xml version="1.0" encoding="utf-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:x="urn:evil" xmlns:xlink="http://www.w3.org/1999/xlink">
+          <body>
+            <x:script>alert(1)</x:script>
+            <x:meta http-equiv="refresh" content="0;url=https://evil.example"/>
+            <x:base href="https://evil.example/"/>
+            <x:style>body { display: none; }</x:style>
+            <x:iframe src="blob:evil"></x:iframe>
+            <xmp>&lt;/xmp&gt;&lt;img src=x onerror=alert(1)&gt;</xmp>
+            <noembed>&lt;script&gt;evil()&lt;/script&gt;</noembed>
+            <template><script>alert(2)</script></template>
+            <p id="root" style="position:fixed;inset:0;z-index:99999" onclick="alert(3)" role="dialog">Safe paragraph text</p>
+            <a href="javascript:alert(4)">Bad link</a>
+            <a href="https://example.org/ref">External ref</a>
+            <svg xmlns="http://www.w3.org/2000/svg">
+              <script>alert(5)</script>
+              <image xlink:href="images/cover.jpg"/>
+              <image xlink:href="images/vector.svg"/>
+            </svg>
+          </body>
+        </html>`;
 
-    const fakeDoc = { body } as unknown as Document;
-    const html = sanitizeChapterMarkupToHtml(
-      fakeDoc,
-      'OEBPS/ch1.xhtml',
-      (zipPath) => (zipPath.endsWith('.jpg') ? 'blob:safe-cover' : null),
-      mockOwnerDoc,
-    );
+      const xhtmlDoc = parser.parseFromString(xhtmlPayload, 'application/xhtml+xml');
+      const xhtmlSanitized = sanitizeChapterMarkupToHtml(
+        xhtmlDoc as unknown as Document,
+        'OEBPS/ch1.xhtml',
+        (zipPath) => (zipPath.endsWith('.jpg') ? 'blob:safe-cover' : null),
+        win.document as unknown as Document,
+      );
 
-    expect(html).not.toContain('<script');
-    expect(html).not.toContain('<meta');
-    expect(html).not.toContain('<base');
-    expect(html).not.toContain('<style');
-    expect(html).not.toContain('<iframe');
-    expect(html).not.toContain('<xmp');
-    expect(html).not.toContain('<noembed');
-    expect(html).not.toContain('<template');
-    expect(html).not.toContain('<svg');
-    expect(html).not.toContain('onclick');
-    expect(html).not.toContain('style=');
-    expect(html).not.toContain('role=');
-    expect(html).not.toContain('javascript:');
-    expect(html).not.toContain(' id="root"');
+      const htmlPayload = `<body>
+        <script>alert(1)</script>
+        <xmp></xmp><img src=x onerror=alert(1)>
+        <template><img src=x onerror=alert(2)></template>
+        <p id="root" style="position:fixed" onclick="alert(3)">Safe HTML paragraph</p>
+        <a href="vbscript:msgbox(1)">Bad vbs</a>
+      </body>`;
+      const htmlDoc = parser.parseFromString(htmlPayload, 'text/html');
+      const htmlSanitized = sanitizeChapterMarkupToHtml(
+        htmlDoc as unknown as Document,
+        'OEBPS/ch1.html',
+        () => null,
+        win.document as unknown as Document,
+      );
 
-    // Safe text, anchor mapping, external link attributes, and raster SVG cover extraction preserved
-    expect(html).toContain('data-epub-id="root"');
-    expect(html).toContain('Safe paragraph text');
-    expect(html).toContain('href="https://example.org/ref"');
-    expect(html).toContain('title="https://example.org/ref"');
-    expect(html).toContain('data-epub-external="true"');
-    expect(html).toContain('draggable="false"');
-    expect(html).toContain('<img src="blob:safe-cover">');
-    expect(html).not.toContain('vector.svg');
+      for (const output of [xhtmlSanitized, htmlSanitized]) {
+        expect(output).not.toContain('<script');
+        expect(output).not.toContain('<meta');
+        expect(output).not.toContain('<base');
+        expect(output).not.toContain('<style');
+        expect(output).not.toContain('<iframe');
+        expect(output).not.toContain('<xmp');
+        expect(output).not.toContain('<noembed');
+        expect(output).not.toContain('<template');
+        expect(output).not.toContain('<svg');
+        expect(output).not.toContain('onclick');
+        expect(output).not.toContain('onerror');
+        expect(output).not.toContain('style=');
+        expect(output).not.toContain('role=');
+        expect(output).not.toContain('javascript:');
+        expect(output).not.toContain('vbscript:');
+        expect(output).not.toContain(' id="root"');
+      }
+
+      expect(xhtmlSanitized).toContain('data-epub-id="root"');
+      expect(xhtmlSanitized).toContain('Safe paragraph text');
+      expect(xhtmlSanitized).toContain('href="https://example.org/ref"');
+      expect(xhtmlSanitized).toContain('title="https://example.org/ref"');
+      expect(xhtmlSanitized).toContain('data-epub-external="true"');
+      expect(xhtmlSanitized).toContain('draggable="false"');
+      expect(xhtmlSanitized).toContain('<img src="blob:safe-cover">');
+      expect(xhtmlSanitized).not.toContain('vector.svg');
+      expect(htmlSanitized).toContain('data-epub-id="root"');
+      expect(htmlSanitized).toContain('Safe HTML paragraph');
+    } finally {
+      win.close();
+    }
   });
 });
 
@@ -329,6 +235,7 @@ describe('Obsidian YAML Breakout, Windows Reserved Names & ReDoS (SEC-18, SEC-20
     expect(sanitizeNoteFilename('CON')).toBe('_CON.md');
     expect(sanitizeNoteFilename('nul.md')).toBe('_nul.md');
     expect(sanitizeNoteFolder('../a/../../AUX/./b..')).toBe('a/_AUX/b');
+    expect(sanitizeNoteFolder('Notas: 2026/a<b*c/CON')).toBe('Notas 2026/a b c/_CON');
 
     const start = performance.now();
     const evilFilename = `a${'.'.repeat(50_000)}b`;
@@ -454,34 +361,50 @@ describe('Zustand Persist Rehydration Hardening (SEC-21)', () => {
       },
     };
     const g = globalThis as unknown as {
-      localStorage: Storage;
+      localStorage?: Storage;
       window?: { localStorage: Storage };
     };
-    g.localStorage = mockStorage as unknown as Storage;
-    g.window = { localStorage: mockStorage as unknown as Storage };
+    const prevLocalStorageDesc = Object.getOwnPropertyDescriptor(g, 'localStorage');
+    const prevWindowDesc = Object.getOwnPropertyDescriptor(g, 'window');
 
-    const { usePomodoroStore } = await import('@/store/pomodoroStore');
-    const { useUiStore } = await import('@/store/uiStore');
-    await usePomodoroStore.persist.rehydrate();
-    await useUiStore.persist.rehydrate();
+    try {
+      g.localStorage = mockStorage as unknown as Storage;
+      g.window = { localStorage: mockStorage as unknown as Storage };
 
-    const pomo = usePomodoroStore.getState();
-    expect(pomo.focusMinutes).toBe(1);
-    expect(pomo.shortBreakMinutes).toBe(60);
-    expect(pomo.cyclesBeforeLongBreak).toBe(8);
-    expect(pomo.status).toBe('idle');
-    expect(typeof pomo.start).toBe('function');
+      const { usePomodoroStore } = await import('@/store/pomodoroStore');
+      const { useUiStore } = await import('@/store/uiStore');
+      await usePomodoroStore.persist.rehydrate();
+      await useUiStore.persist.rehydrate();
 
-    const ui = useUiStore.getState();
-    expect(ui.coverSize).toBe(240);
-    expect(ui.viewMode).toBe('grid');
-    expect(ui.sortBy).toBe('created_desc');
-    expect(ui.theme).toBe('dark');
-    expect(ui.expandedShelfIds).toEqual({});
-    expect(ui.activeSection).toBe('all');
-    expect(typeof ui.setTheme).toBe('function');
+      const pomo = usePomodoroStore.getState();
+      expect(pomo.focusMinutes).toBe(1);
+      expect(pomo.shortBreakMinutes).toBe(60);
+      expect(pomo.cyclesBeforeLongBreak).toBe(8);
+      expect(pomo.status).toBe('idle');
+      expect(typeof pomo.start).toBe('function');
 
-    ui.setCoverSize(Number.NaN);
-    expect(useUiStore.getState().coverSize).toBe(240);
+      const ui = useUiStore.getState();
+      expect(ui.coverSize).toBe(240);
+      expect(ui.viewMode).toBe('grid');
+      expect(ui.sortBy).toBe('created_desc');
+      expect(ui.theme).toBe('dark');
+      expect(ui.expandedShelfIds).toEqual({});
+      expect(ui.activeSection).toBe('all');
+      expect(typeof ui.setTheme).toBe('function');
+
+      ui.setCoverSize(Number.NaN);
+      expect(useUiStore.getState().coverSize).toBe(240);
+    } finally {
+      if (prevLocalStorageDesc) {
+        Object.defineProperty(g, 'localStorage', prevLocalStorageDesc);
+      } else {
+        delete g.localStorage;
+      }
+      if (prevWindowDesc) {
+        Object.defineProperty(g, 'window', prevWindowDesc);
+      } else {
+        delete g.window;
+      }
+    }
   });
 });

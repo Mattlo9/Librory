@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -65,6 +66,40 @@ function resolvePlatformEntries(assetName, platforms) {
   }
 
   return entries;
+}
+
+export function extractUpdaterNotesFromMarkdown(markdown) {
+  if (typeof markdown !== 'string' || !markdown.trim()) {
+    return '';
+  }
+
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const paragraphLines = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (paragraphLines.length > 0) break;
+      continue;
+    }
+    if (
+      line.startsWith('#') ||
+      line === '---' ||
+      line.startsWith('- ') ||
+      line.startsWith('* ')
+    ) {
+      if (paragraphLines.length > 0) break;
+      continue;
+    }
+    paragraphLines.push(line);
+  }
+
+  return paragraphLines
+    .join(' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[`*_~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function buildLatestJsonManifest({
@@ -186,7 +221,11 @@ async function main() {
   const releaseId = process.env.RELEASE_ID;
   const version = process.env.VERSION;
   const tag = process.env.TAG;
-  const notes = process.env.RELEASE_NOTES ?? '';
+  const notesFile = process.env.RELEASE_NOTES_FILE;
+  let notes = (process.env.RELEASE_NOTES ?? '').trim();
+  if (!notes && notesFile && existsSync(notesFile)) {
+    notes = extractUpdaterNotesFromMarkdown(readFileSync(notesFile, 'utf8'));
+  }
 
   if (!token || !repo || !releaseId || !version || !tag) {
     throw new Error(

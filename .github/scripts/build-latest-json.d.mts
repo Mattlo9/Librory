@@ -18,6 +18,8 @@ export interface LatestJsonManifest {
   platforms: Record<string, LatestJsonPlatformEntry>;
 }
 
+export function extractUpdaterNotesFromMarkdown(markdown: string): string;
+
 export function buildLatestJsonManifest(input: {
   version: string;
   tag?: string;

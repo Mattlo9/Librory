@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { libraryKeys } from '@/features/library/hooks/useLibraryData';
+import { formatLocalDateKey } from '@/lib/date';
 import { sanitizeFtsQuery } from '@/lib/text';
 import { isTauriRuntime } from '@/services/db';
 import {
@@ -19,9 +20,9 @@ import {
   resetFlashcardProgress,
   reviewFlashcard,
   searchFlashcardsFts,
+  type SearchFlashcardsFtsOptions,
   updateFlashcard,
 } from '@/services/flashcardRepository';
-import { formatLocalDateKey } from '@/services/studySessionRepository';
 import type {
   BulkCreateFlashcardsInput,
   CreateFlashcardInput,
@@ -97,13 +98,36 @@ export function useFlashcardHighlightIds(enabled = true) {
   };
 }
 
-export function useSearchFlashcardsFts(query: string, enabled: boolean) {
+export function useSearchFlashcardsFts(
+  query: string,
+  enabled: boolean,
+  options?: SearchFlashcardsFtsOptions,
+) {
   const tauriActive = isTauriRuntime();
   const normalized = sanitizeFtsQuery(query);
+  const itemId = options?.itemId;
+  const cardType = options?.cardType;
+  const status = options?.status;
+  const localDate = options?.localDate;
+  const limit = options?.limit ?? 50;
 
   return useQuery({
-    queryKey: libraryKeys.searchFlashcardsFts(normalized),
-    queryFn: () => searchFlashcardsFts(query, 50),
+    queryKey: libraryKeys.searchFlashcardsFts(
+      normalized,
+      itemId,
+      cardType,
+      status,
+      localDate,
+      limit,
+    ),
+    queryFn: () =>
+      searchFlashcardsFts(query, {
+        itemId,
+        cardType,
+        status,
+        localDate,
+        limit,
+      }),
     enabled: tauriActive && enabled && normalized.length > 0,
     placeholderData: keepPreviousData,
   });

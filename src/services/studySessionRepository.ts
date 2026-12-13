@@ -1,3 +1,4 @@
+import { formatLocalDateKey, parseLocalDateKey } from '@/lib/date';
 import { invokeDb } from '@/services/db';
 import type {
   CreateStudySessionInput,
@@ -11,6 +12,8 @@ import type {
   StudySession,
   StudyStatsRange,
 } from '@/types/domain';
+
+export { formatLocalDateKey, parseLocalDateKey };
 
 export interface StudySessionWithItemRow extends StudySession {
   item_title: string | null;
@@ -35,43 +38,8 @@ const FULL_MONTH_FMT = new Intl.DateTimeFormat('es', {
   year: 'numeric',
 });
 
-const ISO_DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MIN_EVOLUTION_YEAR_ABSOLUTE = 2000;
 const MAX_EVOLUTION_YEAR_SPAN = 25;
-
-/**
- * Formats a Date in the user's local calendar as YYYY-MM-DD (never UTC).
- */
-export function formatLocalDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-/**
- * Parses a YYYY-MM-DD local date key at local noon to avoid DST shifts.
- * Returns null for malformed date strings.
- */
-export function parseLocalDateKey(key: string): Date | null {
-  if (!ISO_DATE_KEY_RE.test(key)) return null;
-  const year = Number.parseInt(key.slice(0, 4), 10);
-  const month = Number.parseInt(key.slice(5, 7), 10);
-  const day = Number.parseInt(key.slice(8, 10), 10);
-  if (
-    !Number.isFinite(year) ||
-    !Number.isFinite(month) ||
-    !Number.isFinite(day) ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31
-  ) {
-    return null;
-  }
-  const date = new Date(year, month - 1, day, 12, 0, 0, 0);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
 
 function addLocalDays(date: Date, deltaDays: number): Date {
   return new Date(

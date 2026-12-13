@@ -561,8 +561,9 @@ export function EpubReaderView({
         proseRef.current,
         NodeFilter.SHOW_TEXT,
       );
-      let node: Node | null;
-      while ((node = walker.nextNode()) !== null) {
+      while (true) {
+        const node = walker.nextNode();
+        if (node === null) break;
         const rawText = node.textContent;
         if (!rawText || !rawText.trim()) continue;
         const parentEl = node.parentElement;
@@ -1497,6 +1498,7 @@ export function EpubReaderView({
                   )}
                   style={{ fontSize: `${prefs.fontSize}px` }}
                   // HTML reconstruido con lista blanca estricta en epubReaderService.ts.
+                  // biome-ignore lint/security/noDangerouslySetInnerHtml: Output is produced by allowlist DOM sanitizer sanitizeChapterMarkupToHtml.
                   dangerouslySetInnerHTML={{ __html: chapterContent.html }}
                 />
 

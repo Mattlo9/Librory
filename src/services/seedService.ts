@@ -1,6 +1,6 @@
+import { formatLocalDateKey } from '@/lib/date';
 import { hasSampleItems } from '@/services/bookRepository';
 import { invokeDb } from '@/services/db';
-import { formatLocalDateKey } from '@/services/studySessionRepository';
 import type {
   FileFormat,
   FlashcardType,

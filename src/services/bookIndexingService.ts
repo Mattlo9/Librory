@@ -4,19 +4,43 @@ import {
   listUnindexedLocalBooks,
   replaceBookContentIndex,
 } from '@/services/bookContentRepository';
-import {
-  extractEpubTextSections,
-  MAX_INDEX_FILE_BYTES,
-} from '@/services/bookTextExtractor';
+import type { ExtractBookTextOptions } from '@/services/bookTextExtractor';
 import { readStoredFileBytes } from '@/services/fileService';
 import { useIndexingStore } from '@/store/indexingStore';
 import type {
+  BookContentSectionInput,
   BookIndexState,
   LibraryItem,
   UnindexedBookCandidate,
 } from '@/types/domain';
 
+const MAX_INDEX_FILE_BYTES = 128 * 1024 * 1024;
+
 type IndexedListener = (itemId: string, status: BookIndexState) => void;
+
+export interface IndexingServiceDeps {
+  listUnindexedLocalBooks: typeof listUnindexedLocalBooks;
+  replaceBookContentIndex: typeof replaceBookContentIndex;
+  readStoredFileBytes: typeof readStoredFileBytes;
+  extractEpubTextSections?: (
+    bytes: Uint8Array,
+    options?: ExtractBookTextOptions,
+  ) => Promise<BookContentSectionInput[]>;
+}
+
+const defaultDeps: IndexingServiceDeps = {
+  listUnindexedLocalBooks,
+  replaceBookContentIndex,
+  readStoredFileBytes,
+};
+
+let activeDeps: IndexingServiceDeps = defaultDeps;
+
+export function __setIndexingDepsForTest(
+  overrides: Partial<IndexingServiceDeps> | null,
+): void {
+  activeDeps = overrides ? { ...defaultDeps, ...overrides } : defaultDeps;
+}
 
 const queue: UnindexedBookCandidate[] = [];
 const queuedIds = new Set<string>();
@@ -24,9 +48,11 @@ const indexedListeners = new Set<IndexedListener>();
 const resumeWaiters: Array<() => void> = [];
 
 let workerPromise: Promise<void> | null = null;
+let workerGeneration = -1;
+let activeLoopToken: object | null = null;
 let currentAbortController: AbortController | null = null;
 let activeItemId: string | null = null;
-let cancelled = false;
+let runGeneration = 0;
 let completedInBatch = 0;
 let totalInBatch = 0;
 let failedInBatch = 0;
@@ -48,8 +74,8 @@ function notifyItemIndexed(itemId: string, status: BookIndexState): void {
   }
 }
 
-async function waitWhilePaused(): Promise<boolean> {
-  while (!cancelled) {
+async function waitWhilePaused(myGeneration: number): Promise<boolean> {
+  while (myGeneration === runGeneration) {
     const { isPaused, pausedForReader } = useIndexingStore.getState();
     if (!isPaused && !pausedForReader) {
       return true;
@@ -76,12 +102,17 @@ function syncStoreProgress(
 }
 
 function ensureWorkerLoop(): Promise<void> {
-  if (workerPromise) {
+  if (workerPromise && workerGeneration === runGeneration) {
     return workerPromise;
   }
 
-  cancelled = false;
-  workerPromise = (async () => {
+  const previousWorker = workerPromise;
+  const myGeneration = runGeneration;
+  const loopToken = {};
+  workerGeneration = myGeneration;
+  activeLoopToken = loopToken;
+
+  const loopPromise: Promise<void> = (async () => {
     const pdfWorkerState: {
       worker: PDFWorker | null;
       destroy: ((worker: PDFWorker | null | undefined) => void) | null;
@@ -108,9 +139,17 @@ function ensureWorkerLoop(): Promise<void> {
     };
 
     try {
-      while (queue.length > 0 && !cancelled) {
-        const canContinue = await waitWhilePaused();
-        if (!canContinue || cancelled) break;
+      if (previousWorker) {
+        try {
+          await previousWorker;
+        } catch {
+          // Errors from superseded loops are handled by that loop.
+        }
+      }
+
+      while (queue.length > 0 && myGeneration === runGeneration) {
+        const canContinue = await waitWhilePaused(myGeneration);
+        if (!canContinue || myGeneration !== runGeneration) break;
 
         const candidate = queue.shift();
         if (!candidate) break;
@@ -139,13 +178,13 @@ function ensureWorkerLoop(): Promise<void> {
             );
           }
 
-          const bytes = await readStoredFileBytes(candidate.file_path);
-          if (controller.signal.aborted || cancelled) {
+          const bytes = await activeDeps.readStoredFileBytes(candidate.file_path);
+          if (controller.signal.aborted || myGeneration !== runGeneration) {
             break;
           }
 
           const onProgress = (current: number, total: number) => {
-            if (controller.signal.aborted) return;
+            if (controller.signal.aborted || myGeneration !== runGeneration) return;
             useIndexingStore.getState().setProgressState({
               currentUnit: current,
               totalUnits: total,
@@ -154,10 +193,16 @@ function ensureWorkerLoop(): Promise<void> {
 
           const sections =
             candidate.file_format === 'epub'
-              ? await extractEpubTextSections(bytes, {
-                  signal: controller.signal,
-                  onProgress,
-                })
+              ? await (async () => {
+                  const extractEpub =
+                    activeDeps.extractEpubTextSections ??
+                    (await import('@/services/bookTextExtractor'))
+                      .extractEpubTextSections;
+                  return extractEpub(bytes, {
+                    signal: controller.signal,
+                    onProgress,
+                  });
+                })()
               : await (async () => {
                   const { extractPdfTextSections, worker } =
                     await getPdfHelpers();
@@ -169,21 +214,23 @@ function ensureWorkerLoop(): Promise<void> {
                   });
                 })();
 
-          if (controller.signal.aborted || cancelled) {
+          if (controller.signal.aborted || myGeneration !== runGeneration) {
             break;
           }
 
-          const savedStatus = await replaceBookContentIndex({
+          const savedStatus = await activeDeps.replaceBookContentIndex({
             item_id: candidate.id,
             sections,
             status: 'indexed',
           });
           notifyItemIndexed(candidate.id, savedStatus.status);
-          completedInBatch += 1;
+          if (myGeneration === runGeneration) {
+            completedInBatch += 1;
+          }
         } catch (err) {
           const isAbort =
             (err instanceof DOMException && err.name === 'AbortError') ||
-            cancelled ||
+            myGeneration !== runGeneration ||
             controller.signal.aborted;
 
           if (!isAbort) {
@@ -196,7 +243,7 @@ function ensureWorkerLoop(): Promise<void> {
               lastError: `${candidate.title}: ${message}`,
             });
             try {
-              const savedError = await replaceBookContentIndex({
+              const savedError = await activeDeps.replaceBookContentIndex({
                 item_id: candidate.id,
                 sections: [],
                 status: 'error',
@@ -211,7 +258,9 @@ function ensureWorkerLoop(): Promise<void> {
           if (currentAbortController === controller) {
             currentAbortController = null;
           }
-          activeItemId = null;
+          if (activeItemId === candidate.id && myGeneration === runGeneration) {
+            activeItemId = null;
+          }
         }
       }
     } finally {
@@ -219,31 +268,35 @@ function ensureWorkerLoop(): Promise<void> {
         pdfWorkerState.destroy(pdfWorkerState.worker);
       }
       pdfWorkerState.worker = null;
-      workerPromise = null;
-      activeItemId = null;
 
-      const finishedAll = !cancelled && queue.length === 0;
-      syncStoreProgress({
-        isRunning: false,
-        currentItemId: null,
-        currentItemTitle: '',
-        currentUnit: 0,
-        totalUnits: 0,
-        lastCompletedAt:
-          finishedAll && totalInBatch > 0
-            ? Date.now()
-            : useIndexingStore.getState().lastCompletedAt,
-      });
+      if (activeLoopToken === loopToken) {
+        workerPromise = null;
+        activeItemId = null;
 
-      if (finishedAll) {
-        completedInBatch = 0;
-        totalInBatch = 0;
-        failedInBatch = 0;
+        const finishedAll = myGeneration === runGeneration && queue.length === 0;
+        syncStoreProgress({
+          isRunning: false,
+          currentItemId: null,
+          currentItemTitle: '',
+          currentUnit: 0,
+          totalUnits: 0,
+          lastCompletedAt:
+            finishedAll && totalInBatch > 0
+              ? Date.now()
+              : useIndexingStore.getState().lastCompletedAt,
+        });
+
+        if (finishedAll) {
+          completedInBatch = 0;
+          totalInBatch = 0;
+          failedInBatch = 0;
+        }
       }
     }
   })();
 
-  return workerPromise;
+  workerPromise = loopPromise;
+  return loopPromise;
 }
 
 export function onItemIndexed(listener: IndexedListener): () => void {
@@ -286,7 +339,7 @@ export function enqueueBooks(
 }
 
 export async function startAutoIndexing(includeErrors = false): Promise<void> {
-  const candidates = await listUnindexedLocalBooks({
+  const candidates = await activeDeps.listUnindexedLocalBooks({
     includeErrors,
     limit: 500,
   });
@@ -324,7 +377,7 @@ export async function reindexSingleItem(
 }
 
 export async function reindexAllLocalBooks(): Promise<number> {
-  const candidates = await listUnindexedLocalBooks({
+  const candidates = await activeDeps.listUnindexedLocalBooks({
     includeAll: true,
     limit: 2_000,
   });
@@ -359,7 +412,8 @@ export function setReaderPaused(paused: boolean): void {
 }
 
 export function cancelIndexing(): void {
-  cancelled = true;
+  runGeneration += 1;
+  activeItemId = null;
   queue.length = 0;
   queuedIds.clear();
   completedInBatch = 0;

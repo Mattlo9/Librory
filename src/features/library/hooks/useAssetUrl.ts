@@ -1,10 +1,61 @@
-import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { isSafeStoredCoverPath } from '@/lib/validation';
 import { isTauriRuntime } from '@/services/db';
 import { buildAssetUrlSync, getAppDataDir } from '@/services/fileService';
 
-const APP_DATA_DIR_QUERY_KEY = ['app', 'data-dir'] as const;
+let cachedAppDataDir: string | null = null;
+let appDataDirInFlight: Promise<string> | null = null;
+const appDataDirListeners = new Set<() => void>();
+
+let fetchAppDataDirImpl: () => Promise<string> = getAppDataDir;
+
+export function __resetAppDataDirSingletonForTest(
+  loader?: () => Promise<string>,
+): void {
+  cachedAppDataDir = null;
+  appDataDirInFlight = null;
+  appDataDirListeners.clear();
+  fetchAppDataDirImpl = loader ?? getAppDataDir;
+}
+
+function noopSubscribe(): () => void {
+  return () => {};
+}
+
+function ensureAppDataDirLoaded(): void {
+  if (cachedAppDataDir !== null || appDataDirInFlight !== null) {
+    return;
+  }
+  appDataDirInFlight = fetchAppDataDirImpl()
+    .then((dir) => {
+      cachedAppDataDir = dir;
+      appDataDirInFlight = null;
+      for (const listener of Array.from(appDataDirListeners)) {
+        listener();
+      }
+      appDataDirListeners.clear();
+      return dir;
+    })
+    .catch((error: unknown) => {
+      appDataDirInFlight = null;
+      throw error;
+    });
+}
+
+function subscribeAppDataDir(listener: () => void): () => void {
+  if (cachedAppDataDir !== null) {
+    return () => {};
+  }
+  appDataDirListeners.add(listener);
+  ensureAppDataDirLoaded();
+  return () => {
+    appDataDirListeners.delete(listener);
+  };
+}
+
+function getAppDataDirSnapshot(): string | null {
+  return cachedAppDataDir;
+}
 
 const coverNonces = new Map<string, number>();
 const listenersByPath = new Map<string, Set<() => void>>();
@@ -50,7 +101,7 @@ export function bumpCoverNonce(coverPath: string | null | undefined): void {
 
 /**
  * Resolves a strictly validated stored cover path (`covers/<id>.webp`) synchronously
- * using a single cached `appDataDir` query per session and per-path nonce cache-busting.
+ * using a module-level `appDataDir` singleton (zero per-card QueryObservers) and per-path nonce cache-busting.
  */
 export function useAssetUrl(
   relativePath: string | null | undefined,
@@ -58,14 +109,18 @@ export function useAssetUrl(
 ): string | null {
   const tauriActive = isTauriRuntime();
   const validCoverPath = isSafeStoredCoverPath(relativePath) ? relativePath : null;
+  const shouldLoadDir = Boolean(tauriActive && validCoverPath);
 
-  const { data: appDataDir } = useQuery({
-    queryKey: APP_DATA_DIR_QUERY_KEY,
-    queryFn: getAppDataDir,
-    enabled: Boolean(tauriActive && validCoverPath),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: Number.POSITIVE_INFINITY,
-  });
+  const subscribeDir = useCallback(
+    (listener: () => void) =>
+      shouldLoadDir ? subscribeAppDataDir(listener) : noopSubscribe(),
+    [shouldLoadDir],
+  );
+  const appDataDir = useSyncExternalStore(
+    subscribeDir,
+    getAppDataDirSnapshot,
+    () => null,
+  );
 
   const subscribe = useCallback(
     (listener: () => void) => subscribeCoverNonce(validCoverPath, listener),

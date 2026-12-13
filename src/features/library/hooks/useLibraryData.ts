@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { bumpCoverNonce } from '@/features/library/hooks/useAssetUrl';
+import { formatLocalDateKey } from '@/lib/date';
 import { collectDescendantShelfIds } from '@/lib/shelfTree';
 import { sanitizeFtsQuery } from '@/lib/text';
 import {
@@ -23,13 +24,13 @@ import {
 } from '@/services/bookRepository';
 import { isTauriRuntime } from '@/services/db';
 import { ensureStorageDirectories } from '@/services/fileService';
-import { formatLocalDateKey } from '@/services/studySessionRepository';
 import {
   createHighlight,
   deleteHighlight,
   listHighlightsByItem,
   listHighlightsWithItems,
   searchHighlightsFts,
+  type SearchHighlightsFtsOptions,
   updateHighlight,
 } from '@/services/highlightRepository';
 import {
@@ -85,8 +86,20 @@ export const libraryKeys = {
   itemHighlights: (itemId: string) =>
     ['library', 'item-highlights', itemId] as const,
   searchHighlightsFtsRoot: ['library', 'search-highlights-fts'] as const,
-  searchHighlightsFts: (query: string) =>
-    ['library', 'search-highlights-fts', query] as const,
+  searchHighlightsFts: (
+    query: string,
+    color?: string | null,
+    itemId?: string | null,
+    limit?: number,
+  ) =>
+    [
+      'library',
+      'search-highlights-fts',
+      query,
+      color && color !== 'all' ? color : 'all',
+      itemId && itemId !== 'all' ? itemId : 'all',
+      limit ?? 50,
+    ] as const,
   notes: ['library', 'notes'] as const,
   itemNotesRoot: ['library', 'item-notes'] as const,
   itemNotes: (itemId: string) => ['library', 'item-notes', itemId] as const,
@@ -94,8 +107,21 @@ export const libraryKeys = {
   itemNotesCount: (itemId: string) =>
     ['library', 'item-notes-count', itemId] as const,
   searchNotesFtsRoot: ['library', 'search-notes-fts'] as const,
-  searchNotesFts: (query: string) =>
-    ['library', 'search-notes-fts', query] as const,
+  searchNotesFts: (
+    query: string,
+    folder?: string | null,
+    itemId?: string | null,
+    unlinkedOnly?: boolean,
+    limit?: number,
+  ) =>
+    [
+      'library',
+      'search-notes-fts',
+      query,
+      folder && folder !== 'all' ? folder : 'all',
+      unlinkedOnly ? '__none__' : itemId && itemId !== 'all' ? itemId : 'all',
+      limit ?? 50,
+    ] as const,
   flashcardsRoot: ['library', 'flashcards'] as const,
   flashcards: ['library', 'flashcards', 'list'] as const,
   dueFlashcardsRoot: ['library', 'due-flashcards'] as const,
@@ -106,8 +132,24 @@ export const libraryKeys = {
   flashcardStats: (localDate: string) =>
     ['library', 'flashcard-stats', localDate] as const,
   searchFlashcardsFtsRoot: ['library', 'search-flashcards-fts'] as const,
-  searchFlashcardsFts: (query: string) =>
-    ['library', 'search-flashcards-fts', query] as const,
+  searchFlashcardsFts: (
+    query: string,
+    itemId?: string | null,
+    cardType?: string | null,
+    status?: string | null,
+    localDate?: string | null,
+    limit?: number,
+  ) =>
+    [
+      'library',
+      'search-flashcards-fts',
+      query,
+      itemId && itemId !== 'all' ? itemId : 'all',
+      cardType && cardType !== 'all' ? cardType : 'all',
+      status && status !== 'all' ? status : 'all',
+      status === 'due' ? (localDate ?? '') : '',
+      limit ?? 50,
+    ] as const,
   stats: ['library', 'stats'] as const,
   activityStatsRoot: ['library', 'activity-stats'] as const,
   activityStats: (range: ActivityRange) =>
@@ -383,13 +425,20 @@ export function useItemHighlights(itemId: string | null) {
   });
 }
 
-export function useSearchHighlightsFts(query: string, enabled: boolean) {
+export function useSearchHighlightsFts(
+  query: string,
+  enabled: boolean,
+  options?: SearchHighlightsFtsOptions,
+) {
   const tauriActive = isTauriRuntime();
   const normalized = sanitizeFtsQuery(query);
+  const color = options?.color;
+  const itemId = options?.itemId;
+  const limit = options?.limit ?? 50;
 
   return useQuery({
-    queryKey: libraryKeys.searchHighlightsFts(normalized),
-    queryFn: () => searchHighlightsFts(query, 50),
+    queryKey: libraryKeys.searchHighlightsFts(normalized, color, itemId, limit),
+    queryFn: () => searchHighlightsFts(query, { color, itemId, limit }),
     enabled: tauriActive && enabled && normalized.length > 0,
     placeholderData: keepPreviousData,
   });

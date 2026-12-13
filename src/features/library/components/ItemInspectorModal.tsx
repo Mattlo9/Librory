@@ -52,7 +52,6 @@ import { isItemReadableLocally } from '@/lib/highlights';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_SINGULAR } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import { reindexSingleItem } from '@/services/bookIndexingService';
 import { useIndexingStore } from '@/store/indexingStore';
 import { useUiStore } from '@/store/uiStore';
 import {
@@ -434,11 +433,13 @@ function InspectorBody({
                 disabled={isIndexingThis}
                 onClick={() => {
                   setActionError(null);
-                  void reindexSingleItem(item).catch((err: unknown) => {
-                    setActionError(
-                      err instanceof Error ? err.message : String(err),
-                    );
-                  });
+                  void import('@/services/bookIndexingService')
+                    .then((mod) => mod.reindexSingleItem(item))
+                    .catch((err: unknown) => {
+                      setActionError(
+                        err instanceof Error ? err.message : String(err),
+                      );
+                    });
                 }}
               >
                 <RefreshCw className="size-3" />

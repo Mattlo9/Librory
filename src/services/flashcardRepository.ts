@@ -1,10 +1,11 @@
+import { formatLocalDateKey } from '@/lib/date';
 import { sanitizeFtsQuery } from '@/lib/text';
 import { invokeDb } from '@/services/db';
-import { formatLocalDateKey } from '@/services/studySessionRepository';
 import type {
   BulkCreateFlashcardsInput,
   CreateFlashcardInput,
   FlashcardStatsSummary,
+  FlashcardType,
   FlashcardWithItem,
   ReviewFlashcardInput,
   ReviewFlashcardResult,
@@ -33,17 +34,44 @@ export async function listFlashcardHighlightIds(): Promise<string[]> {
   return invokeDb<string[]>('db_list_flashcard_highlight_ids');
 }
 
+export type FlashcardFtsStatusFilter =
+  | 'all'
+  | 'due'
+  | 'new'
+  | 'learning'
+  | 'mature'
+  | 'suspended';
+
+export interface SearchFlashcardsFtsOptions {
+  itemId?: string | null;
+  cardType?: FlashcardType | 'all' | null;
+  status?: FlashcardFtsStatusFilter | null;
+  localDate?: string | null;
+  limit?: number;
+}
+
 export async function searchFlashcardsFts(
   query: string,
-  limit = 50,
+  limitOrOptions: number | SearchFlashcardsFtsOptions = 50,
 ): Promise<FlashcardWithItem[]> {
   if (!sanitizeFtsQuery(query)) {
     return [];
   }
+  const opts: SearchFlashcardsFtsOptions =
+    typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
+  const rawLimit = opts.limit ?? 50;
   const safeLimit =
-    Number.isFinite(limit) && limit > 0 ? Math.min(200, Math.floor(limit)) : 50;
+    Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 50;
+  const status = opts.status && opts.status !== 'all' ? opts.status : null;
+  const localDate =
+    status === 'due' ? (opts.localDate ?? formatLocalDateKey(new Date())) : null;
+
   return invokeDb<FlashcardWithItem[]>('db_search_flashcards_fts', {
     query,
+    itemId: opts.itemId && opts.itemId !== 'all' ? opts.itemId : null,
+    cardType: opts.cardType && opts.cardType !== 'all' ? opts.cardType : null,
+    status,
+    localDate,
     limit: safeLimit,
   });
 }

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { formatLocalDateKey } from '@/services/studySessionRepository';
+import { formatLocalDateKey } from '@/lib/date';
 import { createDedupLocalStorage } from '@/store/persistStorage';
 import type { CreateStudySessionInput, PomodoroPhase } from '@/types/domain';
 

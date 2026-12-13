@@ -26,10 +26,43 @@ interface UpdaterState {
 }
 
 let pendingUpdate: Update | null = null;
-let upToDateResetTimer: number | null = null;
+let upToDateResetTimer: ReturnType<typeof setTimeout> | null = null;
 
-function isTauriEnvironment(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+export interface UpdaterRuntimeDeps {
+  isTauri: () => boolean;
+  isDev: () => boolean;
+  getVersion: () => Promise<string>;
+  check: () => Promise<Update | null>;
+  relaunch: () => Promise<void>;
+}
+
+const defaultUpdaterDeps: UpdaterRuntimeDeps = {
+  isTauri: () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window,
+  isDev: () => Boolean(import.meta.env.DEV),
+  getVersion: async () => {
+    const { getVersion } = await import('@tauri-apps/api/app');
+    return getVersion();
+  },
+  check: async () => {
+    const { check } = await import('@tauri-apps/plugin-updater');
+    return check();
+  },
+  relaunch: async () => {
+    const { relaunch } = await import('@tauri-apps/plugin-process');
+    await relaunch();
+  },
+};
+
+let updaterDeps: UpdaterRuntimeDeps = defaultUpdaterDeps;
+
+export function __setUpdaterDepsForTest(
+  overrides: Partial<UpdaterRuntimeDeps> | null,
+): void {
+  updaterDeps = overrides ? { ...defaultUpdaterDeps, ...overrides } : defaultUpdaterDeps;
+  if (!overrides) {
+    pendingUpdate = null;
+    clearResetTimer();
+  }
 }
 
 function extractErrorMessage(error: unknown, fallback: string): string {
@@ -53,7 +86,7 @@ function extractErrorMessage(error: unknown, fallback: string): string {
 
 function clearResetTimer(): void {
   if (upToDateResetTimer !== null) {
-    window.clearTimeout(upToDateResetTimer);
+    globalThis.clearTimeout(upToDateResetTimer);
     upToDateResetTimer = null;
   }
 }
@@ -79,10 +112,9 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   dismissed: false,
 
   loadCurrentVersion: async () => {
-    if (!isTauriEnvironment() || get().currentVersion !== null) return;
+    if (!updaterDeps.isTauri() || get().currentVersion !== null) return;
     try {
-      const { getVersion } = await import('@tauri-apps/api/app');
-      const version = await getVersion();
+      const version = await updaterDeps.getVersion();
       set({ currentVersion: version });
     } catch {
       // Leave currentVersion null if app metadata is unavailable.
@@ -91,8 +123,8 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
   checkForUpdates: async (options) => {
     const silent = options?.silent ?? false;
-    if (!isTauriEnvironment()) return;
-    if (silent && import.meta.env.DEV) return;
+    if (!updaterDeps.isTauri()) return;
+    if (silent && updaterDeps.isDev()) return;
 
     const currentStatus = get().status;
     if (currentStatus === 'checking' || currentStatus === 'downloading') return;
@@ -105,8 +137,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
     });
 
     try {
-      const { check } = await import('@tauri-apps/plugin-updater');
-      const update = await check();
+      const update = await updaterDeps.check();
       if (!update) {
         await releasePendingUpdate();
         if (silent) {
@@ -123,7 +154,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
             releaseNotes: null,
             downloadProgress: null,
           });
-          upToDateResetTimer = window.setTimeout(() => {
+          upToDateResetTimer = globalThis.setTimeout(() => {
             upToDateResetTimer = null;
             if (get().status === 'up-to-date') {
               set({ status: 'idle' });
@@ -201,8 +232,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
       pendingUpdate = null;
       set({ status: 'ready', downloadProgress: 100 });
-      const { relaunch } = await import('@tauri-apps/plugin-process');
-      await relaunch();
+      await updaterDeps.relaunch();
     } catch (error) {
       const message = extractErrorMessage(
         error,

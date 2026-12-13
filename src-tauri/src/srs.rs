@@ -278,18 +278,9 @@ mod tests {
     fn parses_and_adds_calendar_dates_across_leap_years() {
         assert_eq!(parse_iso_date_to_days("1970-01-01").unwrap(), 0);
         assert_eq!(days_to_iso_date(0), "1970-01-01");
-        assert_eq!(
-            add_days_to_iso_date("2024-02-28", 1).unwrap(),
-            "2024-02-29"
-        );
-        assert_eq!(
-            add_days_to_iso_date("2026-02-28", 1).unwrap(),
-            "2026-03-01"
-        );
-        assert_eq!(
-            add_days_to_iso_date("2026-12-31", 1).unwrap(),
-            "2027-01-01"
-        );
+        assert_eq!(add_days_to_iso_date("2024-02-28", 1).unwrap(), "2024-02-29");
+        assert_eq!(add_days_to_iso_date("2026-02-28", 1).unwrap(), "2026-03-01");
+        assert_eq!(add_days_to_iso_date("2026-12-31", 1).unwrap(), "2027-01-01");
         assert!(parse_iso_date_to_days("2026-02-29").is_err());
         assert!(parse_iso_date_to_days("2026-13-01").is_err());
     }

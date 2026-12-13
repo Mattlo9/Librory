@@ -14,6 +14,7 @@ import {
   listNotesByItem,
   listNotesWithItems,
   searchNotesFts,
+  type SearchNotesFtsOptions,
   updateNote,
 } from '@/services/noteRepository';
 import type {
@@ -99,13 +100,28 @@ export function useItemNotes(
   });
 }
 
-export function useSearchNotesFts(query: string, enabled: boolean) {
+export function useSearchNotesFts(
+  query: string,
+  enabled: boolean,
+  options?: SearchNotesFtsOptions,
+) {
   const tauriActive = isTauriRuntime();
   const normalized = sanitizeFtsQuery(query);
+  const folder = options?.folder;
+  const itemId = options?.itemId;
+  const unlinkedOnly = options?.unlinkedOnly;
+  const limit = options?.limit ?? 50;
 
   return useQuery({
-    queryKey: libraryKeys.searchNotesFts(normalized),
-    queryFn: () => searchNotesFts(query, 50),
+    queryKey: libraryKeys.searchNotesFts(
+      normalized,
+      folder,
+      itemId,
+      unlinkedOnly,
+      limit,
+    ),
+    queryFn: () =>
+      searchNotesFts(query, { folder, itemId, unlinkedOnly, limit }),
     enabled: tauriActive && enabled && normalized.length > 0,
     placeholderData: keepPreviousData,
   });

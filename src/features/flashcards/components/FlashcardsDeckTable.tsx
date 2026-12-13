@@ -280,18 +280,22 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
   onOpenBulkImport,
   onCreateNew,
 }: FlashcardsDeckTableProps) {
+  const [statusFilter, setStatusFilter] = useState<DeckStatusFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<FlashcardType | 'all'>('all');
   const [searchText, setSearchText] = useState('');
   const debouncedQuery = useDebouncedValue(searchText, 150);
   const trimmedQuery = debouncedQuery.trim();
   const isFtsActive = trimmedQuery.length > 0;
 
-  const ftsQuery = useSearchFlashcardsFts(trimmedQuery, isFtsActive);
+  const ftsQuery = useSearchFlashcardsFts(trimmedQuery, isFtsActive, {
+    itemId: selectedItemIdFilter,
+    cardType: typeFilter,
+    status: statusFilter,
+    localDate,
+  });
   const updateFlashcard = useUpdateFlashcard();
   const resetFlashcard = useResetFlashcardProgress();
   const deleteFlashcard = useDeleteFlashcard();
-
-  const [statusFilter, setStatusFilter] = useState<DeckStatusFilter>('all');
-  const [typeFilter, setTypeFilter] = useState<FlashcardType | 'all'>('all');
   const [cardToDelete, setCardToDelete] = useState<FlashcardWithItem | null>(
     null,
   );

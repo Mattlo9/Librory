@@ -190,6 +190,7 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const gradientId = useId();
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Clear hovered bucket index when chart granularity or mode changes.
   useEffect(() => {
     setHoveredIndex(null);
   }, [granularity, chartMode]);

@@ -1,10 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import { formatDurationCompact } from '@/features/pomodoro/lib/formatTime';
+import { formatLocalDateKey, parseLocalDateKey } from '@/lib/date';
 import { cn } from '@/lib/utils';
-import {
-  formatLocalDateKey,
-  parseLocalDateKey,
-} from '@/services/studySessionRepository';
 import type { StudyHeatmapDay, StudyStatsRange } from '@/types/domain';
 
 interface StudyHeatmapProps {

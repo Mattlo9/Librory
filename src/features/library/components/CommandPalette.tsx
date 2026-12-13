@@ -129,7 +129,9 @@ function CommandPaletteContent({
   const debouncedQuery = useDebouncedValue(query, FTS_DEBOUNCE_MS);
 
   const searchQuery = useSearchItemsFts(debouncedQuery, true);
-  const highlightsSearchQuery = useSearchHighlightsFts(debouncedQuery, true);
+  const highlightsSearchQuery = useSearchHighlightsFts(debouncedQuery, true, {
+    limit: 8,
+  });
   const contentSearchQuery = useBookContentSearch(
     { query: debouncedQuery, limit: 6 },
     debouncedQuery.trim().length > 0,
@@ -430,6 +432,7 @@ function CommandPaletteContent({
     onCreateShelf,
     onCreateTag,
     onImportFiles,
+    openContentSearch,
     seedSampleAsync,
     selectionMode,
     setActiveStatusFilter,

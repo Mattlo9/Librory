@@ -1,6 +1,6 @@
 use crate::validation::{
     ensure_not_symlink, is_windows_reserved_name, reject_unsafe_os_path,
-    strip_windows_verbatim_prefix,
+    sanitize_note_folder_segments, strip_windows_verbatim_prefix,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use tauri_plugin_dialog::DialogExt;
 
 const MAX_FILENAME_STEM_CHARS: usize = 120;
-const MAX_FOLDER_SEG_CHARS: usize = 80;
-const MAX_FOLDER_DEPTH: usize = 8;
 const MAX_SINGLE_EXPORT_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
 const MAX_VAULT_ENTRIES: usize = 10_000;
 const MAX_VAULT_TOTAL_BYTES: usize = 200 * 1024 * 1024; // 200 MiB
@@ -32,11 +30,7 @@ pub struct VaultExportReport {
 }
 
 fn is_forbidden_filename_char(ch: char) -> bool {
-    ch.is_control()
-        || matches!(
-            ch,
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
-        )
+    ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
 }
 
 fn sanitize_stem(raw: &str, strip_suffixes: &[&str], default_stem: &str) -> String {
@@ -55,7 +49,13 @@ fn sanitize_stem(raw: &str, strip_suffixes: &[&str], default_stem: &str) -> Stri
 
     let cleaned: String = without_ext
         .chars()
-        .map(|ch| if is_forbidden_filename_char(ch) { ' ' } else { ch })
+        .map(|ch| {
+            if is_forbidden_filename_char(ch) {
+                ' '
+            } else {
+                ch
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -85,38 +85,21 @@ pub fn sanitize_tsv_filename(raw: &str) -> String {
 }
 
 pub fn sanitize_folder_segments(folder: &str) -> Vec<String> {
-    folder
-        .split(['/', '\\'])
-        .filter_map(|raw_seg| {
-            let trimmed = raw_seg.trim();
-            if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
-                return None;
-            }
-            let cleaned: String = trimmed
-                .chars()
-                .map(|ch| if is_forbidden_filename_char(ch) { ' ' } else { ch })
-                .collect::<String>()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            let pre_trimmed = cleaned.trim_matches(|ch: char| ch == '.' || ch == ' ');
-            let limited: String = pre_trimmed.chars().take(MAX_FOLDER_SEG_CHARS).collect();
-            let final_seg = limited.trim_matches(|ch: char| ch == '.' || ch == ' ');
-            if final_seg.is_empty() || final_seg == "." || final_seg == ".." {
-                None
-            } else if is_windows_reserved_name(final_seg) {
-                Some(format!("_{final_seg}"))
-            } else {
-                Some(final_seg.to_string())
-            }
-        })
-        .take(MAX_FOLDER_DEPTH)
-        .collect()
+    sanitize_note_folder_segments(folder)
 }
 
-fn ensure_allowed_extension(path: &Path, allowed_exts: &[&str], fallback_ext: &str, default_stem: &str) -> PathBuf {
+fn ensure_allowed_extension(
+    path: &Path,
+    allowed_exts: &[&str],
+    fallback_ext: &str,
+    default_stem: &str,
+) -> PathBuf {
     match path.extension().and_then(|ext| ext.to_str()) {
-        Some(ext) if allowed_exts.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed)) => {
+        Some(ext)
+            if allowed_exts
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed)) =>
+        {
             path.to_path_buf()
         }
         _ => {
@@ -163,8 +146,9 @@ fn write_unique_vault_file(
             .open(&candidate)
         {
             Ok(mut file) => {
-                file.write_all(content)
-                    .map_err(|_| "No se pudo escribir el archivo Markdown exportado.".to_string())?;
+                file.write_all(content).map_err(|_| {
+                    "No se pudo escribir el archivo Markdown exportado.".to_string()
+                })?;
                 used_keys.insert(key);
                 return Ok(candidate);
             }
@@ -173,7 +157,9 @@ fn write_unique_vault_file(
                 continue;
             }
             Err(_) => {
-                return Err("No se pudo crear el archivo Markdown en la bóveda destino.".to_string());
+                return Err(
+                    "No se pudo crear el archivo Markdown en la bóveda destino.".to_string()
+                );
             }
         }
     }
@@ -198,7 +184,9 @@ fn write_single_checked_with_extensions(
     reject_unsafe_os_path(&resolved)?;
     if let Some(stem) = resolved.file_stem().and_then(|s| s.to_str()) {
         if is_windows_reserved_name(stem) {
-            return Err("El nombre de archivo destino es un nombre reservado del sistema.".to_string());
+            return Err(
+                "El nombre de archivo destino es un nombre reservado del sistema.".to_string(),
+            );
         }
     }
 
@@ -273,7 +261,9 @@ fn export_vault_to_root(
     let total_bytes: usize = entries
         .iter()
         .try_fold(0usize, |acc, e| acc.checked_add(e.content.len()))
-        .ok_or_else(|| "El tamaño total de la exportación excede el límite permitido.".to_string())?;
+        .ok_or_else(|| {
+            "El tamaño total de la exportación excede el límite permitido.".to_string()
+        })?;
     if total_bytes > MAX_VAULT_TOTAL_BYTES {
         return Err("La exportación supera el límite máximo de 200 MB.".to_string());
     }
@@ -350,7 +340,9 @@ pub async fn export_markdown_file(
     content: String,
 ) -> Result<Option<String>, String> {
     if content.len() > MAX_SINGLE_EXPORT_BYTES {
-        return Err("La nota excede el tamaño máximo permitido para exportación (16 MB).".to_string());
+        return Err(
+            "La nota excede el tamaño máximo permitido para exportación (16 MB).".to_string(),
+        );
     }
     let safe_name = sanitize_filename(&suggested_filename);
 
@@ -419,7 +411,10 @@ pub async fn export_anki_tsv(
     content: String,
 ) -> Result<Option<String>, String> {
     if content.len() > MAX_SINGLE_EXPORT_BYTES {
-        return Err("El archivo TSV excede el tamaño máximo permitido para exportación (16 MB).".to_string());
+        return Err(
+            "El archivo TSV excede el tamaño máximo permitido para exportación (16 MB)."
+                .to_string(),
+        );
     }
     let safe_name = sanitize_tsv_filename(&suggested_filename);
 
@@ -478,10 +473,8 @@ mod tests {
 
     #[test]
     fn exports_vault_without_overwriting_existing_or_case_colliding_files() {
-        let unique_dir = std::env::temp_dir().join(format!(
-            "librory_vault_test_{}",
-            uuid::Uuid::new_v4()
-        ));
+        let unique_dir =
+            std::env::temp_dir().join(format!("librory_vault_test_{}", uuid::Uuid::new_v4()));
         let sub = unique_dir.join("Lecturas").join("2026");
         fs::create_dir_all(&sub).unwrap();
         let preexisting = sub.join("Ideas.md");
@@ -509,10 +502,22 @@ mod tests {
         assert_eq!(report.exported_count, 3);
 
         // Pre-existing note MUST NOT be overwritten
-        assert_eq!(fs::read_to_string(&preexisting).unwrap(), "# Pre-existing user note");
-        assert_eq!(fs::read_to_string(sub.join("Ideas (2).md")).unwrap(), "# Ideas 1");
-        assert_eq!(fs::read_to_string(sub.join("ideas (3).md")).unwrap(), "# Ideas 2");
-        assert_eq!(fs::read_to_string(unique_dir.join("Raiz.md")).unwrap(), "# Raiz");
+        assert_eq!(
+            fs::read_to_string(&preexisting).unwrap(),
+            "# Pre-existing user note"
+        );
+        assert_eq!(
+            fs::read_to_string(sub.join("Ideas (2).md")).unwrap(),
+            "# Ideas 1"
+        );
+        assert_eq!(
+            fs::read_to_string(sub.join("ideas (3).md")).unwrap(),
+            "# Ideas 2"
+        );
+        assert_eq!(
+            fs::read_to_string(unique_dir.join("Raiz.md")).unwrap(),
+            "# Raiz"
+        );
 
         let _ = fs::remove_dir_all(&unique_dir);
     }
@@ -537,7 +542,10 @@ mod tests {
 
     #[test]
     fn sanitizes_anki_tsv_filenames_and_reserved_names() {
-        assert_eq!(sanitize_tsv_filename("Mazo: Repaso / 2026?"), "Mazo Repaso 2026.tsv");
+        assert_eq!(
+            sanitize_tsv_filename("Mazo: Repaso / 2026?"),
+            "Mazo Repaso 2026.tsv"
+        );
         assert_eq!(sanitize_tsv_filename("   ...  "), "librory-flashcards.tsv");
         assert_eq!(sanitize_tsv_filename("cards.tsv"), "cards.tsv");
         assert_eq!(sanitize_tsv_filename("cards.TXT"), "cards.tsv");

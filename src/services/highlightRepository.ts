@@ -3,6 +3,7 @@ import { invokeDb } from '@/services/db';
 import type {
   CreateHighlightInput,
   Highlight,
+  HighlightColor,
   HighlightWithItem,
   UpdateHighlightInput,
 } from '@/types/domain';
@@ -35,16 +36,28 @@ export async function updateHighlight(
   return invokeDb<Highlight | null>('db_update_highlight', { id, patch });
 }
 
+export interface SearchHighlightsFtsOptions {
+  color?: HighlightColor | 'all' | null;
+  itemId?: string | null;
+  limit?: number;
+}
+
 export async function searchHighlightsFts(
   query: string,
-  limit = 50,
+  limitOrOptions: number | SearchHighlightsFtsOptions = 50,
 ): Promise<HighlightWithItem[]> {
   if (!sanitizeFtsQuery(query)) {
     return [];
   }
-  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(200, Math.floor(limit)) : 50;
+  const opts: SearchHighlightsFtsOptions =
+    typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
+  const rawLimit = opts.limit ?? 50;
+  const safeLimit =
+    Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 50;
   return invokeDb<HighlightWithItem[]>('db_search_highlights_fts', {
     query,
+    color: opts.color && opts.color !== 'all' ? opts.color : null,
+    itemId: opts.itemId && opts.itemId !== 'all' ? opts.itemId : null,
     limit: safeLimit,
   });
 }
