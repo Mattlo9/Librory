@@ -108,6 +108,11 @@ const LazyNotesView = lazy(() =>
     default: m.NotesView,
   })),
 );
+const LazyReviewView = lazy(() =>
+  import('@/features/flashcards/components/ReviewView').then((m) => ({
+    default: m.ReviewView,
+  })),
+);
 
 function preloadCommandPalette(): void {
   void loadCommandPalette();
@@ -231,6 +236,7 @@ const EMPTY_NAV_COUNTS = {
   recent: 0,
   highlights: 0,
   notes: 0,
+  due_flashcards: 0,
 };
 
 const EMPTY_TYPE_COUNTS: Record<ItemType | 'all', number> = {
@@ -530,9 +536,11 @@ export function App() {
   }
 
   const isHighlightsView = activeSection === 'highlights';
+  const isReviewView = activeSection === 'review';
   const isNotesView = activeSection === 'notes';
   const isStatsView = activeSection === 'stats';
-  const isSecondaryView = isHighlightsView || isNotesView || isStatsView;
+  const isSecondaryView =
+    isHighlightsView || isReviewView || isNotesView || isStatsView;
   const hasActiveFilters =
     activeTypeFilter !== 'all' ||
     (activeSection !== 'inbox' && activeStatusFilter !== 'all');
@@ -609,6 +617,13 @@ export function App() {
               {isHighlightsView ? (
                 <Suspense fallback={LIBRARY_LOADING_SKELETON}>
                   <LazyHighlightsView
+                    onOpenItem={setSelectedItemId}
+                    onOpenInReader={openReader}
+                  />
+                </Suspense>
+              ) : isReviewView ? (
+                <Suspense fallback={LIBRARY_LOADING_SKELETON}>
+                  <LazyReviewView
                     onOpenItem={setSelectedItemId}
                     onOpenInReader={openReader}
                   />

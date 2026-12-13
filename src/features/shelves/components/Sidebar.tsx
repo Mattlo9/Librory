@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -74,6 +75,7 @@ interface SidebarProps {
     recent: number;
     highlights: number;
     notes: number;
+    due_flashcards: number;
   };
   shelves: ShelfWithCount[];
   tags: TagWithCount[];
@@ -89,6 +91,7 @@ const LIBRARY_ICON = <Library className="size-4" />;
 const FAVORITES_ICON = <Star className="size-4" />;
 const RECENT_ICON = <Clock className="size-4" />;
 const HIGHLIGHTS_ICON = <Highlighter className="size-4" />;
+const REVIEW_ICON = <Brain className="size-4" />;
 const NOTES_ICON = <NotebookPen className="size-4" />;
 const STATS_ICON = <BarChart3 className="size-4" />;
 
@@ -381,6 +384,7 @@ export const Sidebar = memo(function Sidebar({
     () => navigate('highlights'),
     [navigate],
   );
+  const handleSelectReview = useCallback(() => navigate('review'), [navigate]);
   const handleSelectNotes = useCallback(() => navigate('notes'), [navigate]);
   const handleSelectStats = useCallback(() => navigate('stats'), [navigate]);
   const handleSelectShelf = useCallback(
@@ -488,6 +492,13 @@ export const Sidebar = memo(function Sidebar({
                     count={navCounts.highlights}
                     active={activeSection === 'highlights'}
                     onSelect={handleSelectHighlights}
+                  />
+                  <PrimaryNavItem
+                    icon={REVIEW_ICON}
+                    label="Repaso"
+                    count={navCounts.due_flashcards}
+                    active={activeSection === 'review'}
+                    onSelect={handleSelectReview}
                   />
                   <PrimaryNavItem
                     icon={NOTES_ICON}

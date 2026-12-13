@@ -1,6 +1,7 @@
 mod db;
 mod export;
 mod import;
+mod srs;
 mod storage;
 mod validation;
 
@@ -62,6 +63,7 @@ pub fn run() {
             import::import_book_file,
             export::export_markdown_file,
             export::export_obsidian_vault,
+            export::export_anki_tsv,
             // Typed, parameterized, transactional SQLite commands
             db::db_check_health,
             db::db_run_fts_smoke_test,
@@ -118,6 +120,17 @@ pub fn run() {
             db::db_get_activity_stats_raw,
             db::db_seed_sample_library,
             db::db_clear_sample_library,
+            db::db_list_flashcards_with_items,
+            db::db_list_due_flashcards,
+            db::db_list_flashcard_highlight_ids,
+            db::db_search_flashcards_fts,
+            db::db_create_flashcard,
+            db::db_bulk_create_flashcards_from_highlights,
+            db::db_update_flashcard,
+            db::db_reset_flashcard_progress,
+            db::db_delete_flashcard,
+            db::db_review_flashcard,
+            db::db_get_flashcard_stats,
         ])
         .setup(|app| {
             #[cfg(desktop)]

@@ -1,9 +1,11 @@
 import {
   BookOpen,
+  Brain,
   Check,
   Copy,
   FileText,
   Highlighter,
+  Layers,
   Pencil,
   Search,
   Trash2,
@@ -26,6 +28,11 @@ import { MarkdownPreview } from '@/components/ui/markdown-preview';
 import { Skeleton } from '@/components/ui/skeleton';
 import { HighlightEditorForm } from '@/features/highlights/components/HighlightEditorForm';
 import {
+  FlashcardEditorDialog,
+  type FlashcardHighlightSource,
+} from '@/features/flashcards/components/FlashcardEditorDialog';
+import { useFlashcardHighlightIds } from '@/features/flashcards/hooks/useFlashcards';
+import {
   useDeleteHighlight,
   useHighlightsList,
   useSearchHighlightsFts,
@@ -41,6 +48,7 @@ import {
   isItemReadableLocally,
 } from '@/lib/highlights';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/store/uiStore';
 import {
   HIGHLIGHT_COLORS,
   type HighlightColor,
@@ -71,9 +79,11 @@ const HIGHLIGHTS_LOADING_SKELETON = (
 interface HighlightItemCardProps {
   entry: HighlightWithItem;
   isCopied: boolean;
+  hasFlashcard: boolean;
   onOpenItem: (itemId: string) => void;
   onOpenInReader: (itemId: string, page?: number) => void;
   onCopy: (entry: HighlightWithItem) => void;
+  onCreateFlashcard: (entry: HighlightWithItem) => void;
   onEdit: (id: string) => void;
   onDelete: (entry: HighlightWithItem) => void;
 }
@@ -81,9 +91,11 @@ interface HighlightItemCardProps {
 const HighlightItemCard = memo(function HighlightItemCard({
   entry,
   isCopied,
+  hasFlashcard,
   onOpenItem,
   onOpenInReader,
   onCopy,
+  onCreateFlashcard,
   onEdit,
   onDelete,
 }: HighlightItemCardProps) {
@@ -158,6 +170,34 @@ const HighlightItemCard = memo(function HighlightItemCard({
           <Button
             type="button"
             variant="ghost"
+            size="xs"
+            aria-label={
+              hasFlashcard
+                ? 'Crear otra flashcard desde este subrayado'
+                : 'Convertir subrayado en flashcard'
+            }
+            title={
+              hasFlashcard
+                ? 'En repaso SRS (clic para crear otra tarjeta)'
+                : 'Crear flashcard para repaso SRS'
+            }
+            onClick={() => onCreateFlashcard(entry)}
+            className={cn(
+              'gap-1 px-2 text-[11px]',
+              hasFlashcard
+                ? 'text-accent-brand hover:bg-accent-brand/10 hover:text-accent-brand'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <Layers className="size-3" />
+            <span className="hidden sm:inline">
+              {hasFlashcard ? 'En repaso' : 'Flashcard'}
+            </span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
             size="icon-xs"
             aria-label="Copiar subrayado como Markdown"
             title="Copiar como Markdown"
@@ -211,8 +251,10 @@ export function HighlightsView({
 
   const allHighlightsQuery = useHighlightsList(true);
   const ftsHighlightsQuery = useSearchHighlightsFts(trimmedQuery, isFtsActive);
+  const { idSet: flashcardHighlightIds } = useFlashcardHighlightIds(true);
   const updateHighlight = useUpdateHighlight();
   const deleteHighlight = useDeleteHighlight();
+  const navigate = useUiStore((s) => s.navigate);
 
   const [colorFilter, setColorFilter] = useState<HighlightColor | 'all'>('all');
   const [itemFilter, setItemFilter] = useState<string>('all');
@@ -220,6 +262,8 @@ export function HighlightsView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [highlightToDelete, setHighlightToDelete] =
     useState<HighlightWithItem | null>(null);
+  const [flashcardSource, setFlashcardSource] =
+    useState<FlashcardHighlightSource | null>(null);
 
   const copyTimerRef = useRef<number | null>(null);
 
@@ -304,6 +348,20 @@ export function HighlightsView({
 
   const handleRequestDelete = useCallback((entry: HighlightWithItem) => {
     setHighlightToDelete(entry);
+  }, []);
+
+  const handleCreateFlashcard = useCallback((entry: HighlightWithItem) => {
+    setFlashcardSource({
+      id: entry.id,
+      item_id: entry.item_id,
+      quote_text: entry.quote_text,
+      note_markdown: entry.note_markdown,
+      page_number: entry.page_number,
+      color: entry.color,
+      item_title: entry.item_title,
+      item_author: entry.item_author,
+      item_file_format: entry.item_file_format,
+    });
   }, []);
 
   if (allHighlightsQuery.isLoading) {
@@ -429,6 +487,16 @@ export function HighlightsView({
               {filteredHighlights.length}{' '}
               {filteredHighlights.length === 1 ? 'resultado' : 'resultados'}
             </Badge>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => navigate('review')}
+              className="h-6 gap-1 px-2 text-[11px]"
+            >
+              <Brain className="size-3 text-accent-brand" />
+              <span>Ir a Repaso</span>
+            </Button>
           </div>
         </div>
       </section>
@@ -489,9 +557,11 @@ export function HighlightsView({
                 key={entry.id}
                 entry={entry}
                 isCopied={copiedId === entry.id}
+                hasFlashcard={flashcardHighlightIds.has(entry.id)}
                 onOpenItem={onOpenItem}
                 onOpenInReader={onOpenInReader}
                 onCopy={handleCopyMarkdown}
+                onCreateFlashcard={handleCreateFlashcard}
                 onEdit={handleStartEdit}
                 onDelete={handleRequestDelete}
               />
@@ -513,6 +583,14 @@ export function HighlightsView({
           await deleteHighlight.mutateAsync(highlightToDelete.id);
           setHighlightToDelete(null);
         }}
+      />
+
+      <FlashcardEditorDialog
+        open={Boolean(flashcardSource)}
+        onOpenChange={(open) => {
+          if (!open) setFlashcardSource(null);
+        }}
+        sourceHighlight={flashcardSource}
       />
     </div>
   );

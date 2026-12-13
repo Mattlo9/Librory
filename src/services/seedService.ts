@@ -1,7 +1,9 @@
 import { hasSampleItems } from '@/services/bookRepository';
 import { invokeDb } from '@/services/db';
+import { formatLocalDateKey } from '@/services/studySessionRepository';
 import type {
   FileFormat,
+  FlashcardType,
   HighlightColor,
   ItemStatus,
   ItemType,
@@ -241,6 +243,44 @@ const SAMPLE_HIGHLIGHTS: Array<{
   },
 ];
 
+const SAMPLE_FLASHCARDS: Array<{
+  item_slug: string;
+  highlight_index: number;
+  card_type: FlashcardType;
+  front_markdown: string;
+  back_markdown: string;
+  source_quote: string;
+  page_number: number;
+  highlight_color: HighlightColor;
+}> = [
+  {
+    item_slug: 'local-first-software',
+    highlight_index: 0,
+    card_type: 'cloze',
+    front_markdown:
+      'In local-first software, the {{availability of your data}} does not depend on {{any server remaining online}}.',
+    back_markdown:
+      'Principio base de Librory: el disco local y SQLite son la única fuente de verdad.',
+    source_quote:
+      'In local-first software, the availability of your data does not depend on any server remaining online.',
+    page_number: 4,
+    highlight_color: 'amber',
+  },
+  {
+    item_slug: 'thinking-in-systems',
+    highlight_index: 1,
+    card_type: 'qa',
+    front_markdown:
+      'Según Donella Meadows, ¿a partir de qué se deduce el propósito real de un sistema?',
+    back_markdown:
+      'A partir de su comportamiento observable en la práctica, no de su retórica ni de los objetivos declarados.',
+    source_quote:
+      'Purposes are deduced from behavior, not from rhetoric or stated goals.',
+    page_number: 14,
+    highlight_color: 'sage',
+  },
+];
+
 let seedInFlight: Promise<void> | null = null;
 
 /**
@@ -279,6 +319,8 @@ export async function seedSampleLibrary(): Promise<void> {
         tags: SAMPLE_TAGS,
         items,
         highlights: SAMPLE_HIGHLIGHTS,
+        flashcards: SAMPLE_FLASHCARDS,
+        local_date: formatLocalDateKey(new Date()),
       },
     });
   })().finally(() => {

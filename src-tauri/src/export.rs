@@ -39,16 +39,19 @@ fn is_forbidden_filename_char(ch: char) -> bool {
         )
 }
 
-pub fn sanitize_filename(raw: &str) -> String {
+fn sanitize_stem(raw: &str, strip_suffixes: &[&str], default_stem: &str) -> String {
     let trimmed_raw = raw.trim();
     let raw_bytes = trimmed_raw.as_bytes();
-    let without_ext = if raw_bytes.len() >= 3
-        && raw_bytes[raw_bytes.len() - 3..].eq_ignore_ascii_case(b".md")
-    {
-        &trimmed_raw[..raw_bytes.len() - 3]
-    } else {
-        trimmed_raw
-    };
+    let mut without_ext = trimmed_raw;
+    for suffix in strip_suffixes {
+        let s_len = suffix.len();
+        if raw_bytes.len() >= s_len
+            && raw_bytes[raw_bytes.len() - s_len..].eq_ignore_ascii_case(suffix.as_bytes())
+        {
+            without_ext = &trimmed_raw[..raw_bytes.len() - s_len];
+            break;
+        }
+    }
 
     let cleaned: String = without_ext
         .chars()
@@ -63,12 +66,22 @@ pub fn sanitize_filename(raw: &str) -> String {
     let final_stem = limited.trim_matches(|ch: char| ch == '.' || ch == ' ');
 
     if final_stem.is_empty() {
-        "Nota sin titulo.md".to_string()
+        default_stem.to_string()
     } else if is_windows_reserved_name(final_stem) {
-        format!("_{final_stem}.md")
+        format!("_{final_stem}")
     } else {
-        format!("{final_stem}.md")
+        final_stem.to_string()
     }
+}
+
+pub fn sanitize_filename(raw: &str) -> String {
+    let stem = sanitize_stem(raw, &[".md"], "Nota sin titulo");
+    format!("{stem}.md")
+}
+
+pub fn sanitize_tsv_filename(raw: &str) -> String {
+    let stem = sanitize_stem(raw, &[".tsv", ".txt"], "librory-flashcards");
+    format!("{stem}.tsv")
 }
 
 pub fn sanitize_folder_segments(folder: &str) -> Vec<String> {
@@ -101,16 +114,18 @@ pub fn sanitize_folder_segments(folder: &str) -> Vec<String> {
         .collect()
 }
 
-fn ensure_md_extension(path: &Path) -> PathBuf {
+fn ensure_allowed_extension(path: &Path, allowed_exts: &[&str], fallback_ext: &str, default_stem: &str) -> PathBuf {
     match path.extension().and_then(|ext| ext.to_str()) {
-        Some(ext) if ext.eq_ignore_ascii_case("md") => path.to_path_buf(),
+        Some(ext) if allowed_exts.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed)) => {
+            path.to_path_buf()
+        }
         _ => {
             let mut updated = path.to_path_buf();
             let file_name = path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or("nota");
-            updated.set_file_name(format!("{file_name}.md"));
+                .unwrap_or(default_stem);
+            updated.set_file_name(format!("{file_name}.{fallback_ext}"));
             updated
         }
     }
@@ -166,13 +181,20 @@ fn write_unique_vault_file(
     Err("No se pudo asignar un nombre único para el archivo exportado.".to_string())
 }
 
-fn write_single_markdown_checked(target_path: &Path, content: &str) -> Result<String, String> {
+fn write_single_checked_with_extensions(
+    target_path: &Path,
+    content: &str,
+    allowed_exts: &[&str],
+    fallback_ext: &str,
+    default_stem: &str,
+    size_error_msg: &str,
+) -> Result<String, String> {
     if content.len() > MAX_SINGLE_EXPORT_BYTES {
-        return Err("La nota excede el tamaño máximo permitido para exportación (16 MB).".to_string());
+        return Err(size_error_msg.to_string());
     }
     reject_unsafe_os_path(target_path)?;
 
-    let resolved = ensure_md_extension(target_path);
+    let resolved = ensure_allowed_extension(target_path, allowed_exts, fallback_ext, default_stem);
     reject_unsafe_os_path(&resolved)?;
     if let Some(stem) = resolved.file_stem().and_then(|s| s.to_str()) {
         if is_windows_reserved_name(stem) {
@@ -197,14 +219,14 @@ fn write_single_markdown_checked(target_path: &Path, content: &str) -> Result<St
             .open(&tmp_path)
             .map_err(|_| "No se pudo crear el archivo temporal de exportación.".to_string())?;
         tmp.write_all(content.as_bytes())
-            .map_err(|_| "No se pudo escribir el archivo Markdown.".to_string())?;
+            .map_err(|_| "No se pudo escribir el archivo exportado.".to_string())?;
         tmp.sync_all()
-            .map_err(|_| "No se pudo confirmar la escritura del archivo Markdown.".to_string())?;
+            .map_err(|_| "No se pudo confirmar la escritura del archivo exportado.".to_string())?;
         drop(tmp);
 
         ensure_not_symlink(&resolved)?;
         fs::rename(&tmp_path, &resolved)
-            .map_err(|_| "No se pudo guardar el archivo Markdown.".to_string())?;
+            .map_err(|_| "No se pudo guardar el archivo exportado.".to_string())?;
         Ok(())
     })();
 
@@ -214,6 +236,28 @@ fn write_single_markdown_checked(target_path: &Path, content: &str) -> Result<St
     result?;
 
     Ok(resolved.to_string_lossy().to_string())
+}
+
+fn write_single_markdown_checked(target_path: &Path, content: &str) -> Result<String, String> {
+    write_single_checked_with_extensions(
+        target_path,
+        content,
+        &["md"],
+        "md",
+        "nota",
+        "La nota excede el tamaño máximo permitido para exportación (16 MB).",
+    )
+}
+
+fn write_single_tsv_checked(target_path: &Path, content: &str) -> Result<String, String> {
+    write_single_checked_with_extensions(
+        target_path,
+        content,
+        &["tsv", "txt"],
+        "tsv",
+        "librory-flashcards",
+        "El archivo TSV excede el tamaño máximo permitido para exportación (16 MB).",
+    )
 }
 
 fn export_vault_to_root(
@@ -366,6 +410,42 @@ pub async fn export_obsidian_vault(
     .map_err(|_| "Error interno durante la exportación de la bóveda.".to_string())?
 }
 
+/// Opens a native save dialog inside Rust and writes an Anki-compatible `.tsv` deck export.
+/// Returns `Ok(None)` when the user cancels the dialog.
+#[tauri::command]
+pub async fn export_anki_tsv(
+    app: tauri::AppHandle,
+    suggested_filename: String,
+    content: String,
+) -> Result<Option<String>, String> {
+    if content.len() > MAX_SINGLE_EXPORT_BYTES {
+        return Err("El archivo TSV excede el tamaño máximo permitido para exportación (16 MB).".to_string());
+    }
+    let safe_name = sanitize_tsv_filename(&suggested_filename);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Exportar flashcards para Anki (.tsv)")
+            .set_file_name(&safe_name)
+            .add_filter("Anki TSV", &["tsv", "txt"])
+            .blocking_save_file();
+
+        let Some(file_path) = picked else {
+            return Ok(None);
+        };
+        let target_path = file_path
+            .into_path()
+            .map_err(|_| "La ruta seleccionada no es una ruta local válida.".to_string())?;
+
+        let written = write_single_tsv_checked(&target_path, &content)?;
+        Ok(Some(written))
+    })
+    .await
+    .map_err(|_| "Error interno durante la exportación a Anki.".to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,5 +531,16 @@ mod tests {
     fn rejects_unc_and_ads_export_targets() {
         assert!(write_single_markdown_checked(Path::new(r"\\attacker\share\x.md"), "hi").is_err());
         assert!(write_single_markdown_checked(Path::new(r"C:\tmp\file.exe:.md"), "hi").is_err());
+        assert!(write_single_tsv_checked(Path::new(r"\\attacker\share\x.tsv"), "hi").is_err());
+        assert!(write_single_tsv_checked(Path::new(r"C:\tmp\file.exe:.tsv"), "hi").is_err());
+    }
+
+    #[test]
+    fn sanitizes_anki_tsv_filenames_and_reserved_names() {
+        assert_eq!(sanitize_tsv_filename("Mazo: Repaso / 2026?"), "Mazo Repaso 2026.tsv");
+        assert_eq!(sanitize_tsv_filename("   ...  "), "librory-flashcards.tsv");
+        assert_eq!(sanitize_tsv_filename("cards.tsv"), "cards.tsv");
+        assert_eq!(sanitize_tsv_filename("cards.TXT"), "cards.tsv");
+        assert_eq!(sanitize_tsv_filename("CON"), "_CON.tsv");
     }
 }

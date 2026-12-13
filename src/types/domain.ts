@@ -95,6 +95,7 @@ export type NavigationSection =
   | 'favorites'
   | 'recent'
   | 'highlights'
+  | 'review'
   | 'notes'
   | 'stats'
   | { kind: 'shelf'; shelfId: string }
@@ -472,4 +473,102 @@ export interface ActivityStatsSnapshot {
     notes: number;
     total: number;
   };
+}
+
+export const FLASHCARD_TYPES = ['qa', 'cloze', 'recall'] as const;
+export type FlashcardType = (typeof FLASHCARD_TYPES)[number];
+
+export const FLASHCARD_STATES = [
+  'new',
+  'learning',
+  'review',
+  'relearning',
+] as const;
+export type FlashcardState = (typeof FLASHCARD_STATES)[number];
+
+export type ReviewRating = 1 | 2 | 3 | 4;
+
+export interface Flashcard {
+  id: string;
+  highlight_id: string | null;
+  item_id: string | null;
+  card_type: FlashcardType;
+  front_markdown: string;
+  back_markdown: string;
+  source_quote: string;
+  page_number: number | null;
+  highlight_color: HighlightColor | null;
+  state: FlashcardState;
+  due_date: string;
+  interval_days: number;
+  ease_factor: number;
+  repetitions: number;
+  lapses: number;
+  is_suspended: number;
+  last_reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FlashcardWithItem extends Flashcard {
+  item_title: string | null;
+  item_author: string | null;
+  item_file_format: FileFormat | null;
+  item_file_path: string | null;
+}
+
+export interface CreateFlashcardInput {
+  highlight_id?: string | null;
+  item_id?: string | null;
+  card_type?: FlashcardType;
+  front_markdown: string;
+  back_markdown?: string;
+  source_quote?: string;
+  page_number?: number | null;
+  highlight_color?: HighlightColor | null;
+  due_date?: string;
+}
+
+export interface BulkCreateFlashcardsInput {
+  highlight_ids: string[];
+  card_type?: FlashcardType;
+  due_date: string;
+  skip_existing?: boolean;
+}
+
+export interface UpdateFlashcardInput {
+  card_type?: FlashcardType;
+  front_markdown?: string;
+  back_markdown?: string;
+  source_quote?: string;
+  page_number?: number | null;
+  highlight_color?: HighlightColor | null;
+  is_suspended?: boolean;
+}
+
+export interface ReviewFlashcardInput {
+  id: string;
+  rating: ReviewRating;
+  local_date: string;
+  review_duration_ms?: number;
+}
+
+export interface ReviewFlashcardResult {
+  card: FlashcardWithItem;
+  reviewId: string;
+  nextIntervalDays: number;
+  nextDueDate: string;
+}
+
+export interface FlashcardStatsSummary {
+  totalCards: number;
+  dueToday: number;
+  newCards: number;
+  learningCards: number;
+  matureCards: number;
+  suspendedCards: number;
+  reviewedToday: number;
+  retentionRate30d: number;
+  reviewStreakDays: number;
+  dueTomorrow: number;
 }

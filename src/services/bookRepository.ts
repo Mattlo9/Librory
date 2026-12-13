@@ -1,6 +1,7 @@
 import { sanitizeFtsQuery } from '@/lib/text';
 import { isSafeItemFilePath, isSafeStoredCoverPath } from '@/lib/validation';
 import { invokeDb } from '@/services/db';
+import { formatLocalDateKey } from '@/services/studySessionRepository';
 import type {
   CreateItemInput,
   FtsSearchResult,
@@ -138,15 +139,18 @@ export async function getItemCountsByStatus(
   );
 }
 
-export async function getNavigationCounts(): Promise<{
+export async function getNavigationCounts(
+  localDate = formatLocalDateKey(new Date()),
+): Promise<{
   inbox: number;
   all: number;
   favorites: number;
   recent: number;
   highlights: number;
   notes: number;
+  due_flashcards: number;
 }> {
-  return invokeDb('db_get_navigation_counts');
+  return invokeDb('db_get_navigation_counts', { localDate });
 }
 
 export async function hasSampleItems(): Promise<boolean> {

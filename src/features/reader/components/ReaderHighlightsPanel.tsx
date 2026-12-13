@@ -2,6 +2,7 @@ import {
   Check,
   Copy,
   Highlighter,
+  Layers,
   Pencil,
   Plus,
   Trash2,
@@ -21,6 +22,11 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { MarkdownPreview } from '@/components/ui/markdown-preview';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { HighlightEditorForm } from '@/features/highlights/components/HighlightEditorForm';
+import {
+  FlashcardEditorDialog,
+  type FlashcardHighlightSource,
+} from '@/features/flashcards/components/FlashcardEditorDialog';
+import { useFlashcardHighlightIds } from '@/features/flashcards/hooks/useFlashcards';
 import {
   useCreateHighlight,
   useDeleteHighlight,
@@ -71,8 +77,10 @@ interface ReaderHighlightCardProps {
   unitLabel: string;
   isCurrentPage: boolean;
   isCopied: boolean;
+  hasFlashcard: boolean;
   onJumpToPage: (page: number) => void;
   onCopy: (entry: Highlight) => void;
+  onCreateFlashcard: (entry: Highlight) => void;
   onEdit: (id: string) => void;
   onDelete: (entry: Highlight) => void;
 }
@@ -82,8 +90,10 @@ const ReaderHighlightCard = memo(function ReaderHighlightCard({
   unitLabel,
   isCurrentPage,
   isCopied,
+  hasFlashcard,
   onJumpToPage,
   onCopy,
+  onCreateFlashcard,
   onEdit,
   onDelete,
 }: ReaderHighlightCardProps) {
@@ -125,6 +135,29 @@ const ReaderHighlightCard = memo(function ReaderHighlightCard({
         )}
 
         <div className="flex items-center gap-0.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={
+              hasFlashcard
+                ? 'Crear otra flashcard desde este subrayado'
+                : 'Convertir subrayado en flashcard'
+            }
+            title={
+              hasFlashcard
+                ? 'En repaso SRS (crear otra tarjeta)'
+                : 'Crear flashcard SRS'
+            }
+            onClick={() => onCreateFlashcard(entry)}
+            className={cn(
+              hasFlashcard
+                ? 'text-accent-brand hover:bg-accent-brand/10 hover:text-accent-brand'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <Layers className="size-3" />
+          </Button>
           <Button
             type="button"
             variant="ghost"
@@ -186,6 +219,7 @@ export function ReaderHighlightsPanel({
   const createHighlight = useCreateHighlight();
   const updateHighlight = useUpdateHighlight();
   const deleteHighlight = useDeleteHighlight();
+  const { idSet: flashcardHighlightIds } = useFlashcardHighlightIds(true);
 
   const [scope, setScope] = useState<'all' | 'page'>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -193,6 +227,8 @@ export function ReaderHighlightsPanel({
   const [highlightToDelete, setHighlightToDelete] = useState<Highlight | null>(
     null,
   );
+  const [flashcardSource, setFlashcardSource] =
+    useState<FlashcardHighlightSource | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const metaRef = useRef({ itemTitle, itemAuthor });
 
@@ -262,6 +298,23 @@ export function ReaderHighlightsPanel({
   const handleRequestDelete = useCallback((entry: Highlight) => {
     setHighlightToDelete(entry);
   }, []);
+
+  const handleCreateFlashcard = useCallback(
+    (entry: Highlight) => {
+      setFlashcardSource({
+        id: entry.id,
+        item_id: itemId,
+        quote_text: entry.quote_text,
+        note_markdown: entry.note_markdown,
+        page_number: entry.page_number,
+        color: entry.color,
+        item_title: metaRef.current.itemTitle,
+        item_author: metaRef.current.itemAuthor,
+        item_file_format: unitLabel === 'cap.' ? 'epub' : 'pdf',
+      });
+    },
+    [itemId, unitLabel],
+  );
 
   const openNewDraft = () => {
     setEditingId(null);
@@ -490,8 +543,10 @@ export function ReaderHighlightsPanel({
                 unitLabel={unitLabel}
                 isCurrentPage={entry.page_number === currentPage}
                 isCopied={copiedId === entry.id}
+                hasFlashcard={flashcardHighlightIds.has(entry.id)}
                 onJumpToPage={onJumpToPage}
                 onCopy={handleCopyMarkdown}
+                onCreateFlashcard={handleCreateFlashcard}
                 onEdit={handleStartEdit}
                 onDelete={handleRequestDelete}
               />
@@ -513,6 +568,14 @@ export function ReaderHighlightsPanel({
           await deleteHighlight.mutateAsync(highlightToDelete.id);
           setHighlightToDelete(null);
         }}
+      />
+
+      <FlashcardEditorDialog
+        open={Boolean(flashcardSource)}
+        onOpenChange={(open) => {
+          if (!open) setFlashcardSource(null);
+        }}
+        sourceHighlight={flashcardSource}
       />
     </>
   );

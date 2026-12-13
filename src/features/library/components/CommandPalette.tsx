@@ -1,6 +1,7 @@
 import {
   BarChart3,
   BookOpen,
+  Brain,
   CheckSquare,
   Clock,
   FolderPlus,
@@ -81,6 +82,7 @@ const ACTION_ICONS = {
   favorites: <Star className="size-4" />,
   recent: <Clock className="size-4" />,
   highlights: <Highlighter className="size-4" />,
+  review: <Brain className="size-4" />,
   notes: <NotebookPen className="size-4" />,
   stats: <BarChart3 className="size-4" />,
   newShelf: <FolderPlus className="size-4" />,
@@ -177,6 +179,7 @@ function CommandPaletteContent({
     const applyStatusFilter = (status: ItemStatus) => {
       if (
         activeSection === 'highlights' ||
+        activeSection === 'review' ||
         activeSection === 'inbox' ||
         activeSection === 'notes' ||
         activeSection === 'stats'
@@ -233,6 +236,14 @@ function CommandPaletteContent({
         shortcut: 'Alt+4',
         icon: ACTION_ICONS.highlights,
         run: () => navigate('highlights'),
+      },
+      {
+        id: 'nav-review',
+        label: 'Ir a Repaso / Flashcards',
+        keywords: 'repaso flashcards srs tarjetas anki memorizar estudio diario',
+        shortcut: 'Alt+8',
+        icon: ACTION_ICONS.review,
+        run: () => navigate('review'),
       },
       {
         id: 'nav-notes',

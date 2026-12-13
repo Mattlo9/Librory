@@ -1,3 +1,7 @@
+use crate::srs::{
+    add_days_to_iso_date, compute_review_streak, compute_sm2_review, SrsCardState,
+    DEFAULT_EASE_FACTOR,
+};
 use crate::storage::restrict_file_permissions;
 use crate::validation::{
     clamp_limit, sanitize_fts_query, sanitize_note_folder, validate_cover_relative_path,
@@ -21,6 +25,7 @@ const ADD_NOTES_SQL: &str = include_str!("../migrations/004_add_notes.sql");
 const SECURITY_HARDENING_SQL: &str = include_str!("../migrations/005_security_hardening.sql");
 const PERFORMANCE_INDEXES_AND_FTS_SQL: &str =
     include_str!("../migrations/006_performance_indexes_and_fts.sql");
+const ADD_FLASHCARDS_SQL: &str = include_str!("../migrations/007_add_flashcards.sql");
 
 const EXPECTED_TABLES: &[&str] = &[
     "items",
@@ -31,9 +36,12 @@ const EXPECTED_TABLES: &[&str] = &[
     "highlights",
     "study_sessions",
     "notes",
+    "flashcards",
+    "flashcard_reviews",
     "items_fts",
     "highlights_fts",
     "notes_fts",
+    "flashcards_fts",
 ];
 
 const MAX_TITLE_LEN: usize = 512;
@@ -75,6 +83,12 @@ const STUDY_SESSION_COLUMNS: &str = "id, item_id, phase, planned_seconds, durati
 const STUDY_SESSION_WITH_ITEM_COLUMNS: &str = "s.id, s.item_id, s.phase, s.planned_seconds, \
     s.duration_seconds, s.completed, s.started_at, s.ended_at, s.local_date, s.local_hour, \
     s.created_at, i.title, i.author";
+
+const FLASHCARD_WITH_ITEM_COLUMNS: &str = "f.id, f.highlight_id, f.item_id, f.card_type, \
+    f.front_markdown, f.back_markdown, f.source_quote, f.page_number, f.highlight_color, \
+    f.state, f.due_date, f.interval_days, f.ease_factor, f.repetitions, f.lapses, \
+    f.is_suspended, f.last_reviewed_at, f.created_at, f.updated_at, \
+    i.title, i.author, i.file_format, i.file_path";
 
 #[derive(Clone)]
 pub struct DbState {
@@ -157,6 +171,11 @@ fn migration_specs() -> Vec<MigrationSpec> {
             version: 6,
             description: "performance_indexes_and_external_content_fts5",
             sql: PERFORMANCE_INDEXES_AND_FTS_SQL,
+        },
+        MigrationSpec {
+            version: 7,
+            description: "add_flashcards_srs_and_fts5",
+            sql: ADD_FLASHCARDS_SQL,
         },
     ]
 }
@@ -330,6 +349,13 @@ fn validate_pomodoro_phase(v: &str) -> Result<&str, String> {
     match v {
         "focus" | "short_break" | "long_break" => Ok(v),
         _ => Err("Fase Pomodoro inválida.".to_string()),
+    }
+}
+
+fn validate_flashcard_type(v: &str) -> Result<&str, String> {
+    match v {
+        "qa" | "cloze" | "recall" => Ok(v),
+        _ => Err("Tipo de flashcard inválido.".to_string()),
     }
 }
 
@@ -526,6 +552,7 @@ pub struct NavigationCounts {
     pub recent: i64,
     pub highlights: i64,
     pub notes: i64,
+    pub due_flashcards: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -749,6 +776,105 @@ pub struct ActivityStatsRawPayload {
     pub note_created_at: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct Flashcard {
+    pub id: String,
+    pub highlight_id: Option<String>,
+    pub item_id: Option<String>,
+    pub card_type: String,
+    pub front_markdown: String,
+    pub back_markdown: String,
+    pub source_quote: String,
+    pub page_number: Option<i64>,
+    pub highlight_color: Option<String>,
+    pub state: String,
+    pub due_date: String,
+    pub interval_days: i64,
+    pub ease_factor: f64,
+    pub repetitions: i64,
+    pub lapses: i64,
+    pub is_suspended: i64,
+    pub last_reviewed_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FlashcardWithItem {
+    #[serde(flatten)]
+    pub card: Flashcard,
+    pub item_title: Option<String>,
+    pub item_author: Option<String>,
+    pub item_file_format: Option<String>,
+    pub item_file_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateFlashcardInput {
+    pub highlight_id: Option<String>,
+    pub item_id: Option<String>,
+    pub card_type: Option<String>,
+    pub front_markdown: String,
+    pub back_markdown: Option<String>,
+    pub source_quote: Option<String>,
+    pub page_number: Option<i64>,
+    pub highlight_color: Option<String>,
+    pub due_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BulkCreateFlashcardsInput {
+    pub highlight_ids: Vec<String>,
+    pub card_type: Option<String>,
+    pub due_date: String,
+    pub skip_existing: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UpdateFlashcardInput {
+    pub card_type: Option<String>,
+    pub front_markdown: Option<String>,
+    pub back_markdown: Option<String>,
+    pub source_quote: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub page_number: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub highlight_color: Option<Option<String>>,
+    pub is_suspended: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReviewFlashcardInput {
+    pub id: String,
+    pub rating: i64,
+    pub local_date: String,
+    pub review_duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewFlashcardResult {
+    pub card: FlashcardWithItem,
+    pub review_id: String,
+    pub next_interval_days: i64,
+    pub next_due_date: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardStatsSummary {
+    pub total_cards: i64,
+    pub due_today: i64,
+    pub new_cards: i64,
+    pub learning_cards: i64,
+    pub mature_cards: i64,
+    pub suspended_cards: i64,
+    pub reviewed_today: i64,
+    pub retention_rate_30d: f64,
+    pub review_streak_days: i64,
+    pub due_tomorrow: i64,
+}
+
 // ============================================================================
 // Row Mappers (positional integer indexing aligned with explicit SELECT lists)
 // ============================================================================
@@ -892,6 +1018,57 @@ fn attach_note_item_meta(conn: &Connection, note: &mut NoteWithItem) -> Result<(
         }
     }
     Ok(())
+}
+
+fn map_flashcard(row: &rusqlite::Row<'_>) -> rusqlite::Result<Flashcard> {
+    Ok(Flashcard {
+        id: row.get(0)?,
+        highlight_id: row.get(1)?,
+        item_id: row.get(2)?,
+        card_type: row.get(3)?,
+        front_markdown: row.get(4)?,
+        back_markdown: row.get(5)?,
+        source_quote: row.get(6)?,
+        page_number: row.get(7)?,
+        highlight_color: row.get(8)?,
+        state: row.get(9)?,
+        due_date: row.get(10)?,
+        interval_days: row.get(11)?,
+        ease_factor: row.get(12)?,
+        repetitions: row.get(13)?,
+        lapses: row.get(14)?,
+        is_suspended: row.get(15)?,
+        last_reviewed_at: row.get(16)?,
+        created_at: row.get(17)?,
+        updated_at: row.get(18)?,
+    })
+}
+
+fn map_flashcard_with_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<FlashcardWithItem> {
+    Ok(FlashcardWithItem {
+        card: map_flashcard(row)?,
+        item_title: row.get(19)?,
+        item_author: row.get(20)?,
+        item_file_format: row.get(21)?,
+        item_file_path: row.get(22)?,
+    })
+}
+
+fn get_flashcard_with_item_sync(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<FlashcardWithItem>, String> {
+    let sql = format!(
+        "SELECT {FLASHCARD_WITH_ITEM_COLUMNS}
+         FROM flashcards f
+         LEFT JOIN items i ON i.id = f.item_id
+         WHERE f.id = ?1
+         LIMIT 1"
+    );
+    let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+    stmt.query_row(params![id], map_flashcard_with_item)
+        .optional()
+        .map_err(|err| err.to_string())
 }
 
 // ============================================================================
@@ -1979,9 +2156,13 @@ pub async fn db_get_item_counts_by_status(
 #[tauri::command]
 pub async fn db_get_navigation_counts(
     state: tauri::State<'_, DbState>,
+    local_date: Option<String>,
 ) -> Result<NavigationCounts, String> {
+    if let Some(ref d) = local_date {
+        validate_iso_date_key(d)?;
+    }
     state
-        .with_conn(|conn| {
+        .with_conn(move |conn| {
             let mut stmt = conn
                 .prepare_cached(
                     "SELECT
@@ -1990,10 +2171,11 @@ pub async fn db_get_navigation_counts(
                         (SELECT COUNT(*) FROM items WHERE is_favorite = 1),
                         (SELECT COUNT(*) FROM items WHERE last_opened_at IS NOT NULL),
                         (SELECT COUNT(*) FROM highlights),
-                        (SELECT COUNT(*) FROM notes)",
+                        (SELECT COUNT(*) FROM notes),
+                        (SELECT COUNT(*) FROM flashcards WHERE is_suspended = 0 AND due_date <= COALESCE(?1, date('now', 'localtime')))",
                 )
                 .map_err(|err| format!("Error preparando conteos de navegación: {err}"))?;
-            stmt.query_row([], |r| {
+            stmt.query_row(params![local_date], |r| {
                 Ok(NavigationCounts {
                     inbox: r.get(0)?,
                     all: r.get(1)?,
@@ -2001,6 +2183,7 @@ pub async fn db_get_navigation_counts(
                     recent: r.get(3)?,
                     highlights: r.get(4)?,
                     notes: r.get(5)?,
+                    due_flashcards: r.get(6)?,
                 })
             })
             .map_err(|err| format!("Error consultando conteos de navegación: {err}"))
@@ -3086,6 +3269,746 @@ pub async fn db_delete_note(state: tauri::State<'_, DbState>, id: String) -> Res
 }
 
 // ============================================================================
+// Flashcards & SRS (SM-2) Commands
+// ============================================================================
+
+#[tauri::command]
+pub async fn db_list_flashcards_with_items(
+    state: tauri::State<'_, DbState>,
+) -> Result<Vec<FlashcardWithItem>, String> {
+    state
+        .with_conn(|conn| {
+            let sql = format!(
+                "SELECT {FLASHCARD_WITH_ITEM_COLUMNS}
+                 FROM flashcards f
+                 LEFT JOIN items i ON i.id = f.item_id
+                 ORDER BY f.is_suspended ASC, f.due_date ASC, f.updated_at DESC"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map([], map_flashcard_with_item)
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_list_due_flashcards(
+    state: tauri::State<'_, DbState>,
+    local_date: String,
+    item_id: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<FlashcardWithItem>, String> {
+    validate_iso_date_key(&local_date)?;
+    let safe_limit = clamp_limit(limit, 200, 1000);
+
+    state
+        .with_conn(move |conn| {
+            let order_clause = "ORDER BY f.due_date ASC, \
+                CASE f.state \
+                    WHEN 'relearning' THEN 0 \
+                    WHEN 'learning' THEN 1 \
+                    WHEN 'review' THEN 2 \
+                    ELSE 3 \
+                END ASC, \
+                f.created_at ASC";
+            if let Some(iid) = item_id {
+                let sql = format!(
+                    "SELECT {FLASHCARD_WITH_ITEM_COLUMNS}
+                     FROM flashcards f
+                     LEFT JOIN items i ON i.id = f.item_id
+                     WHERE f.is_suspended = 0 AND f.due_date <= ?1 AND f.item_id = ?2
+                     {order_clause}
+                     LIMIT ?3"
+                );
+                let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+                let rows = stmt
+                    .query_map(params![local_date, iid, safe_limit], map_flashcard_with_item)
+                    .map_err(|err| err.to_string())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?;
+                Ok(rows)
+            } else {
+                let sql = format!(
+                    "SELECT {FLASHCARD_WITH_ITEM_COLUMNS}
+                     FROM flashcards f
+                     LEFT JOIN items i ON i.id = f.item_id
+                     WHERE f.is_suspended = 0 AND f.due_date <= ?1
+                     {order_clause}
+                     LIMIT ?2"
+                );
+                let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+                let rows = stmt
+                    .query_map(params![local_date, safe_limit], map_flashcard_with_item)
+                    .map_err(|err| err.to_string())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?;
+                Ok(rows)
+            }
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_list_flashcard_highlight_ids(
+    state: tauri::State<'_, DbState>,
+) -> Result<Vec<String>, String> {
+    state
+        .with_conn(|conn| {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT DISTINCT highlight_id FROM flashcards WHERE highlight_id IS NOT NULL",
+                )
+                .map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_search_flashcards_fts(
+    state: tauri::State<'_, DbState>,
+    query: String,
+    limit: Option<i64>,
+) -> Result<Vec<FlashcardWithItem>, String> {
+    let match_expr = sanitize_fts_query(&query);
+    if match_expr.is_empty() {
+        return Ok(Vec::new());
+    }
+    let safe_limit = clamp_limit(limit, 50, 200);
+
+    state
+        .with_conn(move |conn| {
+            let sql = format!(
+                "SELECT {FLASHCARD_WITH_ITEM_COLUMNS}
+                 FROM flashcards_fts
+                 INNER JOIN flashcards f ON f.rowid = flashcards_fts.rowid
+                 LEFT JOIN items i ON i.id = f.item_id
+                 WHERE flashcards_fts MATCH ?1
+                 ORDER BY bm25(flashcards_fts) ASC, f.updated_at DESC
+                 LIMIT ?2"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map(params![match_expr, safe_limit], map_flashcard_with_item)
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_create_flashcard(
+    state: tauri::State<'_, DbState>,
+    input: CreateFlashcardInput,
+) -> Result<FlashcardWithItem, String> {
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let front = clean_bounded_text(input.front_markdown.trim(), MAX_TEXT_FIELD_LEN);
+        if front.is_empty() {
+            return Err("El anverso de la flashcard no puede estar vacío.".to_string());
+        }
+        let card_type =
+            validate_flashcard_type(input.card_type.as_deref().unwrap_or("qa"))?.to_string();
+        let back = clean_bounded_text(
+            input.back_markdown.as_deref().unwrap_or("").trim(),
+            MAX_TEXT_FIELD_LEN,
+        );
+        let source_quote = clean_bounded_text(
+            input.source_quote.as_deref().unwrap_or("").trim(),
+            MAX_TEXT_FIELD_LEN,
+        );
+        if let Some(p) = input.page_number {
+            if p <= 0 {
+                return Err("El número de página de la flashcard debe ser positivo.".to_string());
+            }
+        }
+        let highlight_color = match input.highlight_color {
+            Some(c) => Some(validate_highlight_color(&c)?.to_string()),
+            None => None,
+        };
+        if let Some(ref d) = input.due_date {
+            validate_iso_date_key(d)?;
+        }
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = utc_now_iso();
+
+        let conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+
+        let resolved_due_date = match input.due_date {
+            Some(d) => d,
+            None => conn
+                .query_row("SELECT date('now', 'localtime')", [], |r| r.get::<_, String>(0))
+                .map_err(|err| format!("Error resolviendo fecha local: {err}"))?,
+        };
+
+        conn.prepare_cached(
+            "INSERT INTO flashcards (
+                id, highlight_id, item_id, card_type, front_markdown, back_markdown,
+                source_quote, page_number, highlight_color, state, due_date,
+                interval_days, ease_factor, repetitions, lapses, is_suspended,
+                last_reviewed_at, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'new', ?10, 0, ?11, 0, 0, 0, NULL, ?12, ?12)",
+        )
+        .map_err(|err| format!("Error preparando creación de flashcard: {err}"))?
+        .execute(params![
+            id,
+            input.highlight_id,
+            input.item_id,
+            card_type,
+            front,
+            back,
+            source_quote,
+            input.page_number,
+            highlight_color,
+            resolved_due_date,
+            DEFAULT_EASE_FACTOR,
+            now
+        ])
+        .map_err(|err| format!("Error guardando flashcard: {err}"))?;
+
+        get_flashcard_with_item_sync(&conn, &id)?
+            .ok_or_else(|| "No se pudo leer la flashcard recién creada.".to_string())
+    })
+    .await
+    .map_err(|_| "Error interno al crear flashcard.".to_string())?
+}
+
+fn build_bulk_card_content(
+    card_type: &str,
+    quote_text: &str,
+    note_markdown: &str,
+    item_title: &str,
+    page_number: Option<i64>,
+) -> (String, String) {
+    let trimmed_quote = quote_text.trim();
+    let trimmed_note = note_markdown.trim();
+    if card_type == "recall" {
+        (trimmed_quote.to_string(), trimmed_note.to_string())
+    } else if !trimmed_note.is_empty() {
+        (trimmed_note.to_string(), trimmed_quote.to_string())
+    } else {
+        let loc = match page_number {
+            Some(p) if p > 0 => format!(" (pág. {p})"),
+            _ => String::new(),
+        };
+        let prompt = format!("Idea clave de «{item_title}»{loc}");
+        (prompt, trimmed_quote.to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn db_bulk_create_flashcards_from_highlights(
+    state: tauri::State<'_, DbState>,
+    input: BulkCreateFlashcardsInput,
+) -> Result<Vec<FlashcardWithItem>, String> {
+    let unique_ids = dedup_bulk_ids(input.highlight_ids)?;
+    if unique_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let due_date = input.due_date;
+    validate_iso_date_key(&due_date)?;
+    let card_type =
+        validate_flashcard_type(input.card_type.as_deref().unwrap_or("recall"))?.to_string();
+    let skip_existing = input.skip_existing.unwrap_or(true);
+    let conn_arc = state.conn_arc();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| format!("Error iniciando transacción de flashcards: {err}"))?;
+
+        let now = utc_now_iso();
+        let mut created_ids = Vec::new();
+
+        {
+            let mut stmt_hl = tx
+                .prepare_cached(
+                    "SELECT h.id, h.item_id, h.quote_text, h.note_markdown, h.page_number, h.color, i.title
+                     FROM highlights h
+                     INNER JOIN items i ON i.id = h.item_id
+                     WHERE h.id = ?1
+                     LIMIT 1",
+                )
+                .map_err(|err| err.to_string())?;
+            let mut stmt_exists = tx
+                .prepare_cached("SELECT 1 FROM flashcards WHERE highlight_id = ?1 LIMIT 1")
+                .map_err(|err| err.to_string())?;
+            let mut stmt_insert = tx
+                .prepare_cached(
+                    "INSERT INTO flashcards (
+                        id, highlight_id, item_id, card_type, front_markdown, back_markdown,
+                        source_quote, page_number, highlight_color, state, due_date,
+                        interval_days, ease_factor, repetitions, lapses, is_suspended,
+                        last_reviewed_at, created_at, updated_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'new', ?10, 0, ?11, 0, 0, 0, NULL, ?12, ?12)",
+                )
+                .map_err(|err| err.to_string())?;
+
+            for hl_id in unique_ids {
+                if skip_existing {
+                    let exists = stmt_exists
+                        .query_row(params![&hl_id], |_| Ok(()))
+                        .optional()
+                        .map_err(|err| err.to_string())?
+                        .is_some();
+                    if exists {
+                        continue;
+                    }
+                }
+
+                let row = stmt_hl
+                    .query_row(params![&hl_id], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, Option<i64>>(4)?,
+                            r.get::<_, String>(5)?,
+                            r.get::<_, String>(6)?,
+                        ))
+                    })
+                    .optional()
+                    .map_err(|err| err.to_string())?;
+
+                let Some((hid, item_id, quote_text, note_md, page_number, color, item_title)) = row
+                else {
+                    continue;
+                };
+
+                let (raw_front, raw_back) = build_bulk_card_content(
+                    &card_type,
+                    &quote_text,
+                    &note_md,
+                    &item_title,
+                    page_number,
+                );
+                let front = clean_bounded_text(raw_front.trim(), MAX_TEXT_FIELD_LEN);
+                if front.is_empty() {
+                    continue;
+                }
+                let back = clean_bounded_text(raw_back.trim(), MAX_TEXT_FIELD_LEN);
+                let source_quote = clean_bounded_text(quote_text.trim(), MAX_TEXT_FIELD_LEN);
+
+                let card_id = uuid::Uuid::new_v4().to_string();
+                stmt_insert
+                    .execute(params![
+                        card_id,
+                        hid,
+                        item_id,
+                        card_type,
+                        front,
+                        back,
+                        source_quote,
+                        page_number,
+                        color,
+                        due_date,
+                        DEFAULT_EASE_FACTOR,
+                        now
+                    ])
+                    .map_err(|err| err.to_string())?;
+                created_ids.push(card_id);
+            }
+        }
+
+        let mut created_cards = Vec::with_capacity(created_ids.len());
+        for card_id in &created_ids {
+            if let Some(card) = get_flashcard_with_item_sync(&tx, card_id)? {
+                created_cards.push(card);
+            }
+        }
+
+        tx.commit()
+            .map_err(|err| format!("Error confirmando creación en lote de flashcards: {err}"))?;
+        Ok(created_cards)
+    })
+    .await
+    .map_err(|_| "Error interno en creación en lote de flashcards.".to_string())?
+}
+
+#[tauri::command]
+pub async fn db_update_flashcard(
+    state: tauri::State<'_, DbState>,
+    id: String,
+    patch: UpdateFlashcardInput,
+) -> Result<Option<FlashcardWithItem>, String> {
+    let conn_arc = state.conn_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut assignments = Vec::new();
+        let mut values: Vec<Value> = Vec::new();
+
+        if let Some(card_type) = patch.card_type {
+            validate_flashcard_type(&card_type)?;
+            values.push(Value::Text(card_type));
+            assignments.push(format!("card_type = ?{}", values.len()));
+        }
+        if let Some(front) = patch.front_markdown {
+            let trimmed = clean_bounded_text(front.trim(), MAX_TEXT_FIELD_LEN);
+            if trimmed.is_empty() {
+                return Err("El anverso de la flashcard no puede estar vacío.".to_string());
+            }
+            values.push(Value::Text(trimmed));
+            assignments.push(format!("front_markdown = ?{}", values.len()));
+        }
+        if let Some(back) = patch.back_markdown {
+            values.push(Value::Text(clean_bounded_text(
+                back.trim(),
+                MAX_TEXT_FIELD_LEN,
+            )));
+            assignments.push(format!("back_markdown = ?{}", values.len()));
+        }
+        if let Some(quote) = patch.source_quote {
+            values.push(Value::Text(clean_bounded_text(
+                quote.trim(),
+                MAX_TEXT_FIELD_LEN,
+            )));
+            assignments.push(format!("source_quote = ?{}", values.len()));
+        }
+        if let Some(page_opt) = patch.page_number {
+            match page_opt {
+                Some(p) if p > 0 => values.push(Value::Integer(p)),
+                Some(_) => return Err("El número de página debe ser positivo.".to_string()),
+                None => values.push(Value::Null),
+            }
+            assignments.push(format!("page_number = ?{}", values.len()));
+        }
+        if let Some(color_opt) = patch.highlight_color {
+            match color_opt {
+                Some(c) => {
+                    validate_highlight_color(&c)?;
+                    values.push(Value::Text(c));
+                }
+                None => values.push(Value::Null),
+            }
+            assignments.push(format!("highlight_color = ?{}", values.len()));
+        }
+        if let Some(is_suspended) = patch.is_suspended {
+            values.push(Value::Integer(if is_suspended { 1 } else { 0 }));
+            assignments.push(format!("is_suspended = ?{}", values.len()));
+        }
+
+        let conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+
+        if assignments.is_empty() {
+            return get_flashcard_with_item_sync(&conn, &id);
+        }
+
+        let now = utc_now_iso();
+        values.push(Value::Text(now));
+        assignments.push(format!("updated_at = ?{}", values.len()));
+        values.push(Value::Text(id.clone()));
+
+        let sql = format!(
+            "UPDATE flashcards SET {} WHERE id = ?{}",
+            assignments.join(", "),
+            values.len()
+        );
+        let changed = conn
+            .prepare_cached(&sql)
+            .map_err(|err| err.to_string())?
+            .execute(params_from_iter(values.iter()))
+            .map_err(|err| err.to_string())?;
+
+        if changed == 0 {
+            Ok(None)
+        } else {
+            get_flashcard_with_item_sync(&conn, &id)
+        }
+    })
+    .await
+    .map_err(|_| "Error interno al actualizar flashcard.".to_string())?
+}
+
+#[tauri::command]
+pub async fn db_reset_flashcard_progress(
+    state: tauri::State<'_, DbState>,
+    id: String,
+    local_date: String,
+) -> Result<Option<FlashcardWithItem>, String> {
+    validate_iso_date_key(&local_date)?;
+    state
+        .with_conn(move |conn| {
+            let now = utc_now_iso();
+            let changed = conn
+                .prepare_cached(
+                    "UPDATE flashcards
+                     SET state = 'new',
+                         due_date = ?1,
+                         interval_days = 0,
+                         ease_factor = ?2,
+                         repetitions = 0,
+                         lapses = 0,
+                         last_reviewed_at = NULL,
+                         updated_at = ?3
+                     WHERE id = ?4",
+                )
+                .map_err(|err| err.to_string())?
+                .execute(params![local_date, DEFAULT_EASE_FACTOR, now, id])
+                .map_err(|err| err.to_string())?;
+
+            if changed == 0 {
+                Ok(None)
+            } else {
+                get_flashcard_with_item_sync(conn, &id)
+            }
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_delete_flashcard(
+    state: tauri::State<'_, DbState>,
+    id: String,
+) -> Result<(), String> {
+    state
+        .with_conn(move |conn| {
+            conn.prepare_cached("DELETE FROM flashcards WHERE id = ?1")
+                .map_err(|err| err.to_string())?
+                .execute(params![id])
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_review_flashcard(
+    state: tauri::State<'_, DbState>,
+    input: ReviewFlashcardInput,
+) -> Result<ReviewFlashcardResult, String> {
+    validate_iso_date_key(&input.local_date)?;
+    if !(1..=4).contains(&input.rating) {
+        return Err("Calificación de repaso inválida (debe ser entre 1 y 4).".to_string());
+    }
+    let duration_ms = input.review_duration_ms.unwrap_or(0).clamp(0, 3_600_000);
+    let conn_arc = state.conn_arc();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| format!("Error iniciando transacción de repaso: {err}"))?;
+
+        let current_row = {
+            let mut stmt = tx
+                .prepare_cached(
+                    "SELECT state, repetitions, interval_days, ease_factor, lapses
+                     FROM flashcards
+                     WHERE id = ?1
+                     LIMIT 1",
+                )
+                .map_err(|err| err.to_string())?;
+            stmt.query_row(params![&input.id], |r| {
+                Ok(SrsCardState {
+                    state: r.get(0)?,
+                    repetitions: r.get(1)?,
+                    interval_days: r.get(2)?,
+                    ease_factor: r.get(3)?,
+                    lapses: r.get(4)?,
+                })
+            })
+            .optional()
+            .map_err(|err| err.to_string())?
+        };
+
+        let Some(current_state) = current_row else {
+            return Err("La flashcard seleccionada no existe.".to_string());
+        };
+
+        let outcome = compute_sm2_review(&current_state, input.rating, &input.local_date)?;
+        let now = utc_now_iso();
+        let review_id = uuid::Uuid::new_v4().to_string();
+
+        tx.prepare_cached(
+            "UPDATE flashcards
+             SET state = ?1,
+                 due_date = ?2,
+                 interval_days = ?3,
+                 ease_factor = ?4,
+                 repetitions = ?5,
+                 lapses = ?6,
+                 last_reviewed_at = ?7,
+                 updated_at = ?7
+             WHERE id = ?8",
+        )
+        .map_err(|err| err.to_string())?
+        .execute(params![
+            outcome.next_state,
+            outcome.next_due_date,
+            outcome.next_interval_days,
+            outcome.next_ease_factor,
+            outcome.next_repetitions,
+            outcome.next_lapses,
+            now,
+            input.id
+        ])
+        .map_err(|err| err.to_string())?;
+
+        tx.prepare_cached(
+            "INSERT INTO flashcard_reviews (
+                id, flashcard_id, rating, prev_interval_days, next_interval_days,
+                prev_ease_factor, next_ease_factor, review_duration_ms, local_date, reviewed_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        )
+        .map_err(|err| err.to_string())?
+        .execute(params![
+            review_id,
+            input.id,
+            input.rating,
+            current_state.interval_days,
+            outcome.next_interval_days,
+            current_state.ease_factor,
+            outcome.next_ease_factor,
+            duration_ms,
+            input.local_date,
+            now
+        ])
+        .map_err(|err| err.to_string())?;
+
+        let card = get_flashcard_with_item_sync(&tx, &input.id)?
+            .ok_or_else(|| "No se pudo cargar la flashcard actualizada.".to_string())?;
+
+        tx.commit()
+            .map_err(|err| format!("Error confirmando repaso de flashcard: {err}"))?;
+
+        Ok(ReviewFlashcardResult {
+            card,
+            review_id,
+            next_interval_days: outcome.next_interval_days,
+            next_due_date: outcome.next_due_date,
+        })
+    })
+    .await
+    .map_err(|_| "Error interno procesando repaso.".to_string())?
+}
+
+#[tauri::command]
+pub async fn db_get_flashcard_stats(
+    state: tauri::State<'_, DbState>,
+    local_date: String,
+) -> Result<FlashcardStatsSummary, String> {
+    validate_iso_date_key(&local_date)?;
+    let tomorrow = add_days_to_iso_date(&local_date, 1)?;
+    let cutoff_30d = add_days_to_iso_date(&local_date, -29)?;
+
+    state
+        .with_conn(move |conn| {
+            let (
+                total_cards,
+                due_today,
+                new_cards,
+                learning_cards,
+                mature_cards,
+                suspended_cards,
+                due_tomorrow,
+            ) = conn
+                .prepare_cached(
+                    "SELECT
+                        COUNT(*),
+                        COALESCE(SUM(CASE WHEN is_suspended = 0 AND due_date <= ?1 THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN is_suspended = 0 AND state = 'new' THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN is_suspended = 0 AND state IN ('learning', 'relearning') THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN is_suspended = 0 AND state = 'review' AND interval_days >= 21 THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN is_suspended = 1 THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN is_suspended = 0 AND due_date = ?2 THEN 1 ELSE 0 END), 0)
+                     FROM flashcards",
+                )
+                .map_err(|err| err.to_string())?
+                .query_row(params![local_date, tomorrow], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, i64>(6)?,
+                    ))
+                })
+                .map_err(|err| err.to_string())?;
+
+            let reviewed_today: i64 = conn
+                .prepare_cached("SELECT COUNT(*) FROM flashcard_reviews WHERE local_date = ?1")
+                .map_err(|err| err.to_string())?
+                .query_row(params![local_date], |r| r.get(0))
+                .map_err(|err| err.to_string())?;
+
+            let (total_30d, passed_30d): (i64, i64) = conn
+                .prepare_cached(
+                    "SELECT
+                        COUNT(*),
+                        COALESCE(SUM(CASE WHEN rating >= 2 THEN 1 ELSE 0 END), 0)
+                     FROM flashcard_reviews
+                     WHERE local_date >= ?1 AND local_date <= ?2",
+                )
+                .map_err(|err| err.to_string())?
+                .query_row(params![cutoff_30d, local_date], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(|err| err.to_string())?;
+
+            let retention_rate_30d = if total_30d > 0 {
+                ((passed_30d as f64 / total_30d as f64) * 1000.0).round() / 10.0
+            } else {
+                0.0
+            };
+
+            let review_dates: Vec<String> = {
+                let mut stmt = conn
+                    .prepare_cached(
+                        "SELECT DISTINCT local_date
+                         FROM flashcard_reviews
+                         ORDER BY local_date DESC
+                         LIMIT 1000",
+                    )
+                    .map_err(|err| err.to_string())?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| err.to_string())?
+            };
+
+            let review_streak_days = compute_review_streak(&review_dates, &local_date);
+
+            Ok(FlashcardStatsSummary {
+                total_cards,
+                due_today,
+                new_cards,
+                learning_cards,
+                mature_cards,
+                suspended_cards,
+                reviewed_today,
+                retention_rate_30d,
+                review_streak_days,
+                due_tomorrow,
+            })
+        })
+        .await
+}
+
+// ============================================================================
 // Study Session & Stats Commands
 // ============================================================================
 
@@ -3377,11 +4300,27 @@ pub struct SeedSampleTagPayload {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct SeedSampleFlashcardPayload {
+    pub item_slug: String,
+    pub highlight_index: Option<usize>,
+    pub card_type: String,
+    pub front_markdown: String,
+    pub back_markdown: String,
+    pub source_quote: String,
+    pub page_number: Option<i64>,
+    pub highlight_color: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct SeedSampleLibraryPayload {
     pub shelves: Vec<SeedSampleShelfPayload>,
     pub tags: Vec<SeedSampleTagPayload>,
     pub items: Vec<SeedSampleItemPayload>,
     pub highlights: Vec<SeedSampleHighlightPayload>,
+    #[serde(default)]
+    pub flashcards: Vec<SeedSampleFlashcardPayload>,
+    #[serde(default)]
+    pub local_date: Option<String>,
 }
 
 /// Atomically and idempotently seeds the sample library inside a single `BEGIN IMMEDIATE` transaction.
@@ -3410,6 +4349,23 @@ pub async fn db_seed_sample_library(
         }
         for hl in &payload.highlights {
             validate_highlight_color(&hl.color)?;
+        }
+        for fc in &payload.flashcards {
+            validate_flashcard_type(&fc.card_type)?;
+            if let Some(p) = fc.page_number {
+                if p <= 0 {
+                    return Err(
+                        "El número de página de la flashcard de ejemplo debe ser positivo."
+                            .to_string(),
+                    );
+                }
+            }
+            if let Some(ref c) = fc.highlight_color {
+                validate_highlight_color(c)?;
+            }
+        }
+        if let Some(ref d) = payload.local_date {
+            validate_iso_date_key(d)?;
         }
 
         let mut conn = conn_arc
@@ -3583,6 +4539,8 @@ pub async fn db_seed_sample_library(
             }
         }
 
+        let mut seeded_highlight_ids: Vec<Option<String>> =
+            Vec::with_capacity(payload.highlights.len());
         {
             let mut stmt_insert_hl = tx
                 .prepare_cached(
@@ -3602,6 +4560,55 @@ pub async fn db_seed_sample_library(
                             hl.note_markdown,
                             hl.page_number,
                             hl.color,
+                            now
+                        ])
+                        .map_err(|err| err.to_string())?;
+                    seeded_highlight_ids.push(Some(hl_id));
+                } else {
+                    seeded_highlight_ids.push(None);
+                }
+            }
+        }
+
+        if !payload.flashcards.is_empty() {
+            let sample_due_date = match payload.local_date {
+                Some(ref d) => d.clone(),
+                None => tx
+                    .query_row("SELECT date('now', 'localtime')", [], |r| r.get::<_, String>(0))
+                    .map_err(|err| err.to_string())?,
+            };
+            let mut stmt_insert_fc = tx
+                .prepare_cached(
+                    "INSERT INTO flashcards (
+                        id, highlight_id, item_id, card_type, front_markdown, back_markdown,
+                        source_quote, page_number, highlight_color, state, due_date,
+                        interval_days, ease_factor, repetitions, lapses, is_suspended,
+                        last_reviewed_at, created_at, updated_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'new', ?10, 0, ?11, 0, 0, 0, NULL, ?12, ?12)",
+                )
+                .map_err(|err| err.to_string())?;
+
+            for fc in &payload.flashcards {
+                if let Some(item_id) = item_id_by_slug.get(&fc.item_slug) {
+                    let highlight_id = fc
+                        .highlight_index
+                        .and_then(|idx| seeded_highlight_ids.get(idx))
+                        .and_then(|opt| opt.as_ref())
+                        .cloned();
+                    let fc_id = uuid::Uuid::new_v4().to_string();
+                    stmt_insert_fc
+                        .execute(params![
+                            fc_id,
+                            highlight_id,
+                            item_id,
+                            fc.card_type,
+                            fc.front_markdown,
+                            fc.back_markdown,
+                            fc.source_quote,
+                            fc.page_number,
+                            fc.highlight_color,
+                            sample_due_date,
+                            DEFAULT_EASE_FACTOR,
                             now
                         ])
                         .map_err(|err| err.to_string())?;
@@ -3641,7 +4648,7 @@ mod tests {
     }
 
     #[test]
-    fn runs_all_six_migrations_and_verifies_pragmas() {
+    fn runs_all_seven_migrations_and_verifies_pragmas() {
         let conn = test_conn();
         let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
         let rt: i64 = conn
@@ -3661,7 +4668,7 @@ mod tests {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        assert_eq!(applied, vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7]);
 
         let version: String = conn
             .query_row("SELECT sqlite_version()", [], |r| r.get(0))
@@ -3884,5 +4891,79 @@ mod tests {
         assert_eq!(res[1].item_count, 1);
         assert_eq!(res[2].direct_item_count, 2);
         assert_eq!(res[2].item_count, 2);
+    }
+
+    #[test]
+    fn flashcards_srs_and_fts_integrity() {
+        let conn = test_conn();
+        conn.execute(
+            "INSERT INTO items (id, title, author, file_path, file_format)
+             VALUES ('book1', 'Diseño Local-First', 'Kleppmann', 'books/book1.pdf', 'pdf')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color)
+             VALUES ('hl1', 'book1', 'Los datos viven en disco local.', '¿Dónde viven los datos?', 4, 'amber')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flashcards (id, highlight_id, item_id, card_type, front_markdown, back_markdown, source_quote, page_number, highlight_color, due_date)
+             VALUES ('fc1', 'hl1', 'book1', 'qa', '¿Dónde viven los datos en epistemología local?', 'En disco local con SQLite.', 'Los datos viven en disco local.', 4, 'amber', '2026-12-12')",
+            [],
+        )
+        .unwrap();
+
+        // Trigger must reject malformed due_date and empty front
+        assert!(conn
+            .execute(
+                "INSERT INTO flashcards (id, front_markdown, due_date) VALUES ('bad1', 'Ok', '12-12-2026')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO flashcards (id, front_markdown, due_date) VALUES ('bad2', '   ', '2026-12-12')",
+                [],
+            )
+            .is_err());
+
+        // Accent-insensitive FTS5 lookup
+        let matched: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM flashcards_fts WHERE flashcards_fts MATCH '\"epistemologia\"*'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(matched, 1);
+
+        // Deleting highlight preserves flashcard (ON DELETE SET NULL)
+        conn.execute("DELETE FROM highlights WHERE id = 'hl1'", [])
+            .unwrap();
+        let hl_after: Option<String> = conn
+            .query_row(
+                "SELECT highlight_id FROM flashcards WHERE id = 'fc1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(hl_after.is_none());
+
+        // Deleting book cascades to flashcard and cleans FTS5
+        conn.execute("DELETE FROM items WHERE id = 'book1'", [])
+            .unwrap();
+        let fc_docs_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM flashcards_fts_docsize", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(fc_docs_after, 0);
+        conn.execute(
+            "INSERT INTO flashcards_fts(flashcards_fts) VALUES('integrity-check')",
+            [],
+        )
+        .unwrap();
     }
 }

@@ -23,6 +23,7 @@ import {
 } from '@/services/bookRepository';
 import { isTauriRuntime } from '@/services/db';
 import { ensureStorageDirectories } from '@/services/fileService';
+import { formatLocalDateKey } from '@/services/studySessionRepository';
 import {
   createHighlight,
   deleteHighlight,
@@ -94,6 +95,18 @@ export const libraryKeys = {
   searchNotesFtsRoot: ['library', 'search-notes-fts'] as const,
   searchNotesFts: (query: string) =>
     ['library', 'search-notes-fts', query] as const,
+  flashcardsRoot: ['library', 'flashcards'] as const,
+  flashcards: ['library', 'flashcards', 'list'] as const,
+  dueFlashcardsRoot: ['library', 'due-flashcards'] as const,
+  dueFlashcards: (localDate: string, itemId: string | null) =>
+    ['library', 'due-flashcards', localDate, itemId ?? 'all'] as const,
+  flashcardHighlightIds: ['library', 'flashcard-highlight-ids'] as const,
+  flashcardStatsRoot: ['library', 'flashcard-stats'] as const,
+  flashcardStats: (localDate: string) =>
+    ['library', 'flashcard-stats', localDate] as const,
+  searchFlashcardsFtsRoot: ['library', 'search-flashcards-fts'] as const,
+  searchFlashcardsFts: (query: string) =>
+    ['library', 'search-flashcards-fts', query] as const,
   stats: ['library', 'stats'] as const,
   activityStatsRoot: ['library', 'activity-stats'] as const,
   activityStats: (range: ActivityRange) =>
@@ -216,7 +229,7 @@ export function useNavigationCounts(enabled = true) {
   const tauriActive = isTauriRuntime();
   return useQuery({
     queryKey: libraryKeys.navCounts,
-    queryFn: getNavigationCounts,
+    queryFn: () => getNavigationCounts(formatLocalDateKey(new Date())),
     enabled: tauriActive && enabled,
   });
 }
@@ -245,6 +258,7 @@ export function useTypeCounts(
       tauriActive &&
       enabled &&
       section !== 'highlights' &&
+      section !== 'review' &&
       section !== 'notes' &&
       section !== 'stats',
     placeholderData: keepPreviousData,
@@ -275,6 +289,7 @@ export function useStatusCounts(
       tauriActive &&
       enabled &&
       section !== 'highlights' &&
+      section !== 'review' &&
       section !== 'notes' &&
       section !== 'stats' &&
       section !== 'inbox',
@@ -307,6 +322,7 @@ export function useLibraryItems(
       tauriActive &&
       enabled &&
       section !== 'highlights' &&
+      section !== 'review' &&
       section !== 'notes' &&
       section !== 'stats',
     placeholderData: keepPreviousData,
@@ -495,6 +511,15 @@ export function useUpdateItem() {
         invalidations.push(
           queryClient.invalidateQueries({
             queryKey: libraryKeys.itemDetail(variables.id),
+          }),
+        );
+      }
+
+      if (hasTitleOrAuthor) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: libraryKeys.flashcardsRoot }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.dueFlashcardsRoot,
           }),
         );
       }
@@ -803,6 +828,11 @@ export function useCreateHighlight() {
         queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.activityStatsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.flashcardsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.dueFlashcardsRoot }),
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.flashcardHighlightIds,
+        }),
       ]);
     },
   });
@@ -849,6 +879,11 @@ export function useDeleteHighlight() {
         queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
         queryClient.invalidateQueries({ queryKey: libraryKeys.activityStatsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.flashcardsRoot }),
+        queryClient.invalidateQueries({ queryKey: libraryKeys.dueFlashcardsRoot }),
+        queryClient.invalidateQueries({
+          queryKey: libraryKeys.flashcardHighlightIds,
+        }),
       ]);
     },
   });
