@@ -276,8 +276,7 @@ pub fn init_db(app: &tauri::AppHandle) -> Result<DbState, Box<dyn std::error::Er
     let db_path = config_dir.join("library.db");
     let mut conn = Connection::open(&db_path)?;
     restrict_file_permissions(&db_path);
-    configure_and_migrate_connection(&mut conn)
-        .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err))?;
+    configure_and_migrate_connection(&mut conn).map_err(std::io::Error::other)?;
     Ok(DbState {
         conn: Arc::new(Mutex::new(conn)),
     })
@@ -6131,7 +6130,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hl_hits.len(), 1);
-        assert_eq!(hl_hits[0].id, "hl-target");
+        assert_eq!(hl_hits[0].highlight.id, "hl-target");
 
         let note_folder_hits = search_notes_fts(
             &conn,
@@ -6163,7 +6162,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fc_mature.len(), 1);
-        assert_eq!(fc_mature[0].id, "fc-mature-due");
+        assert_eq!(fc_mature[0].card.id, "fc-mature-due");
 
         let fc_due = search_flashcards_fts(
             &conn,
@@ -6177,7 +6176,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fc_due.len(), 1);
-        assert_eq!(fc_due[0].id, "fc-mature-due");
+        assert_eq!(fc_due[0].card.id, "fc-mature-due");
 
         let fc_suspended = search_flashcards_fts(
             &conn,
@@ -6192,7 +6191,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fc_suspended.len(), 1);
-        assert_eq!(fc_suspended[0].id, "fc-suspended");
+        assert_eq!(fc_suspended[0].card.id, "fc-suspended");
     }
 
     #[test]
@@ -6291,7 +6290,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(review.card.repetitions, 1);
+        assert_eq!(review.card.card.repetitions, 1);
         assert!(review.next_interval_days >= 1);
 
         let idx_status = replace_book_content_index(
