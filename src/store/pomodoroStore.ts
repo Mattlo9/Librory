@@ -6,6 +6,8 @@ import type { CreateStudySessionInput, PomodoroPhase } from '@/types/domain';
 
 export type PomodoroStatus = 'idle' | 'running' | 'paused';
 
+export const POMODORO_SLEEP_GAP_MS = 120_000;
+
 export const POMODORO_PHASE_MAX_MINUTES: Record<PomodoroPhase, number> = {
   focus: 240,
   short_break: 60,
@@ -19,11 +21,16 @@ export interface PomodoroBookRef {
 
 export interface PomodoroNotice {
   id: string;
-  kind: 'focus_complete' | 'break_complete' | 'saved_partial';
+  kind: 'focus_complete' | 'break_complete' | 'saved_partial' | 'info' | 'error';
   title: string;
   subtitle: string;
   nextPhase?: PomodoroPhase;
   nextMinutes?: number;
+}
+
+export interface PartialSessionSnapshot {
+  payload: CreateStudySessionInput;
+  elapsedMinutes: number;
 }
 
 export interface PomodoroSettingsPatch {
@@ -54,6 +61,7 @@ interface PomodoroState {
   targetEndMs: number | null;
   accumulatedSeconds: number;
   segmentStartedMs: number | null;
+  lastTickMs: number | null;
   sessionStartedAtIso: string | null;
   sessionLocalDate: string | null;
   sessionLocalHour: number | null;
@@ -73,9 +81,12 @@ interface PomodoroState {
   selectPhase: (phase: PomodoroPhase) => void;
   skipPhase: () => void;
   tick: (nowMs: number) => CreateStudySessionInput | null;
+  preparePartialSession: (nowMs?: number) => PartialSessionSnapshot | null;
+  commitPartialSession: (elapsedMinutes: number) => void;
   saveAndFinishPartial: () => CreateStudySessionInput | null;
   setReaderBook: (book: PomodoroBookRef | null) => void;
   setLinkedBook: (book: PomodoroBookRef | null) => void;
+  clearDeletedBooks: (deletedIds: readonly string[]) => void;
   applyPreset: (
     focusMinutes: number,
     shortBreakMinutes: number,
@@ -83,6 +94,7 @@ interface PomodoroState {
   ) => void;
   setCustomPhaseDuration: (totalSeconds: number) => void;
   updateSettings: (patch: PomodoroSettingsPatch) => void;
+  setNotice: (notice: PomodoroNotice | null) => void;
   dismissNotice: () => void;
 }
 
@@ -166,6 +178,7 @@ export const usePomodoroStore = create<PomodoroState>()(
       targetEndMs: null,
       accumulatedSeconds: 0,
       segmentStartedMs: null,
+      lastTickMs: null,
       sessionStartedAtIso: null,
       sessionLocalDate: null,
       sessionLocalHour: null,
@@ -193,6 +206,7 @@ export const usePomodoroStore = create<PomodoroState>()(
             remainingSeconds: safeRemaining,
             targetEndMs: nowMs + safeRemaining * 1000,
             segmentStartedMs: nowMs,
+            lastTickMs: nowMs,
             notice: null,
           });
           return;
@@ -213,6 +227,7 @@ export const usePomodoroStore = create<PomodoroState>()(
           targetEndMs: nowMs + plannedSeconds * 1000,
           accumulatedSeconds: 0,
           segmentStartedMs: nowMs,
+          lastTickMs: nowMs,
           sessionStartedAtIso:
             state.phase === 'focus' ? nowDate.toISOString() : null,
           sessionLocalDate:
@@ -254,6 +269,7 @@ export const usePomodoroStore = create<PomodoroState>()(
           remainingSeconds: nextRemaining,
           targetEndMs: null,
           segmentStartedMs: null,
+          lastTickMs: null,
         });
       },
 
@@ -267,6 +283,7 @@ export const usePomodoroStore = create<PomodoroState>()(
           targetEndMs: null,
           accumulatedSeconds: 0,
           segmentStartedMs: null,
+          lastTickMs: null,
           sessionStartedAtIso: null,
           sessionLocalDate: null,
           sessionLocalHour: null,
@@ -286,6 +303,7 @@ export const usePomodoroStore = create<PomodoroState>()(
           targetEndMs: null,
           accumulatedSeconds: 0,
           segmentStartedMs: null,
+          lastTickMs: null,
           sessionStartedAtIso: null,
           sessionLocalDate: null,
           sessionLocalHour: null,
@@ -313,6 +331,7 @@ export const usePomodoroStore = create<PomodoroState>()(
           targetEndMs: null,
           accumulatedSeconds: 0,
           segmentStartedMs: null,
+          lastTickMs: null,
           sessionStartedAtIso: null,
           sessionLocalDate: null,
           sessionLocalHour: null,
@@ -327,6 +346,93 @@ export const usePomodoroStore = create<PomodoroState>()(
           return null;
         }
 
+        const tickGapMs =
+          state.lastTickMs !== null ? Math.max(0, nowMs - state.lastTickMs) : 0;
+        const overdueMs = nowMs - state.targetEndMs;
+
+        if (tickGapMs > POMODORO_SLEEP_GAP_MS || overdueMs > POMODORO_SLEEP_GAP_MS) {
+          if (state.phase === 'focus') {
+            const preSleepMs = state.lastTickMs ?? state.segmentStartedMs ?? nowMs;
+            const preSleepElapsed = computeElapsedFocusSeconds(state, preSleepMs);
+            const safeAccumulated = Math.min(
+              Math.max(0, state.plannedSeconds - 1),
+              preSleepElapsed,
+            );
+            const safeRemaining = Math.max(1, state.plannedSeconds - safeAccumulated);
+
+            set({
+              status: 'paused',
+              accumulatedSeconds: safeAccumulated,
+              remainingSeconds: safeRemaining,
+              targetEndMs: null,
+              segmentStartedMs: null,
+              lastTickMs: null,
+              notice: {
+                id: crypto.randomUUID(),
+                kind: 'info',
+                title: 'Sesión pausada tras suspensión',
+                subtitle:
+                  safeAccumulated >= 60
+                    ? `Se conservaron ${Math.max(1, Math.round(safeAccumulated / 60))} min previos. Puedes reanudar o guardar parcial.`
+                    : 'Se detectó inactividad prolongada del sistema. Reanuda cuando estés listo.',
+              },
+            });
+            return null;
+          }
+
+          if (nowMs >= state.targetEndMs) {
+            const nextMinutes = state.focusMinutes;
+            const nextSeconds = nextMinutes * 60;
+            set({
+              phase: 'focus',
+              status: 'idle',
+              plannedSeconds: nextSeconds,
+              remainingSeconds: nextSeconds,
+              targetEndMs: null,
+              accumulatedSeconds: 0,
+              segmentStartedMs: null,
+              lastTickMs: null,
+              sessionStartedAtIso: null,
+              sessionLocalDate: null,
+              sessionLocalHour: null,
+              sessionItemId: null,
+              sessionItemTitle: null,
+              notice: {
+                id: crypto.randomUUID(),
+                kind: 'info',
+                title: 'Descanso finalizado',
+                subtitle: `Bloque de enfoque de ${nextMinutes} min listo para iniciar.`,
+                nextPhase: 'focus',
+                nextMinutes,
+              },
+            });
+            return null;
+          }
+
+          const preSleepMs = state.lastTickMs ?? state.segmentStartedMs ?? nowMs;
+          const safeRemaining = Math.max(
+            1,
+            Math.min(
+              state.plannedSeconds,
+              Math.ceil((state.targetEndMs - preSleepMs) / 1000),
+            ),
+          );
+          set({
+            status: 'paused',
+            remainingSeconds: safeRemaining,
+            targetEndMs: null,
+            segmentStartedMs: null,
+            lastTickMs: null,
+            notice: {
+              id: crypto.randomUUID(),
+              kind: 'info',
+              title: 'Descanso pausado tras suspensión',
+              subtitle: 'Se detectó inactividad prolongada del sistema.',
+            },
+          });
+          return null;
+        }
+
         const nextRemaining = Math.max(
           0,
           Math.ceil((state.targetEndMs - nowMs) / 1000),
@@ -334,16 +440,19 @@ export const usePomodoroStore = create<PomodoroState>()(
 
         if (nextRemaining > 0) {
           if (nextRemaining !== state.remainingSeconds) {
-            set({ remainingSeconds: nextRemaining });
+            set({ remainingSeconds: nextRemaining, lastTickMs: nowMs });
+          } else if (state.lastTickMs !== nowMs) {
+            set({ lastTickMs: nowMs });
           }
           return null;
         }
 
         if (state.phase === 'focus') {
-          const endedDate = new Date(nowMs);
+          const effectiveEndMs = Math.min(nowMs, state.targetEndMs);
+          const endedDate = new Date(effectiveEndMs);
           const startedAtIso =
             state.sessionStartedAtIso ??
-            new Date(nowMs - state.plannedSeconds * 1000).toISOString();
+            new Date(effectiveEndMs - state.plannedSeconds * 1000).toISOString();
           const localDate =
             state.sessionLocalDate ?? formatLocalDateKey(endedDate);
           const localHour = state.sessionLocalHour ?? endedDate.getHours();
@@ -388,6 +497,7 @@ export const usePomodoroStore = create<PomodoroState>()(
             targetEndMs: state.autoStartNext ? nowMs + nextSeconds * 1000 : null,
             accumulatedSeconds: 0,
             segmentStartedMs: state.autoStartNext ? nowMs : null,
+            lastTickMs: state.autoStartNext ? nowMs : null,
             sessionStartedAtIso: null,
             sessionLocalDate: null,
             sessionLocalHour: null,
@@ -422,6 +532,7 @@ export const usePomodoroStore = create<PomodoroState>()(
             targetEndMs: nowMs + nextSeconds * 1000,
             accumulatedSeconds: 0,
             segmentStartedMs: nowMs,
+            lastTickMs: nowMs,
             sessionStartedAtIso: startedDate.toISOString(),
             sessionLocalDate: formatLocalDateKey(startedDate),
             sessionLocalHour: startedDate.getHours(),
@@ -438,6 +549,7 @@ export const usePomodoroStore = create<PomodoroState>()(
             targetEndMs: null,
             accumulatedSeconds: 0,
             segmentStartedMs: null,
+            lastTickMs: null,
             sessionStartedAtIso: null,
             sessionLocalDate: null,
             sessionLocalHour: null,
@@ -450,16 +562,15 @@ export const usePomodoroStore = create<PomodoroState>()(
         return null;
       },
 
-      saveAndFinishPartial: () => {
+      preparePartialSession: (nowMs = Date.now()) => {
         const state = get();
-        const nowMs = Date.now();
         const elapsed = computeElapsedFocusSeconds(state, nowMs);
         if (state.phase !== 'focus' || state.status === 'idle' || elapsed < 60) {
           return null;
         }
 
         const endedDate = new Date(nowMs);
-        const sessionPayload: CreateStudySessionInput = {
+        const payload: CreateStudySessionInput = {
           item_id: state.sessionItemId,
           phase: 'focus',
           planned_seconds: state.plannedSeconds,
@@ -473,9 +584,27 @@ export const usePomodoroStore = create<PomodoroState>()(
           local_hour: state.sessionLocalHour ?? endedDate.getHours(),
         };
 
-        const fullFocusSeconds = state.focusMinutes * 60;
-        const elapsedMinutes = Math.max(1, Math.round(elapsed / 60));
+        if (state.status === 'running') {
+          set({
+            status: 'paused',
+            accumulatedSeconds: elapsed,
+            remainingSeconds: Math.max(1, state.plannedSeconds - elapsed),
+            targetEndMs: null,
+            segmentStartedMs: null,
+            lastTickMs: null,
+          });
+        }
 
+        return {
+          payload,
+          elapsedMinutes: Math.max(1, Math.round(elapsed / 60)),
+        };
+      },
+
+      commitPartialSession: (elapsedMinutes) => {
+        const state = get();
+        const fullFocusSeconds = state.focusMinutes * 60;
+        const safeMinutes = Math.max(1, Math.round(elapsedMinutes));
         set({
           phase: 'focus',
           status: 'idle',
@@ -484,6 +613,7 @@ export const usePomodoroStore = create<PomodoroState>()(
           targetEndMs: null,
           accumulatedSeconds: 0,
           segmentStartedMs: null,
+          lastTickMs: null,
           sessionStartedAtIso: null,
           sessionLocalDate: null,
           sessionLocalHour: null,
@@ -493,11 +623,16 @@ export const usePomodoroStore = create<PomodoroState>()(
             id: crypto.randomUUID(),
             kind: 'saved_partial',
             title: 'Sesión guardada',
-            subtitle: `${elapsedMinutes} min registrados en tus estadísticas.`,
+            subtitle: `${safeMinutes} min registrados en tus estadísticas.`,
           },
         });
+      },
 
-        return sessionPayload;
+      saveAndFinishPartial: () => {
+        const snapshot = get().preparePartialSession();
+        if (!snapshot) return null;
+        get().commitPartialSession(snapshot.elapsedMinutes);
+        return snapshot.payload;
       },
 
       setReaderBook: (book) => {
@@ -535,6 +670,30 @@ export const usePomodoroStore = create<PomodoroState>()(
         }
 
         set(updates);
+      },
+
+      clearDeletedBooks: (deletedIds) => {
+        if (deletedIds.length === 0) return;
+        const deletedSet = new Set(deletedIds);
+        const state = get();
+        const updates: Partial<PomodoroState> = {};
+
+        if (state.linkedItemId && deletedSet.has(state.linkedItemId)) {
+          updates.linkedItemId = null;
+          updates.linkedItemTitle = null;
+        }
+        if (state.sessionItemId && deletedSet.has(state.sessionItemId)) {
+          updates.sessionItemId = null;
+          updates.sessionItemTitle = null;
+        }
+        if (state.readerBook && deletedSet.has(state.readerBook.id)) {
+          updates.readerBook = null;
+          updates.manualBookOverrideInReader = false;
+        }
+
+        if (Object.keys(updates).length > 0) {
+          set(updates);
+        }
       },
 
       applyPreset: (focusMinutes, shortBreakMinutes, longBreakMinutes) => {
@@ -627,6 +786,8 @@ export const usePomodoroStore = create<PomodoroState>()(
 
         set(updates);
       },
+
+      setNotice: (notice) => set({ notice }),
 
       dismissNotice: () => set({ notice: null }),
     }),

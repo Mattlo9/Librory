@@ -124,6 +124,7 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
   const [isEditingTime, setIsEditingTime] = useState(false);
   const [timeDraft, setTimeDraft] = useState('');
   const timeInputRef = useRef<HTMLInputElement | null>(null);
+  const savingPartialRef = useRef(false);
 
   const phase = usePomodoroStore((s) => s.phase);
   const status = usePomodoroStore((s) => s.status);
@@ -138,7 +139,11 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
   const pause = usePomodoroStore((s) => s.pause);
   const reset = usePomodoroStore((s) => s.reset);
   const skipPhase = usePomodoroStore((s) => s.skipPhase);
-  const saveAndFinishPartial = usePomodoroStore((s) => s.saveAndFinishPartial);
+  const preparePartialSession = usePomodoroStore(
+    (s) => s.preparePartialSession,
+  );
+  const commitPartialSession = usePomodoroStore((s) => s.commitPartialSession);
+  const setNotice = usePomodoroStore((s) => s.setNotice);
   const setCustomPhaseDuration = usePomodoroStore(
     (s) => s.setCustomPhaseDuration,
   );
@@ -229,32 +234,35 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
       : completedFocusCycles % cyclesBeforeLongBreak;
 
   const handleSavePartial = async () => {
-    const payload = saveAndFinishPartial();
-    if (!payload || !isTauriRuntime()) return;
-
-    const pendingNotice = usePomodoroStore.getState().notice;
-    if (pendingNotice && pendingNotice.kind === 'saved_partial') {
-      usePomodoroStore.setState({ notice: null });
+    if (savingPartialRef.current || createStudySessionMutation.isPending) {
+      return;
     }
 
+    const snapshot = preparePartialSession();
+    if (!snapshot) return;
+
+    if (!isTauriRuntime()) {
+      commitPartialSession(snapshot.elapsedMinutes);
+      return;
+    }
+
+    savingPartialRef.current = true;
     try {
-      await createStudySessionMutation.mutateAsync(payload);
-      if (pendingNotice && usePomodoroStore.getState().notice === null) {
-        usePomodoroStore.setState({ notice: pendingNotice });
-      }
+      await createStudySessionMutation.mutateAsync(snapshot.payload);
+      commitPartialSession(snapshot.elapsedMinutes);
     } catch (error) {
       console.error('No se pudo guardar la sesión parcial:', error);
-      usePomodoroStore.setState({
-        notice: {
-          id: crypto.randomUUID(),
-          kind: 'saved_partial',
-          title: 'No se pudo guardar la sesión',
-          subtitle:
-            error instanceof Error
-              ? error.message
-              : 'Error al registrar la sesión en la base de datos.',
-        },
+      setNotice({
+        id: crypto.randomUUID(),
+        kind: 'error',
+        title: 'No se pudo guardar la sesión',
+        subtitle:
+          error instanceof Error
+            ? error.message
+            : 'Error al registrar la sesión en la base de datos. Tu tiempo sigue pausado para reintentar.',
       });
+    } finally {
+      savingPartialRef.current = false;
     }
   };
 

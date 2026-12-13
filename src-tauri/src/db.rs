@@ -4579,9 +4579,8 @@ pub async fn db_clear_book_content_index(
 // Study Session & Stats Commands
 // ============================================================================
 
-#[tauri::command]
-pub async fn db_create_study_session(
-    state: tauri::State<'_, DbState>,
+fn insert_study_session(
+    conn: &Connection,
     input: CreateStudySessionInput,
 ) -> Result<StudySession, String> {
     validate_pomodoro_phase(&input.phase)?;
@@ -4600,36 +4599,61 @@ pub async fn db_create_study_session(
     let started_at = clean_bounded_text(input.started_at.trim(), 64);
     let ended_at = clean_bounded_text(input.ended_at.trim(), 64);
 
+    let mut resolved_item_id = input
+        .item_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| clean_bounded_text(s, 80));
+
+    if let Some(iid) = resolved_item_id.take() {
+        let exists = conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM items WHERE id = ?1)")
+            .map_err(|err| format!("Error validando libro de sesión Pomodoro: {err}"))?
+            .query_row(params![&iid], |r| r.get::<_, i64>(0))
+            .map(|v| v != 0)
+            .map_err(|err| format!("Error validando libro de sesión Pomodoro: {err}"))?;
+        if exists {
+            resolved_item_id = Some(iid);
+        }
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let sql = format!(
+        "INSERT INTO study_sessions (
+            id, item_id, phase, planned_seconds, duration_seconds, completed,
+            started_at, ended_at, local_date, local_hour
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         RETURNING {STUDY_SESSION_COLUMNS}"
+    );
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|err| format!("Error preparando sesión Pomodoro: {err}"))?;
+    stmt.query_row(
+        params![
+            id,
+            resolved_item_id,
+            input.phase,
+            planned_seconds,
+            duration_seconds,
+            completed,
+            started_at,
+            ended_at,
+            input.local_date,
+            local_hour,
+        ],
+        map_study_session,
+    )
+    .map_err(|err| format!("Error guardando sesión Pomodoro: {err}"))
+}
+
+#[tauri::command]
+pub async fn db_create_study_session(
+    state: tauri::State<'_, DbState>,
+    input: CreateStudySessionInput,
+) -> Result<StudySession, String> {
     state
-        .with_conn(move |conn| {
-            let id = uuid::Uuid::new_v4().to_string();
-            let sql = format!(
-                "INSERT INTO study_sessions (
-                    id, item_id, phase, planned_seconds, duration_seconds, completed,
-                    started_at, ended_at, local_date, local_hour
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-                 RETURNING {STUDY_SESSION_COLUMNS}"
-            );
-            let mut stmt = conn
-                .prepare_cached(&sql)
-                .map_err(|err| format!("Error preparando sesión Pomodoro: {err}"))?;
-            stmt.query_row(
-                params![
-                    id,
-                    input.item_id,
-                    input.phase,
-                    planned_seconds,
-                    duration_seconds,
-                    completed,
-                    started_at,
-                    ended_at,
-                    input.local_date,
-                    local_hour,
-                ],
-                map_study_session,
-            )
-            .map_err(|err| format!("Error guardando sesión Pomodoro: {err}"))
-        })
+        .with_conn(move |conn| insert_study_session(conn, input))
         .await
 }
 
@@ -5253,18 +5277,24 @@ pub async fn db_seed_sample_library(
     .map_err(|_| "Error interno cargando colección de ejemplo.".to_string())?
 }
 
+fn clear_sample_library_items(conn: &Connection) -> Result<Vec<String>, String> {
+    // Uses case-sensitive GLOB instead of case-insensitive LIKE.
+    let mut stmt = conn
+        .prepare_cached("DELETE FROM items WHERE file_path GLOB 'sample/*' RETURNING id")
+        .map_err(|err| format!("Error preparando limpieza de ejemplo: {err}"))?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|err| format!("Error limpiando colección de ejemplo: {err}"))?;
+    let mut deleted_ids = Vec::new();
+    for row in rows {
+        deleted_ids.push(row.map_err(|err| format!("Error leyendo IDs eliminados: {err}"))?);
+    }
+    Ok(deleted_ids)
+}
+
 #[tauri::command]
-pub async fn db_clear_sample_library(state: tauri::State<'_, DbState>) -> Result<(), String> {
-    state
-        .with_conn(|conn| {
-            // Uses case-sensitive GLOB instead of case-insensitive LIKE.
-            conn.prepare_cached("DELETE FROM items WHERE file_path GLOB 'sample/*'")
-                .map_err(|err| format!("Error preparando limpieza de ejemplo: {err}"))?
-                .execute([])
-                .map_err(|err| format!("Error limpiando colección de ejemplo: {err}"))?;
-            Ok(())
-        })
-        .await
+pub async fn db_clear_sample_library(state: tauri::State<'_, DbState>) -> Result<Vec<String>, String> {
+    state.with_conn(|conn| clear_sample_library_items(conn)).await
 }
 
 #[cfg(test)]
@@ -5666,5 +5696,62 @@ mod tests {
             [],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn study_session_falls_back_to_null_when_item_id_is_missing() {
+        let conn = test_conn();
+        conn.execute(
+            "INSERT INTO items (id, title, author, file_path, file_format)
+             VALUES ('book-1', 'Libro Existente', 'Autor', 'books/book-1.pdf', 'pdf')",
+            [],
+        )
+        .unwrap();
+
+        let mk_input = |item_id: Option<&str>| CreateStudySessionInput {
+            item_id: item_id.map(str::to_string),
+            phase: "focus".to_string(),
+            planned_seconds: 1500.0,
+            duration_seconds: 1500.0,
+            completed: true,
+            started_at: "2026-12-13T10:00:00Z".to_string(),
+            ended_at: "2026-12-13T10:25:00Z".to_string(),
+            local_date: "2026-12-13".to_string(),
+            local_hour: 10.0,
+        };
+
+        let valid = insert_study_session(&conn, mk_input(Some("book-1"))).unwrap();
+        assert_eq!(valid.item_id.as_deref(), Some("book-1"));
+
+        let missing = insert_study_session(&conn, mk_input(Some("deleted-book-id"))).unwrap();
+        assert!(missing.item_id.is_none());
+
+        let blank = insert_study_session(&conn, mk_input(Some("   "))).unwrap();
+        assert!(blank.item_id.is_none());
+    }
+
+    #[test]
+    fn clear_sample_library_returns_deleted_sample_ids_only() {
+        let conn = test_conn();
+        conn.execute(
+            "INSERT INTO items (id, title, author, file_path, file_format)
+             VALUES ('sample-1', 'Demo', 'Autor', 'sample/demo.pdf', 'pdf')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO items (id, title, author, file_path, file_format)
+             VALUES ('real-1', 'Real', 'Autor', 'books/real.pdf', 'pdf')",
+            [],
+        )
+        .unwrap();
+
+        let deleted = clear_sample_library_items(&conn).unwrap();
+        assert_eq!(deleted, vec!["sample-1".to_string()]);
+
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM items WHERE id = 'real-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 1);
     }
 }

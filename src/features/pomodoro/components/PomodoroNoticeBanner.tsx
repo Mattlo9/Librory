@@ -22,7 +22,12 @@ export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
 
   useEffect(() => {
     if (!notice) return;
-    const timeoutMs = notice.kind === 'saved_partial' ? 6000 : 18000;
+    const timeoutMs =
+      notice.kind === 'saved_partial'
+        ? 6000
+        : notice.kind === 'info'
+          ? 10000
+          : 18000;
     const timerId = window.setTimeout(() => {
       dismissNotice();
     }, timeoutMs);
@@ -31,7 +36,7 @@ export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
 
   if (!notice) return null;
 
-  const isErrorNotice = notice.title.startsWith('No se pudo');
+  const isErrorNotice = notice.kind === 'error';
   const isPhaseTransition =
     notice.kind === 'focus_complete' || notice.kind === 'break_complete';
   const showStartNext = isPhaseTransition && status === 'idle';
@@ -48,8 +53,8 @@ export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
 
   return (
     <div
-      role="status"
-      aria-live="polite"
+      role={isErrorNotice ? 'alert' : 'status'}
+      aria-live={isErrorNotice ? 'assertive' : 'polite'}
       className="pointer-events-auto w-80 max-w-[calc(100vw-2.5rem)] rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2"
     >
       <div className="flex items-start gap-2.5">
@@ -62,7 +67,9 @@ export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
                 ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                 : notice.kind === 'break_complete'
                   ? 'border-accent-brand/30 bg-accent-brand/15 text-accent-brand'
-                  : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+                  : notice.kind === 'info'
+                    ? 'border-border bg-secondary/70 text-foreground'
+                    : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
           )}
         >
           <Icon className="size-3.5" />

@@ -112,6 +112,9 @@ const EMBEDPDF_FEATURES: NonNullable<ViewerConfig['features']> = {
   attachments: false,
   forms: false,
   signatures: false,
+  stamps: false,
+  redaction: false,
+  measurement: false,
 };
 
 const EMBEDPDF_PLUGINS: NonNullable<ViewerConfig['plugins']> = {
@@ -119,6 +122,9 @@ const EMBEDPDF_PLUGINS: NonNullable<ViewerConfig['plugins']> = {
     javascript: { enabled: false },
     openSequence: 'off',
     triggers: { document: false, page: false, annotation: false },
+  },
+  stamp: {
+    standard: false,
   },
 };
 

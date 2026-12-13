@@ -120,18 +120,16 @@ export function PomodoroEngine() {
               });
             } catch (error: unknown) {
               console.error('No se pudo guardar la sesión de estudio:', error);
-              usePomodoroStore.setState({
-                notice: {
-                  id: crypto.randomUUID(),
-                  kind: 'focus_complete',
-                  title: 'No se pudo guardar la sesión de estudio',
-                  subtitle:
-                    error instanceof Error
-                      ? error.message
-                      : 'El bloque terminó, pero falló el registro en la base de datos.',
-                  nextPhase: completedNotice?.nextPhase,
-                  nextMinutes: completedNotice?.nextMinutes,
-                },
+              usePomodoroStore.getState().setNotice({
+                id: crypto.randomUUID(),
+                kind: 'error',
+                title: 'No se pudo guardar la sesión de estudio',
+                subtitle:
+                  error instanceof Error
+                    ? error.message
+                    : 'El bloque terminó, pero falló el registro en la base de datos.',
+                nextPhase: completedNotice?.nextPhase,
+                nextMinutes: completedNotice?.nextMinutes,
               });
             }
           })();
@@ -177,7 +175,14 @@ export function PomodoroEngine() {
       }
     };
 
+    const handleWindowFocus = () => {
+      if (usePomodoroStore.getState().status === 'running') {
+        runTick();
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
 
     // Initial sync on mount
     syncDocumentTitle();
@@ -191,6 +196,7 @@ export function PomodoroEngine() {
       clearTicker();
       unsubscribe();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
       document.title = 'Librory';
     };
   }, [queryClient]);

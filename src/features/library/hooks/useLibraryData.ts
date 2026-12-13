@@ -36,6 +36,7 @@ import {
   bulkAssignItemsToShelf,
   bulkRemoveItemsFromShelf,
 } from '@/services/shelfRepository';
+import { usePomodoroStore } from '@/store/pomodoroStore';
 import { getNavigationSectionKey } from '@/store/uiStore';
 import type {
   ActivityRange,
@@ -564,7 +565,8 @@ export function useDeleteItem() {
       const { deleteItemAndFiles } = await import('@/services/importService');
       return deleteItemAndFiles(id);
     },
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
+      usePomodoroStore.getState().clearDeletedBooks([id]);
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     },
   });
@@ -633,7 +635,8 @@ export function useBulkDeleteItems() {
       const { bulkDeleteItemsAndFiles } = await import('@/services/importService');
       return bulkDeleteItemsAndFiles(ids);
     },
-    onSuccess: () => {
+    onSuccess: (_data, ids) => {
+      usePomodoroStore.getState().clearDeletedBooks(ids);
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     },
   });
@@ -935,7 +938,10 @@ export function useClearSampleLibrary() {
       const { clearSampleLibrary } = await import('@/services/seedService');
       return clearSampleLibrary();
     },
-    onSuccess: () => {
+    onSuccess: (deletedIds) => {
+      if (deletedIds.length > 0) {
+        usePomodoroStore.getState().clearDeletedBooks(deletedIds);
+      }
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     },
   });

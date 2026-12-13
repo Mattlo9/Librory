@@ -388,14 +388,26 @@ describe('Daily highlight digest and draft generation', () => {
 });
 
 describe('Anki TSV export formatting and escaping', () => {
-  test('escapes HTML, neutralizes tabs/newlines, normalizes cloze, and formats tags', () => {
+  test('emits #notetype column:1, #tags column:4, renders Markdown HTML, escapes CR, and includes source_quote for all types', () => {
     const qaCard = makeFlashcardWithItem({
       card_type: 'qa',
-      front_markdown: '¿Qué hace <script>alert(1)</script>?\tSegunda parte\nLínea 2',
-      back_markdown: 'Responde & escapa "comillas"',
+      front_markdown:
+        '¿Qué hace <script>alert(1)</script>?\tSegunda parte\r\n**Negrita** y `código`',
+      back_markdown: 'Responde & escapa "comillas"\rLínea tras CR',
+      source_quote: 'Cita fuente en tarjeta QA',
       item_title: 'Diseño & Sistemas 101',
       item_author: 'A. Autor',
       page_number: 42,
+    });
+    const recallCard = makeFlashcardWithItem({
+      id: 'fc-recall',
+      card_type: 'recall',
+      front_markdown: 'Concepto *clave* del capítulo',
+      back_markdown: '- Punto uno\n- Punto dos',
+      source_quote: 'Concepto *clave* del capítulo',
+      item_title: 'Sistemas',
+      item_author: '',
+      page_number: 8,
     });
     const clozeCard = makeFlashcardWithItem({
       id: 'fc-2',
@@ -409,32 +421,73 @@ describe('Anki TSV export formatting and escaping', () => {
       page_number: 3,
     });
 
-    const tsv = buildAnkiTsv([qaCard, clozeCard]);
+    const tsv = buildAnkiTsv([qaCard, recallCard, clozeCard]);
     const lines = tsv.trimEnd().split('\n');
 
     expect(lines[0]).toBe('#separator:tab');
     expect(lines[1]).toBe('#html:true');
-    expect(lines[2]).toBe('#tags column:3');
-    expect(lines.length).toBe(5);
+    expect(lines[2]).toBe('#notetype column:1');
+    expect(lines[3]).toBe('#tags column:4');
+    expect(lines.length).toBe(7);
 
-    const row1Cols = lines[3]!.split('\t');
-    expect(row1Cols.length).toBe(3);
-    expect(row1Cols[0]).toBe(
-      '¿Qué hace &lt;script&gt;alert(1)&lt;/script&gt;?    Segunda parte<br>Línea 2',
+    const row1Cols = lines[4]!.split('\t');
+    expect(row1Cols.length).toBe(4);
+    expect(row1Cols[0]).toBe('Basic');
+    expect(row1Cols[1]).toBe(
+      '¿Qué hace &lt;script&gt;alert(1)&lt;/script&gt;?    Segunda parte<br><strong>Negrita</strong> y <code>código</code>',
     );
-    expect(row1Cols[1]).toContain('Responde &amp; escapa &quot;comillas&quot;');
-    expect(row1Cols[1]).toContain(
+    expect(row1Cols[2]).toContain(
+      'Responde &amp; escapa &quot;comillas&quot;<br>Línea tras CR',
+    );
+    expect(row1Cols[2]).toContain('<blockquote>Cita fuente en tarjeta QA</blockquote>');
+    expect(row1Cols[2]).toContain(
       '<em>Diseño &amp; Sistemas 101 (A. Autor), pág. 42</em>',
     );
-    expect(row1Cols[2]).toBe('librory librory::qa book::diseno_sistemas_101');
+    expect(row1Cols[2]!.includes('\r')).toBe(false);
+    expect(row1Cols[3]).toBe('librory librory::qa book::diseno_sistemas_101');
 
-    const row2Cols = lines[4]!.split('\t');
-    expect(row2Cols.length).toBe(3);
-    expect(row2Cols[0]).toBe(
+    const row2Cols = lines[5]!.split('\t');
+    expect(row2Cols.length).toBe(4);
+    expect(row2Cols[0]).toBe('Basic');
+    expect(row2Cols[1]).toBe('Concepto <em>clave</em> del capítulo');
+    expect(row2Cols[2]).toContain('<ul><li>Punto uno</li><li>Punto dos</li></ul>');
+    // Duplicated source_quote equal to front_markdown is omitted
+    expect(row2Cols[2]).not.toContain('<blockquote>');
+    expect(row2Cols[3]).toBe('librory librory::recall book::sistemas');
+
+    const row3Cols = lines[6]!.split('\t');
+    expect(row3Cols.length).toBe(4);
+    expect(row3Cols[0]).toBe('Cloze');
+    expect(row3Cols[1]).toBe(
       'En {{c1::local-first}} el disco es {{c2::primario::clave}}.',
     );
-    expect(row2Cols[1]).toContain('cap. 3');
-    expect(row2Cols[2]).toBe('librory librory::cloze book::arquitectura');
+    expect(row3Cols[2]).toContain(
+      '<blockquote>En local-first el disco es primario.</blockquote>',
+    );
+    expect(row3Cols[2]).toContain('cap. 3');
+    expect(row3Cols[3]).toBe('librory librory::cloze book::arquitectura');
+  });
+
+  test('renders adversarial Markdown inputs in strictly linear O(N) time without tab/CR leaks', () => {
+    const adversarial =
+      '**a '.repeat(8000) + '`unclosed '.repeat(2000) + '\r\n\t' + '_x '.repeat(4000);
+    const card = makeFlashcardWithItem({
+      front_markdown: adversarial,
+      back_markdown: '```ts\nconst x = 1 < 2;\n```',
+      source_quote: '',
+    });
+
+    const t0 = performance.now();
+    const tsv = buildAnkiTsv([card]);
+    const elapsedMs = performance.now() - t0;
+
+    const lines = tsv.trimEnd().split('\n');
+    expect(lines.length).toBe(5);
+    const cols = lines[4]!.split('\t');
+    expect(cols.length).toBe(4);
+    expect(cols[1]!.includes('\r')).toBe(false);
+    expect(cols[2]).toContain('<pre><code>const x = 1 &lt; 2;</code></pre>');
+    expect(elapsedMs).toBeLessThan(150);
   });
 });
 

@@ -374,6 +374,6 @@ export async function seedSampleLibrary(): Promise<void> {
   return seedInFlight;
 }
 
-export async function clearSampleLibrary(): Promise<void> {
-  await invokeDb<void>('db_clear_sample_library');
+export async function clearSampleLibrary(): Promise<string[]> {
+  return invokeDb<string[]>('db_clear_sample_library');
 }

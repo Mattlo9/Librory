@@ -29,6 +29,17 @@ function compareNotes(a: NoteWithItem, b: NoteWithItem): number {
   return b.updated_at.localeCompare(a.updated_at);
 }
 
+function upsertNoteInList(
+  list: NoteWithItem[] | undefined,
+  note: NoteWithItem,
+): NoteWithItem[] | undefined {
+  if (!list) return list;
+  const next = list.filter((entry) => entry.id !== note.id);
+  next.push(note);
+  next.sort(compareNotes);
+  return next;
+}
+
 function patchNoteListInPlace(
   list: NoteWithItem[] | undefined,
   updated: NoteWithItem,
@@ -105,6 +116,22 @@ export function useCreateNote() {
   return useMutation({
     mutationFn: (input: CreateNoteInput) => createNote(input),
     onSuccess: (createdNote, variables) => {
+      if (createdNote) {
+        queryClient.setQueryData<NoteWithItem[]>(libraryKeys.notes, (prev) =>
+          upsertNoteInList(prev, createdNote),
+        );
+        if (createdNote.item_id) {
+          queryClient.setQueryData<NoteWithItem[]>(
+            libraryKeys.itemNotes(createdNote.item_id),
+            (prev) => upsertNoteInList(prev, createdNote),
+          );
+          queryClient.setQueryData<number>(
+            libraryKeys.itemNotesCount(createdNote.item_id),
+            (prev) => (typeof prev === 'number' ? prev + 1 : prev),
+          );
+        }
+      }
+
       const targetItemId = createdNote?.item_id ?? variables.item_id ?? null;
       const invalidations: Array<Promise<void>> = [
         queryClient.invalidateQueries({ queryKey: libraryKeys.notes }),
