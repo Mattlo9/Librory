@@ -21,6 +21,7 @@ const LazyEpubReaderView = lazy(() =>
 interface BookReaderViewProps {
   itemId: string;
   initialPage?: number;
+  initialSearchQuery?: string;
   onClose: () => void;
 }
 
@@ -43,6 +44,7 @@ const READER_FALLBACK = (
 export function BookReaderView({
   itemId,
   initialPage,
+  initialSearchQuery,
   onClose,
 }: BookReaderViewProps) {
   const detailQuery = useItemDetail(itemId);
@@ -101,6 +103,7 @@ export function BookReaderView({
           key={item.id}
           itemId={item.id}
           initialPage={initialPage}
+          initialSearchQuery={initialSearchQuery}
           onClose={onClose}
         />
       ) : (
@@ -108,6 +111,7 @@ export function BookReaderView({
           key={item.id}
           itemId={item.id}
           initialPage={initialPage}
+          initialSearchQuery={initialSearchQuery}
           onClose={onClose}
         />
       )}

@@ -19,6 +19,7 @@ import {
   Star,
   Sun,
   Tag,
+  TextSearch,
   Upload,
   X,
 } from 'lucide-react';
@@ -48,6 +49,8 @@ import {
   useSearchItemsFts,
   useSeedSampleLibrary,
 } from '@/features/library/hooks/useLibraryData';
+import { HighlightedSnippet } from '@/features/search/components/HighlightedSnippet';
+import { useBookContentSearch } from '@/features/search/hooks/useBookContentSearch';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { isItemReadableLocally } from '@/lib/highlights';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
@@ -83,6 +86,7 @@ const ACTION_ICONS = {
   recent: <Clock className="size-4" />,
   highlights: <Highlighter className="size-4" />,
   review: <Brain className="size-4" />,
+  search: <TextSearch className="size-4" />,
   notes: <NotebookPen className="size-4" />,
   stats: <BarChart3 className="size-4" />,
   newShelf: <FolderPlus className="size-4" />,
@@ -118,6 +122,7 @@ function CommandPaletteContent({
   const setTheme = useUiStore((s) => s.setTheme);
   const setSelectedItemId = useUiStore((s) => s.setSelectedItemId);
   const openReader = useUiStore((s) => s.openReader);
+  const openContentSearch = useUiStore((s) => s.openContentSearch);
 
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
@@ -125,6 +130,10 @@ function CommandPaletteContent({
 
   const searchQuery = useSearchItemsFts(debouncedQuery, true);
   const highlightsSearchQuery = useSearchHighlightsFts(debouncedQuery, true);
+  const contentSearchQuery = useBookContentSearch(
+    { query: debouncedQuery, limit: 6 },
+    debouncedQuery.trim().length > 0,
+  );
   const { mutateAsync: seedSampleAsync } = useSeedSampleLibrary();
   const { mutateAsync: clearSampleAsync } = useClearSampleLibrary();
 
@@ -180,6 +189,7 @@ function CommandPaletteContent({
       if (
         activeSection === 'highlights' ||
         activeSection === 'review' ||
+        activeSection === 'search' ||
         activeSection === 'inbox' ||
         activeSection === 'notes' ||
         activeSection === 'stats'
@@ -244,6 +254,14 @@ function CommandPaletteContent({
         shortcut: 'Alt+8',
         icon: ACTION_ICONS.review,
         run: () => navigate('review'),
+      },
+      {
+        id: 'nav-search',
+        label: 'Ir a Buscar en libros',
+        keywords: 'buscar texto contenido full-text paginas capitulos libros pdf epub fts5',
+        shortcut: 'Ctrl+Shift+F',
+        icon: ACTION_ICONS.search,
+        run: () => openContentSearch(),
       },
       {
         id: 'nav-notes',
@@ -439,8 +457,13 @@ function CommandPaletteContent({
   const ftsResults = trimmedDebounced.length > 0 ? (searchQuery.data ?? []) : [];
   const highlightsFtsResults =
     trimmedDebounced.length > 0 ? (highlightsSearchQuery.data ?? []) : [];
+  const contentHits =
+    trimmedDebounced.length > 0 ? (contentSearchQuery.data?.hits ?? []) : [];
+  const totalContentHits =
+    trimmedDebounced.length > 0 ? (contentSearchQuery.data?.totalHits ?? 0) : 0;
   const hasAnyResults =
     ftsResults.length > 0 ||
+    contentHits.length > 0 ||
     highlightsFtsResults.length > 0 ||
     matchingShelves.length > 0 ||
     matchingTags.length > 0 ||
@@ -484,6 +507,7 @@ function CommandPaletteContent({
           {!hasAnyResults &&
           !isDebouncingFts &&
           !searchQuery.isFetching &&
+          !contentSearchQuery.isFetching &&
           !highlightsSearchQuery.isFetching ? (
             <CommandEmpty className="py-8 text-center text-xs text-muted-foreground">
               Sin coincidencias para &ldquo;{query}&rdquo;.
@@ -533,6 +557,79 @@ function CommandPaletteContent({
                 </CommandItem>
               ))}
             </CommandGroup>
+          ) : null}
+
+          {trimmedDebounced.length > 0 && contentHits.length > 0 ? (
+            <>
+              <CommandSeparator />
+              <CommandGroup heading="Contenido de libros (FTS5)">
+                {contentHits.map((hit) => {
+                  const canReadLocally = isItemReadableLocally(
+                    hit.item_file_path,
+                    hit.item_file_format,
+                  );
+                  const unitLabel =
+                    hit.item_file_format === 'epub' ? 'cap.' : 'pág.';
+                  return (
+                    <CommandItem
+                      key={`content:${hit.section_id}`}
+                      value={`content:${hit.section_id}`}
+                      onSelect={() =>
+                        runAndClose(() =>
+                          canReadLocally
+                            ? openReader(
+                                hit.item_id,
+                                hit.page_number,
+                                trimmedDebounced,
+                              )
+                            : setSelectedItemId(hit.item_id),
+                        )
+                      }
+                      className="cursor-pointer justify-between gap-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <TextSearch className="size-4 shrink-0 text-accent-brand" />
+                        <div className="min-w-0">
+                          <p className="truncate font-serif text-[13px] text-foreground">
+                            <HighlightedSnippet snippet={hit.snippet} />
+                          </p>
+                          <p className="truncate text-[11px] text-muted-foreground">
+                            {hit.item_title}
+                            {hit.section_title &&
+                            hit.section_title !== `Página ${hit.page_number}`
+                              ? ` · ${hit.section_title}`
+                              : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <Badge
+                        variant="outline"
+                        className="shrink-0 rounded-md font-mono text-[10px] font-normal tabular-nums text-muted-foreground"
+                      >
+                        {unitLabel} {hit.page_number}
+                      </Badge>
+                    </CommandItem>
+                  );
+                })}
+                {totalContentHits > 0 ? (
+                  <CommandItem
+                    value="content-view-all"
+                    onSelect={() =>
+                      runAndClose(() => openContentSearch(trimmedDebounced, null))
+                    }
+                    className="cursor-pointer justify-between text-xs text-accent-brand"
+                  >
+                    <span className="flex items-center gap-2">
+                      <TextSearch className="size-3.5" />
+                      <span>
+                        Ver {totalContentHits === 1 ? 'el resultado' : `todos los ${totalContentHits} resultados`} en Buscar en libros
+                      </span>
+                    </span>
+                    <CommandShortcut>Ctrl+Shift+F</CommandShortcut>
+                  </CommandItem>
+                ) : null}
+              </CommandGroup>
+            </>
           ) : null}
 
           {trimmedDebounced.length > 0 && highlightsFtsResults.length > 0 ? (

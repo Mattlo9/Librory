@@ -39,6 +39,9 @@ export function getSectionHeading(
   if (section === 'review') {
     return { title: 'Repaso', segments: ['Repaso'] };
   }
+  if (section === 'search') {
+    return { title: 'Buscar en libros', segments: ['Buscar en libros'] };
+  }
   if (section === 'notes') {
     return { title: 'Notas', segments: ['Notas'] };
   }

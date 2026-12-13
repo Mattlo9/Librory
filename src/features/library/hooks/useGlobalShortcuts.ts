@@ -11,6 +11,7 @@ const ALT_NAV_SHORTCUTS: Record<string, NavigationSection> = {
   '6': 'stats',
   '7': 'notes',
   '8': 'review',
+  '9': 'search',
 };
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -84,6 +85,7 @@ export function useGlobalShortcuts(
           !state.commandPaletteOpen &&
           state.activeSection !== 'highlights' &&
           state.activeSection !== 'review' &&
+          state.activeSection !== 'search' &&
           state.activeSection !== 'notes' &&
           state.activeSection !== 'stats' &&
           selectAllHandlerRef.current
@@ -91,6 +93,20 @@ export function useGlobalShortcuts(
           event.preventDefault();
           selectAllHandlerRef.current();
         }
+        return;
+      }
+
+      if (
+        event.key.toLowerCase() === 'f' &&
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey
+      ) {
+        if (useUiStore.getState().readerTarget !== null) {
+          return;
+        }
+        event.preventDefault();
+        useUiStore.getState().openContentSearch();
         return;
       }
 

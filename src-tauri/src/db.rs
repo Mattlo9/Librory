@@ -26,6 +26,7 @@ const SECURITY_HARDENING_SQL: &str = include_str!("../migrations/005_security_ha
 const PERFORMANCE_INDEXES_AND_FTS_SQL: &str =
     include_str!("../migrations/006_performance_indexes_and_fts.sql");
 const ADD_FLASHCARDS_SQL: &str = include_str!("../migrations/007_add_flashcards.sql");
+const ADD_BOOK_CONTENT_FTS_SQL: &str = include_str!("../migrations/008_add_book_content_fts.sql");
 
 const EXPECTED_TABLES: &[&str] = &[
     "items",
@@ -38,10 +39,13 @@ const EXPECTED_TABLES: &[&str] = &[
     "notes",
     "flashcards",
     "flashcard_reviews",
+    "book_content_sections",
+    "book_index_status",
     "items_fts",
     "highlights_fts",
     "notes_fts",
     "flashcards_fts",
+    "book_content_fts",
 ];
 
 const MAX_TITLE_LEN: usize = 512;
@@ -49,6 +53,9 @@ const MAX_AUTHOR_LEN: usize = 256;
 const MAX_TEXT_FIELD_LEN: usize = 2 * 1024 * 1024; // 2 MiB for long markdown notes/quotes
 const MAX_BULK_IDS: usize = 10_000;
 const PREPARED_STMT_CACHE_CAPACITY: usize = 96;
+const MAX_BOOK_CONTENT_SECTIONS: usize = 2_500;
+const MAX_BOOK_CONTENT_SECTION_CHARS: usize = 65_536;
+const MAX_BOOK_CONTENT_TOTAL_BYTES: usize = 24 * 1024 * 1024;
 
 // Explicit column projections aligned 1:1 with integer indices in row mappers (0..N).
 const ITEMS_COLUMNS: &str = "id, title, author, type, status, file_path, cover_path, \
@@ -176,6 +183,11 @@ fn migration_specs() -> Vec<MigrationSpec> {
             version: 7,
             description: "add_flashcards_srs_and_fts5",
             sql: ADD_FLASHCARDS_SQL,
+        },
+        MigrationSpec {
+            version: 8,
+            description: "add_book_content_full_text_search",
+            sql: ADD_BOOK_CONTENT_FTS_SQL,
         },
     ]
 }
@@ -357,6 +369,27 @@ fn validate_flashcard_type(v: &str) -> Result<&str, String> {
         "qa" | "cloze" | "recall" => Ok(v),
         _ => Err("Tipo de flashcard inválido.".to_string()),
     }
+}
+
+fn validate_book_index_status(v: &str) -> Result<&str, String> {
+    match v {
+        "pending" | "indexed" | "empty" | "error" => Ok(v),
+        _ => Err("Estado de indexación inválido.".to_string()),
+    }
+}
+
+fn clean_book_content_text(raw: &str, max_chars: usize) -> String {
+    if raw.len() <= max_chars
+        && !raw.as_bytes().contains(&0)
+        && !raw.contains('\u{E000}')
+        && !raw.contains('\u{E001}')
+    {
+        return raw.to_string();
+    }
+    raw.chars()
+        .filter(|ch| *ch != '\0' && *ch != '\u{E000}' && *ch != '\u{E001}')
+        .take(max_chars)
+        .collect()
 }
 
 fn clean_bounded_text(raw: &str, max_chars: usize) -> String {
@@ -873,6 +906,77 @@ pub struct FlashcardStatsSummary {
     pub retention_rate_30d: f64,
     pub review_streak_days: i64,
     pub due_tomorrow: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BookContentSectionInput {
+    pub page_number: i64,
+    pub section_title: Option<String>,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReplaceBookContentInput {
+    pub item_id: String,
+    pub sections: Vec<BookContentSectionInput>,
+    pub status: Option<String>,
+    pub error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BookIndexStatus {
+    pub item_id: String,
+    pub status: String,
+    pub section_count: i64,
+    pub word_count: i64,
+    pub error_message: String,
+    pub indexed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookIndexSummary {
+    pub total_local_books: i64,
+    pub indexed_books: i64,
+    pub empty_books: i64,
+    pub error_books: i64,
+    pub pending_books: i64,
+    pub indexed_sample_books: i64,
+    pub total_sections: i64,
+    pub total_words: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UnindexedBookCandidate {
+    pub id: String,
+    pub title: String,
+    pub file_path: String,
+    pub file_format: String,
+    pub file_size: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BookContentSearchHit {
+    pub section_id: i64,
+    pub item_id: String,
+    pub item_title: String,
+    pub item_author: String,
+    pub item_type: String,
+    pub item_file_format: String,
+    pub item_file_path: String,
+    pub item_cover_path: Option<String>,
+    pub page_number: i64,
+    pub section_title: String,
+    pub snippet: String,
+    pub rank: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookContentSearchResponse {
+    pub hits: Vec<BookContentSearchHit>,
+    pub total_hits: i64,
+    pub matched_books: i64,
 }
 
 // ============================================================================
@@ -4009,6 +4113,469 @@ pub async fn db_get_flashcard_stats(
 }
 
 // ============================================================================
+// Book Full-Text Content Indexing & Search Commands
+// ============================================================================
+
+#[tauri::command]
+pub async fn db_replace_book_content_index(
+    state: tauri::State<'_, DbState>,
+    input: ReplaceBookContentInput,
+) -> Result<BookIndexStatus, String> {
+    validate_item_id(&input.item_id)?;
+    let requested_status =
+        validate_book_index_status(input.status.as_deref().unwrap_or("indexed"))?.to_string();
+    if input.sections.len() > MAX_BOOK_CONTENT_SECTIONS {
+        return Err(format!(
+            "El libro supera el límite máximo de secciones indexables ({MAX_BOOK_CONTENT_SECTIONS})."
+        ));
+    }
+
+    let error_message =
+        clean_bounded_text(input.error_message.as_deref().unwrap_or("").trim(), 512);
+
+    let mut seen_pages: HashSet<i64> = HashSet::with_capacity(input.sections.len());
+    let mut cleaned_sections: Vec<(i64, String, String)> = Vec::with_capacity(input.sections.len());
+    let mut total_bytes: usize = 0;
+    let mut word_count: i64 = 0;
+
+    if requested_status != "error" && requested_status != "pending" {
+        for sec in input.sections {
+            if sec.page_number <= 0 || !seen_pages.insert(sec.page_number) {
+                continue;
+            }
+            let title_raw = sec.section_title.unwrap_or_default();
+            let title = clean_book_content_text(title_raw.trim(), 256)
+                .trim()
+                .to_string();
+            let cleaned_body = clean_book_content_text(&sec.content, MAX_BOOK_CONTENT_SECTION_CHARS);
+            let body = cleaned_body.trim();
+            if body.is_empty() {
+                continue;
+            }
+            let section_bytes = title.len() + body.len();
+            if total_bytes.saturating_add(section_bytes) > MAX_BOOK_CONTENT_TOTAL_BYTES {
+                break;
+            }
+            total_bytes += section_bytes;
+            word_count += body.split_whitespace().count() as i64;
+            cleaned_sections.push((sec.page_number, title, body.to_string()));
+        }
+    }
+
+    let final_status = if requested_status == "indexed" && cleaned_sections.is_empty() {
+        "empty".to_string()
+    } else {
+        requested_status
+    };
+    let section_count = cleaned_sections.len() as i64;
+    let item_id = input.item_id;
+    let conn_arc = state.conn_arc();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = conn_arc
+            .lock()
+            .map_err(|_| "Error de concurrencia en base de datos.".to_string())?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| format!("Error iniciando transacción de indexación: {err}"))?;
+
+        let item_exists: bool = {
+            let mut stmt = tx
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM items WHERE id = ?1)")
+                .map_err(|err| err.to_string())?;
+            stmt.query_row(params![&item_id], |r| r.get::<_, i64>(0))
+                .map(|v| v != 0)
+                .map_err(|err| err.to_string())?
+        };
+        if !item_exists {
+            return Err("El recurso ya no existe en la biblioteca.".to_string());
+        }
+
+        tx.prepare_cached("DELETE FROM book_content_sections WHERE item_id = ?1")
+            .map_err(|err| err.to_string())?
+            .execute(params![&item_id])
+            .map_err(|err| format!("Error limpiando secciones anteriores: {err}"))?;
+
+        if !cleaned_sections.is_empty() {
+            let mut stmt_insert = tx
+                .prepare_cached(
+                    "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
+                     VALUES (?1, ?2, ?3, ?4)",
+                )
+                .map_err(|err| err.to_string())?;
+            for (page_number, section_title, content) in &cleaned_sections {
+                stmt_insert
+                    .execute(params![&item_id, page_number, section_title, content])
+                    .map_err(|err| format!("Error guardando sección indexada: {err}"))?;
+            }
+        }
+
+        let indexed_at = utc_now_iso();
+        tx.prepare_cached(
+            "INSERT INTO book_index_status (
+                item_id, status, section_count, word_count, error_message, indexed_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(item_id) DO UPDATE SET
+                status = excluded.status,
+                section_count = excluded.section_count,
+                word_count = excluded.word_count,
+                error_message = excluded.error_message,
+                indexed_at = excluded.indexed_at",
+        )
+        .map_err(|err| err.to_string())?
+        .execute(params![
+            &item_id,
+            &final_status,
+            section_count,
+            word_count,
+            &error_message,
+            &indexed_at
+        ])
+        .map_err(|err| format!("Error actualizando estado de indexación: {err}"))?;
+
+        tx.commit()
+            .map_err(|err| format!("Error confirmando índice del libro: {err}"))?;
+
+        Ok(BookIndexStatus {
+            item_id,
+            status: final_status,
+            section_count,
+            word_count,
+            error_message,
+            indexed_at,
+        })
+    })
+    .await
+    .map_err(|_| "Error interno actualizando índice full-text.".to_string())?
+}
+
+#[tauri::command]
+pub async fn db_search_book_content_fts(
+    state: tauri::State<'_, DbState>,
+    query: String,
+    item_id: Option<String>,
+    file_format: Option<String>,
+    item_type: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<BookContentSearchResponse, String> {
+    let match_expr = sanitize_fts_query(&query);
+    if match_expr.is_empty() {
+        return Ok(BookContentSearchResponse {
+            hits: Vec::new(),
+            total_hits: 0,
+            matched_books: 0,
+        });
+    }
+
+    let filter_item_id = match item_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(iid) => {
+            validate_item_id(iid)?;
+            Some(iid.to_string())
+        }
+        None => None,
+    };
+    let filter_format = match file_format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(fmt) => {
+            validate_file_format(fmt)?;
+            Some(fmt.to_string())
+        }
+        None => None,
+    };
+    let filter_type = match item_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(t) => {
+            validate_item_type(t)?;
+            Some(t.to_string())
+        }
+        None => None,
+    };
+
+    let safe_limit = clamp_limit(limit, 50, 200);
+    let safe_offset = offset.unwrap_or(0).clamp(0, 10_000);
+
+    state
+        .with_conn(move |conn| {
+            let mut clauses: Vec<String> = vec!["book_content_fts MATCH ?1".to_string()];
+            let mut values: Vec<Value> = vec![Value::Text(match_expr)];
+
+            if let Some(iid) = filter_item_id {
+                values.push(Value::Text(iid));
+                clauses.push(format!("s.item_id = ?{}", values.len()));
+            }
+            if let Some(fmt) = filter_format {
+                values.push(Value::Text(fmt));
+                clauses.push(format!("i.file_format = ?{}", values.len()));
+            }
+            if let Some(itype) = filter_type {
+                values.push(Value::Text(itype));
+                clauses.push(format!("i.type = ?{}", values.len()));
+            }
+
+            let where_sql = clauses.join(" AND ");
+            let (total_hits, matched_books): (i64, i64) = {
+                let count_sql = format!(
+                    "SELECT COUNT(*), COUNT(DISTINCT s.item_id)
+                     FROM book_content_fts
+                     INNER JOIN book_content_sections s ON s.id = book_content_fts.rowid
+                     INNER JOIN items i ON i.id = s.item_id
+                     WHERE {where_sql}"
+                );
+                let mut stmt = conn
+                    .prepare_cached(&count_sql)
+                    .map_err(|err| format!("Error contando coincidencias FTS5: {err}"))?;
+                stmt.query_row(params_from_iter(values.iter()), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(|err| format!("Error contando coincidencias FTS5: {err}"))?
+            };
+
+            if total_hits == 0 {
+                return Ok(BookContentSearchResponse {
+                    hits: Vec::new(),
+                    total_hits: 0,
+                    matched_books: 0,
+                });
+            }
+
+            values.push(Value::Integer(safe_limit));
+            let lim_param = values.len();
+            values.push(Value::Integer(safe_offset));
+            let off_param = values.len();
+
+            let sql = format!(
+                "SELECT s.id, s.item_id, i.title, i.author, i.type, i.file_format,
+                        i.file_path, i.cover_path, s.page_number, s.section_title,
+                        snippet(book_content_fts, -1, char(57344), char(57345), '…', 28),
+                        bm25(book_content_fts, 2.0, 1.0) AS rank
+                 FROM book_content_fts
+                 INNER JOIN book_content_sections s ON s.id = book_content_fts.rowid
+                 INNER JOIN items i ON i.id = s.item_id
+                 WHERE {where_sql}
+                 ORDER BY rank ASC, i.title ASC, s.page_number ASC
+                 LIMIT ?{lim_param} OFFSET ?{off_param}"
+            );
+            let mut stmt = conn
+                .prepare_cached(&sql)
+                .map_err(|err| format!("Error preparando búsqueda de contenido FTS5: {err}"))?;
+            let hits = stmt
+                .query_map(params_from_iter(values.iter()), |r| {
+                    Ok(BookContentSearchHit {
+                        section_id: r.get(0)?,
+                        item_id: r.get(1)?,
+                        item_title: r.get(2)?,
+                        item_author: r.get(3)?,
+                        item_type: r.get(4)?,
+                        item_file_format: r.get(5)?,
+                        item_file_path: r.get(6)?,
+                        item_cover_path: r.get(7)?,
+                        page_number: r.get(8)?,
+                        section_title: r.get(9)?,
+                        snippet: r.get(10)?,
+                        rank: r.get(11)?,
+                    })
+                })
+                .map_err(|err| format!("Error ejecutando búsqueda de contenido FTS5: {err}"))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+
+            Ok(BookContentSearchResponse {
+                hits,
+                total_hits,
+                matched_books,
+            })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_get_book_index_summary(
+    state: tauri::State<'_, DbState>,
+) -> Result<BookIndexSummary, String> {
+    state
+        .with_conn(|conn| {
+            let (total_local_books, indexed_books, empty_books, error_books, pending_books): (
+                i64,
+                i64,
+                i64,
+                i64,
+                i64,
+            ) = {
+                let mut stmt = conn
+                    .prepare_cached(
+                        "SELECT
+                            COUNT(*),
+                            COALESCE(SUM(CASE WHEN bis.status = 'indexed' THEN 1 ELSE 0 END), 0),
+                            COALESCE(SUM(CASE WHEN bis.status = 'empty' THEN 1 ELSE 0 END), 0),
+                            COALESCE(SUM(CASE WHEN bis.status = 'error' THEN 1 ELSE 0 END), 0),
+                            COALESCE(SUM(CASE WHEN bis.status IS NULL OR bis.status = 'pending' THEN 1 ELSE 0 END), 0)
+                         FROM items i
+                         LEFT JOIN book_index_status bis ON bis.item_id = i.id
+                         WHERE i.file_path GLOB 'books/*'",
+                    )
+                    .map_err(|err| err.to_string())?;
+                stmt.query_row([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })
+                .map_err(|err| err.to_string())?
+            };
+
+            let (indexed_sample_books, total_sections, total_words): (i64, i64, i64) = {
+                let mut stmt = conn
+                    .prepare_cached(
+                        "SELECT
+                            COALESCE(SUM(CASE WHEN i.file_path GLOB 'sample/*' AND bis.status = 'indexed' THEN 1 ELSE 0 END), 0),
+                            COALESCE(SUM(bis.section_count), 0),
+                            COALESCE(SUM(bis.word_count), 0)
+                         FROM book_index_status bis
+                         INNER JOIN items i ON i.id = bis.item_id",
+                    )
+                    .map_err(|err| err.to_string())?;
+                stmt.query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .map_err(|err| err.to_string())?
+            };
+
+            Ok(BookIndexSummary {
+                total_local_books,
+                indexed_books,
+                empty_books,
+                error_books,
+                pending_books,
+                indexed_sample_books,
+                total_sections,
+                total_words,
+            })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_get_item_index_status(
+    state: tauri::State<'_, DbState>,
+    item_id: String,
+) -> Result<Option<BookIndexStatus>, String> {
+    validate_item_id(&item_id)?;
+    state
+        .with_conn(move |conn| {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT item_id, status, section_count, word_count, error_message, indexed_at
+                     FROM book_index_status
+                     WHERE item_id = ?1
+                     LIMIT 1",
+                )
+                .map_err(|err| err.to_string())?;
+            stmt.query_row(params![item_id], |r| {
+                Ok(BookIndexStatus {
+                    item_id: r.get(0)?,
+                    status: r.get(1)?,
+                    section_count: r.get(2)?,
+                    word_count: r.get(3)?,
+                    error_message: r.get(4)?,
+                    indexed_at: r.get(5)?,
+                })
+            })
+            .optional()
+            .map_err(|err| err.to_string())
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_list_unindexed_local_books(
+    state: tauri::State<'_, DbState>,
+    include_errors: Option<bool>,
+    include_all: Option<bool>,
+    limit: Option<i64>,
+) -> Result<Vec<UnindexedBookCandidate>, String> {
+    let safe_limit = clamp_limit(limit, 500, 2_000);
+    let mode = if include_all.unwrap_or(false) {
+        "all"
+    } else if include_errors.unwrap_or(false) {
+        "pending_or_error"
+    } else {
+        "pending"
+    };
+
+    state
+        .with_conn(move |conn| {
+            let where_clause = match mode {
+                "all" => "i.file_path GLOB 'books/*'",
+                "pending_or_error" => {
+                    "i.file_path GLOB 'books/*' AND (bis.item_id IS NULL OR bis.status IN ('pending', 'error'))"
+                }
+                _ => "i.file_path GLOB 'books/*' AND (bis.item_id IS NULL OR bis.status = 'pending')",
+            };
+            let sql = format!(
+                "SELECT i.id, i.title, i.file_path, i.file_format, i.file_size
+                 FROM items i
+                 LEFT JOIN book_index_status bis ON bis.item_id = i.id
+                 WHERE {where_clause}
+                 ORDER BY COALESCE(i.last_opened_at, i.created_at) DESC
+                 LIMIT ?1"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map(params![safe_limit], |r| {
+                    Ok(UnindexedBookCandidate {
+                        id: r.get(0)?,
+                        title: r.get(1)?,
+                        file_path: r.get(2)?,
+                        file_format: r.get(3)?,
+                        file_size: r.get(4)?,
+                    })
+                })
+                .map_err(|err| err.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| err.to_string())?;
+            Ok(rows)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn db_clear_book_content_index(
+    state: tauri::State<'_, DbState>,
+    item_id: Option<String>,
+) -> Result<(), String> {
+    let validated_id = match item_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(iid) => {
+            validate_item_id(iid)?;
+            Some(iid.to_string())
+        }
+        None => None,
+    };
+
+    state
+        .with_conn(move |conn| {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| format!("Error iniciando limpieza del índice: {err}"))?;
+            if let Some(ref iid) = validated_id {
+                tx.prepare_cached("DELETE FROM book_content_sections WHERE item_id = ?1")
+                    .map_err(|err| err.to_string())?
+                    .execute(params![iid])
+                    .map_err(|err| err.to_string())?;
+                tx.prepare_cached("DELETE FROM book_index_status WHERE item_id = ?1")
+                    .map_err(|err| err.to_string())?
+                    .execute(params![iid])
+                    .map_err(|err| err.to_string())?;
+            } else {
+                tx.prepare_cached("DELETE FROM book_content_sections")
+                    .map_err(|err| err.to_string())?
+                    .execute([])
+                    .map_err(|err| err.to_string())?;
+                tx.prepare_cached("DELETE FROM book_index_status")
+                    .map_err(|err| err.to_string())?
+                    .execute([])
+                    .map_err(|err| err.to_string())?;
+            }
+            tx.commit()
+                .map_err(|err| format!("Error confirmando limpieza del índice: {err}"))
+        })
+        .await
+}
+
+// ============================================================================
 // Study Session & Stats Commands
 // ============================================================================
 
@@ -4312,6 +4879,14 @@ pub struct SeedSampleFlashcardPayload {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct SeedSampleContentSectionPayload {
+    pub item_slug: String,
+    pub page_number: i64,
+    pub section_title: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct SeedSampleLibraryPayload {
     pub shelves: Vec<SeedSampleShelfPayload>,
     pub tags: Vec<SeedSampleTagPayload>,
@@ -4319,6 +4894,8 @@ pub struct SeedSampleLibraryPayload {
     pub highlights: Vec<SeedSampleHighlightPayload>,
     #[serde(default)]
     pub flashcards: Vec<SeedSampleFlashcardPayload>,
+    #[serde(default)]
+    pub content_sections: Vec<SeedSampleContentSectionPayload>,
     #[serde(default)]
     pub local_date: Option<String>,
 }
@@ -4362,6 +4939,18 @@ pub async fn db_seed_sample_library(
             }
             if let Some(ref c) = fc.highlight_color {
                 validate_highlight_color(c)?;
+            }
+        }
+        for sec in &payload.content_sections {
+            if sec.page_number <= 0 {
+                return Err(
+                    "El número de página de la sección de ejemplo debe ser positivo.".to_string(),
+                );
+            }
+            if sec.content.trim().is_empty() {
+                return Err(
+                    "El contenido de la sección de ejemplo no puede estar vacío.".to_string(),
+                );
             }
         }
         if let Some(ref d) = payload.local_date {
@@ -4616,6 +5205,47 @@ pub async fn db_seed_sample_library(
             }
         }
 
+        if !payload.content_sections.is_empty() {
+            let mut stmt_insert_sec = tx
+                .prepare_cached(
+                    "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
+                     VALUES (?1, ?2, ?3, ?4)",
+                )
+                .map_err(|err| err.to_string())?;
+            let mut stmt_upsert_status = tx
+                .prepare_cached(
+                    "INSERT INTO book_index_status (
+                        item_id, status, section_count, word_count, error_message, indexed_at
+                     ) VALUES (?1, 'indexed', ?2, ?3, '', ?4)",
+                )
+                .map_err(|err| err.to_string())?;
+
+            let mut stats_by_item: HashMap<String, (i64, i64)> = HashMap::new();
+            for sec in &payload.content_sections {
+                if let Some(item_id) = item_id_by_slug.get(&sec.item_slug) {
+                    let clean_title = clean_book_content_text(sec.section_title.trim(), 256);
+                    let clean_body =
+                        clean_book_content_text(sec.content.trim(), MAX_BOOK_CONTENT_SECTION_CHARS);
+                    if clean_body.trim().is_empty() {
+                        continue;
+                    }
+                    let words = clean_body.split_whitespace().count() as i64;
+                    stmt_insert_sec
+                        .execute(params![item_id, sec.page_number, clean_title, clean_body])
+                        .map_err(|err| err.to_string())?;
+                    let entry = stats_by_item.entry(item_id.clone()).or_insert((0, 0));
+                    entry.0 += 1;
+                    entry.1 += words;
+                }
+            }
+
+            for (item_id, (sec_count, word_count)) in stats_by_item {
+                stmt_upsert_status
+                    .execute(params![item_id, sec_count, word_count, now])
+                    .map_err(|err| err.to_string())?;
+            }
+        }
+
         tx.commit()
             .map_err(|err| format!("Error confirmando colección de ejemplo: {err}"))
     })
@@ -4648,7 +5278,7 @@ mod tests {
     }
 
     #[test]
-    fn runs_all_seven_migrations_and_verifies_pragmas() {
+    fn runs_all_eight_migrations_and_verifies_pragmas() {
         let conn = test_conn();
         let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
         let rt: i64 = conn
@@ -4668,7 +5298,7 @@ mod tests {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8]);
 
         let version: String = conn
             .query_row("SELECT sqlite_version()", [], |r| r.get(0))
@@ -4962,6 +5592,77 @@ mod tests {
         assert_eq!(fc_docs_after, 0);
         conn.execute(
             "INSERT INTO flashcards_fts(flashcards_fts) VALUES('integrity-check')",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn book_content_fts_snippet_and_cascade_integrity() {
+        let conn = test_conn();
+        conn.execute(
+            "INSERT INTO items (id, title, author, file_path, file_format)
+             VALUES ('book1', 'Pensamiento Sistémico', 'Donella Meadows', 'books/book1.epub', 'epub')",
+            [],
+        )
+        .unwrap();
+
+        // Trigger must reject non-positive page_number and empty content
+        assert!(conn
+            .execute(
+                "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
+                 VALUES ('book1', 0, 'Intro', 'Texto válido')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
+                 VALUES ('book1', 1, 'Intro', '   ')",
+                [],
+            )
+            .is_err());
+
+        conn.execute(
+            "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
+             VALUES ('book1', 1, 'Capítulo 1', 'Los bucles de retroalimentación equilibran la epistemología de los sistemas complejos.')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO book_index_status (item_id, status, section_count, word_count)
+             VALUES ('book1', 'indexed', 1, 12)",
+            [],
+        )
+        .unwrap();
+
+        let snippet: String = conn
+            .query_row(
+                "SELECT snippet(book_content_fts, -1, char(57344), char(57345), '…', 28)
+                 FROM book_content_fts
+                 WHERE book_content_fts MATCH '\"epistemologia\"*'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(snippet.contains('\u{E000}'));
+        assert!(snippet.contains('\u{E001}'));
+        assert!(snippet.contains("epistemología"));
+
+        conn.execute("DELETE FROM items WHERE id = 'book1'", [])
+            .unwrap();
+        let docs_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM book_content_fts_docsize", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(docs_after, 0);
+        let status_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM book_index_status", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status_after, 0);
+        conn.execute(
+            "INSERT INTO book_content_fts(book_content_fts) VALUES('integrity-check')",
             [],
         )
         .unwrap();

@@ -96,6 +96,7 @@ export type NavigationSection =
   | 'recent'
   | 'highlights'
   | 'review'
+  | 'search'
   | 'notes'
   | 'stats'
   | { kind: 'shelf'; shelfId: string }
@@ -571,4 +572,77 @@ export interface FlashcardStatsSummary {
   retentionRate30d: number;
   reviewStreakDays: number;
   dueTomorrow: number;
+}
+
+export type BookIndexState = 'pending' | 'indexed' | 'empty' | 'error';
+
+export interface BookIndexStatus {
+  item_id: string;
+  status: BookIndexState;
+  section_count: number;
+  word_count: number;
+  error_message: string;
+  indexed_at: string;
+}
+
+export interface BookIndexSummary {
+  totalLocalBooks: number;
+  indexedBooks: number;
+  emptyBooks: number;
+  errorBooks: number;
+  pendingBooks: number;
+  indexedSampleBooks: number;
+  totalSections: number;
+  totalWords: number;
+}
+
+export interface UnindexedBookCandidate {
+  id: string;
+  title: string;
+  file_path: string;
+  file_format: FileFormat;
+  file_size: number;
+}
+
+export interface BookContentSectionInput {
+  page_number: number;
+  section_title?: string;
+  content: string;
+}
+
+export interface ReplaceBookContentInput {
+  item_id: string;
+  sections: BookContentSectionInput[];
+  status?: BookIndexState;
+  error_message?: string;
+}
+
+export interface BookContentSearchHit {
+  section_id: number;
+  item_id: string;
+  item_title: string;
+  item_author: string;
+  item_type: ItemType;
+  item_file_format: FileFormat;
+  item_file_path: string;
+  item_cover_path: string | null;
+  page_number: number;
+  section_title: string;
+  snippet: string;
+  rank: number;
+}
+
+export interface BookContentSearchResponse {
+  hits: BookContentSearchHit[];
+  totalHits: number;
+  matchedBooks: number;
+}
+
+export interface BookContentSearchFilter {
+  query: string;
+  itemId?: string | null;
+  fileFormat?: FileFormat | 'all';
+  itemType?: ItemType | 'all';
+  limit?: number;
+  offset?: number;
 }

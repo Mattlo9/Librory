@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { libraryKeys } from '@/features/library/hooks/useLibraryData';
+import { enqueueBooks } from '@/services/bookIndexingService';
 import {
   pickImportableFiles,
   subscribeToFileDrops,
@@ -46,6 +47,16 @@ export function useImportBooks(enabled: boolean) {
         setSummary(result);
 
         if (result.imported.length > 0) {
+          enqueueBooks(
+            result.imported.map((item) => ({
+              id: item.id,
+              title: item.title,
+              file_path: item.file_path,
+              file_format: item.file_format,
+              file_size: item.file_size,
+            })),
+            { resetNotice: true },
+          );
           void Promise.all([
             queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
             queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
@@ -64,6 +75,12 @@ export function useImportBooks(enabled: boolean) {
             }),
             queryClient.invalidateQueries({ queryKey: libraryKeys.shelves }),
             queryClient.invalidateQueries({ queryKey: libraryKeys.hasSample }),
+            queryClient.invalidateQueries({
+              queryKey: libraryKeys.bookIndexSummary,
+            }),
+            queryClient.invalidateQueries({
+              queryKey: libraryKeys.searchBookOptions,
+            }),
           ]);
         }
       } finally {

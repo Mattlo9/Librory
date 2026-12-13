@@ -57,7 +57,9 @@ interface UiState {
   selectionMode: boolean;
   selectedItemIds: string[];
   lastSelectedItemId: string | null;
-  readerTarget: { itemId: string; page?: number } | null;
+  readerTarget: { itemId: string; page?: number; searchQuery?: string } | null;
+  contentSearchQuery: string;
+  contentSearchItemId: string | null;
   navigate: (section: NavigationSection) => void;
   setActiveSection: (section: NavigationSection) => void;
   goBack: () => void;
@@ -82,8 +84,11 @@ interface UiState {
   selectItemRange: (orderedIds: string[], targetId: string) => void;
   selectAllItems: (ids: string[]) => void;
   clearSelection: () => void;
-  openReader: (itemId: string, page?: number) => void;
+  openReader: (itemId: string, page?: number, searchQuery?: string) => void;
   closeReader: () => void;
+  setContentSearchQuery: (query: string) => void;
+  setContentSearchItemId: (itemId: string | null) => void;
+  openContentSearch: (query?: string, itemId?: string | null) => void;
 }
 
 export const useUiStore = create<UiState>()(
@@ -110,6 +115,8 @@ export const useUiStore = create<UiState>()(
       selectedItemIds: [],
       lastSelectedItemId: null,
       readerTarget: null,
+      contentSearchQuery: '',
+      contentSearchItemId: null,
 
       navigate: (section) => {
         const { activeSection, history, historyIndex, readerTarget } = get();
@@ -316,9 +323,9 @@ export const useUiStore = create<UiState>()(
           lastSelectedItemId: null,
         }),
 
-      openReader: (itemId, page) =>
+      openReader: (itemId, page, searchQuery) =>
         set({
-          readerTarget: { itemId, page },
+          readerTarget: { itemId, page, searchQuery },
           selectedItemId: null,
           commandPaletteOpen: false,
           selectionMode: false,
@@ -327,6 +334,23 @@ export const useUiStore = create<UiState>()(
         }),
 
       closeReader: () => set({ readerTarget: null }),
+
+      setContentSearchQuery: (contentSearchQuery) => set({ contentSearchQuery }),
+
+      setContentSearchItemId: (contentSearchItemId) => set({ contentSearchItemId }),
+
+      openContentSearch: (query, itemId) => {
+        set((state) => ({
+          contentSearchQuery:
+            query !== undefined ? query : state.contentSearchQuery,
+          contentSearchItemId:
+            itemId !== undefined ? itemId : state.contentSearchItemId,
+          commandPaletteOpen: false,
+          selectedItemId: null,
+          readerTarget: null,
+        }));
+        get().navigate('search');
+      },
     }),
     {
       name: 'librory-ui-v1',

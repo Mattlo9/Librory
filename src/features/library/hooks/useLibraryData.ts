@@ -117,7 +117,15 @@ export const libraryKeys = {
   studyEvolution: (granularity: StudyEvolutionGranularity) =>
     ['library', 'study-stats', 'evolution', granularity] as const,
   pomodoroBookOptions: ['library', 'pomodoro-books'] as const,
+  searchBookOptions: ['library', 'search-book-options'] as const,
   hasSample: ['library', 'has-sample'] as const,
+  bookContentSearchRoot: ['library', 'book-content-search'] as const,
+  bookContentSearch: (filterKey: string) =>
+    ['library', 'book-content-search', filterKey] as const,
+  bookIndexSummary: ['library', 'book-index-summary'] as const,
+  itemIndexStatusRoot: ['library', 'item-index-status'] as const,
+  itemIndexStatus: (itemId: string) =>
+    ['library', 'item-index-status', itemId] as const,
 };
 
 function findCachedItemById(
@@ -259,6 +267,7 @@ export function useTypeCounts(
       enabled &&
       section !== 'highlights' &&
       section !== 'review' &&
+      section !== 'search' &&
       section !== 'notes' &&
       section !== 'stats',
     placeholderData: keepPreviousData,
@@ -290,6 +299,7 @@ export function useStatusCounts(
       enabled &&
       section !== 'highlights' &&
       section !== 'review' &&
+      section !== 'search' &&
       section !== 'notes' &&
       section !== 'stats' &&
       section !== 'inbox',
@@ -323,6 +333,7 @@ export function useLibraryItems(
       enabled &&
       section !== 'highlights' &&
       section !== 'review' &&
+      section !== 'search' &&
       section !== 'notes' &&
       section !== 'stats',
     placeholderData: keepPreviousData,
@@ -520,6 +531,21 @@ export function useUpdateItem() {
           queryClient.invalidateQueries({ queryKey: libraryKeys.flashcardsRoot }),
           queryClient.invalidateQueries({
             queryKey: libraryKeys.dueFlashcardsRoot,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.bookContentSearchRoot,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.searchBookOptions,
+          }),
+        );
+      } else if (hasType) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.bookContentSearchRoot,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: libraryKeys.searchBookOptions,
           }),
         );
       }

@@ -3,8 +3,10 @@ import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ExternalLink,
   Highlighter,
   List,
@@ -12,6 +14,7 @@ import {
   Minus,
   NotebookPen,
   Plus,
+  TextSearch,
   Type,
   X,
 } from 'lucide-react';
@@ -68,6 +71,7 @@ import {
   parseEpubBookAsync,
   type ParsedEpubBook,
 } from '@/services/epubReaderService';
+import { extractSearchTokens } from '@/features/search/lib/snippet';
 import { openExternalUrl } from '@/services/fileService';
 import { useUiStore } from '@/store/uiStore';
 import {
@@ -79,6 +83,7 @@ import {
 interface EpubReaderViewProps {
   itemId: string;
   initialPage?: number;
+  initialSearchQuery?: string;
   onClose: () => void;
 }
 
@@ -270,9 +275,26 @@ function clampChapterIndex(index: number, totalChapters: number): number {
   return Math.min(totalChapters - 1, Math.max(0, Math.floor(index)));
 }
 
+const SEARCH_BLOCK_HIGHLIGHT_CLASSES = [
+  'ring-2',
+  'ring-accent-brand/45',
+  'bg-accent-brand/10',
+  'rounded-sm',
+];
+
+function applySearchBlockHighlight(el: HTMLElement | null, active: boolean): void {
+  if (!el) return;
+  if (active) {
+    el.classList.add(...SEARCH_BLOCK_HIGHLIGHT_CLASSES);
+  } else {
+    el.classList.remove(...SEARCH_BLOCK_HIGHLIGHT_CLASSES);
+  }
+}
+
 export function EpubReaderView({
   itemId,
   initialPage,
+  initialSearchQuery,
   onClose,
 }: EpubReaderViewProps) {
   const detailQuery = useItemDetail(itemId);
@@ -318,9 +340,16 @@ export function EpubReaderView({
     pageNumber: number;
   } | null>(null);
   const [quickToast, setQuickToast] = useState<string | null>(null);
+  const [activeSearchQuery, setActiveSearchQuery] = useState(
+    () => initialSearchQuery?.trim() ?? '',
+  );
+  const [searchMatchTotal, setSearchMatchTotal] = useState(0);
+  const [searchMatchIndex, setSearchMatchIndex] = useState(0);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const proseRef = useRef<HTMLElement | null>(null);
+  const matchBlocksRef = useRef<HTMLElement[]>([]);
+  const activeMatchBlockRef = useRef<HTMLElement | null>(null);
   const pendingAnchorRef = useRef<string | null>(null);
   const pendingInitialScrollRef = useRef<boolean>(true);
   const initialRestoreDoneRef = useRef<boolean>(false);
@@ -478,10 +507,20 @@ export function EpubReaderView({
     [book, chapterIndex],
   );
 
+  useEffect(() => {
+    setActiveSearchQuery(initialSearchQuery?.trim() ?? '');
+  }, [initialSearchQuery]);
+
   // Restaurar scroll o ancla tras renderizar el capítulo.
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     if (!container || !chapterContent) return;
+
+    applySearchBlockHighlight(activeMatchBlockRef.current, false);
+    activeMatchBlockRef.current = null;
+    matchBlocksRef.current = [];
+    setSearchMatchTotal(0);
+    setSearchMatchIndex(0);
 
     const anchorId = pendingAnchorRef.current;
     if (anchorId) {
@@ -513,8 +552,82 @@ export function EpubReaderView({
       }
     }
 
+    const tokens = activeSearchQuery
+      ? extractSearchTokens(activeSearchQuery)
+      : [];
+    if (tokens.length > 0 && proseRef.current) {
+      const candidateBlocks = new Set<HTMLElement>();
+      const walker = document.createTreeWalker(
+        proseRef.current,
+        NodeFilter.SHOW_TEXT,
+      );
+      let node: Node | null;
+      while ((node = walker.nextNode()) !== null) {
+        const rawText = node.textContent;
+        if (!rawText || !rawText.trim()) continue;
+        const parentEl = node.parentElement;
+        if (!parentEl) continue;
+        const block =
+          (parentEl.closest(
+            'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, dd, dt, td, div',
+          ) as HTMLElement | null) ?? parentEl;
+        candidateBlocks.add(block);
+      }
+
+      const allTokenMatches: HTMLElement[] = [];
+      const anyTokenMatches: HTMLElement[] = [];
+      for (const block of candidateBlocks) {
+        const normText = (block.textContent ?? '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase();
+        if (!normText) continue;
+        if (tokens.every((t) => normText.includes(t))) {
+          allTokenMatches.push(block);
+        } else if (tokens.some((t) => normText.includes(t))) {
+          anyTokenMatches.push(block);
+        }
+      }
+
+      const resolved =
+        allTokenMatches.length > 0 ? allTokenMatches : anyTokenMatches;
+      if (resolved.length > 0) {
+        matchBlocksRef.current = resolved;
+        setSearchMatchTotal(resolved.length);
+        setSearchMatchIndex(0);
+        const first = resolved[0]!;
+        activeMatchBlockRef.current = first;
+        applySearchBlockHighlight(first, true);
+        first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+    }
+
     container.scrollTop = 0;
-  }, [chapterContent, chapterIndex, itemId]);
+  }, [chapterContent, chapterIndex, itemId, activeSearchQuery]);
+
+  const jumpToSearchMatch = useCallback((delta: number) => {
+    const blocks = matchBlocksRef.current;
+    if (blocks.length === 0) return;
+    setSearchMatchIndex((prev) => {
+      const next = (prev + delta + blocks.length) % blocks.length;
+      applySearchBlockHighlight(activeMatchBlockRef.current, false);
+      const target = blocks[next] ?? null;
+      activeMatchBlockRef.current = target;
+      applySearchBlockHighlight(target, true);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return next;
+    });
+  }, []);
+
+  const clearSearchMatchBanner = useCallback(() => {
+    applySearchBlockHighlight(activeMatchBlockRef.current, false);
+    activeMatchBlockRef.current = null;
+    matchBlocksRef.current = [];
+    setSearchMatchTotal(0);
+    setSearchMatchIndex(0);
+    setActiveSearchQuery('');
+  }, []);
 
   const totalChapters = book?.chapters.length ?? item?.page_count ?? 0;
   const currentChapterNumber = chapterIndex + 1;
@@ -1305,6 +1418,52 @@ export function EpubReaderView({
           </div>
         ) : book && chapterContent ? (
           <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+            {activeSearchQuery ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute top-3 right-4 z-30 flex items-center gap-1.5 rounded-full border border-border bg-popover/95 px-3 py-1 text-xs text-foreground shadow-lg backdrop-blur-md"
+              >
+                <TextSearch className="size-3.5 shrink-0 text-accent-brand" />
+                <span className="max-w-[180px] truncate font-medium">
+                  «{activeSearchQuery}»
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {searchMatchTotal > 0
+                    ? `${searchMatchIndex + 1}/${searchMatchTotal}`
+                    : 'cap. actual'}
+                </span>
+                {searchMatchTotal > 1 ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Coincidencia anterior"
+                      onClick={() => jumpToSearchMatch(-1)}
+                      className="rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                    >
+                      <ChevronUp className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Siguiente coincidencia"
+                      onClick={() => jumpToSearchMatch(1)}
+                      className="rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                    >
+                      <ChevronDown className="size-3.5" />
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  aria-label="Cerrar indicador de búsqueda"
+                  onClick={clearSearchMatchBanner}
+                  className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            ) : null}
+
             <div
               ref={scrollContainerRef}
               onScroll={handleReaderScroll}

@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Search,
   Star,
+  TextSearch,
   Trash2,
 } from 'lucide-react';
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
@@ -92,6 +93,7 @@ const FAVORITES_ICON = <Star className="size-4" />;
 const RECENT_ICON = <Clock className="size-4" />;
 const HIGHLIGHTS_ICON = <Highlighter className="size-4" />;
 const REVIEW_ICON = <Brain className="size-4" />;
+const SEARCH_TEXT_ICON = <TextSearch className="size-4" />;
 const NOTES_ICON = <NotebookPen className="size-4" />;
 const STATS_ICON = <BarChart3 className="size-4" />;
 
@@ -385,6 +387,7 @@ export const Sidebar = memo(function Sidebar({
     [navigate],
   );
   const handleSelectReview = useCallback(() => navigate('review'), [navigate]);
+  const handleSelectSearch = useCallback(() => navigate('search'), [navigate]);
   const handleSelectNotes = useCallback(() => navigate('notes'), [navigate]);
   const handleSelectStats = useCallback(() => navigate('stats'), [navigate]);
   const handleSelectShelf = useCallback(
@@ -499,6 +502,12 @@ export const Sidebar = memo(function Sidebar({
                     count={navCounts.due_flashcards}
                     active={activeSection === 'review'}
                     onSelect={handleSelectReview}
+                  />
+                  <PrimaryNavItem
+                    icon={SEARCH_TEXT_ICON}
+                    label="Buscar texto"
+                    active={activeSection === 'search'}
+                    onSelect={handleSelectSearch}
                   />
                   <PrimaryNavItem
                     icon={NOTES_ICON}

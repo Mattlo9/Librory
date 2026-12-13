@@ -6,12 +6,20 @@ import {
   COVER_TARGET_WIDTH,
 } from '@/lib/imageEncoding';
 import { cleanMetadataString } from '@/lib/validation';
-import type { ExtractedDocumentMeta } from '@/types/domain';
+import {
+  joinPdfTextItems,
+  MAX_BOOK_CHARS,
+  MAX_INDEX_SECTIONS,
+  MAX_SECTION_CHARS,
+  type ExtractBookTextOptions,
+} from '@/services/bookTextExtractor';
+import type { BookContentSectionInput, ExtractedDocumentMeta } from '@/types/domain';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const MAX_PDF_IMAGE_PIXELS = 16_777_216; // 16 megapixels per embedded PDF image
 const PDF_COVER_RENDER_TIMEOUT_MS = 10_000;
+const PDF_TEXT_YIELD_INTERVAL = 6;
 
 export interface ExtractPdfOptions {
   /** Optional reusable PDFWorker instance for amortizing worker startup across batch imports. */
@@ -19,6 +27,10 @@ export interface ExtractPdfOptions {
   /** When true, passes `pdfBytes` directly without cloning (caller must not reuse the buffer). */
   transferData?: boolean;
 }
+
+export interface ExtractPdfTextOptions
+  extends ExtractPdfOptions,
+    ExtractBookTextOptions {}
 
 /**
  * Creates a reusable PDF.js worker for batch PDF metadata & cover extraction.
@@ -218,6 +230,88 @@ export async function extractPdfMetadataAndCover(
     }
     canvas.width = 0;
     canvas.height = 0;
+    if (pdf) {
+      await pdf.cleanup().catch(() => {});
+    }
+    await loadingTask.destroy().catch(() => {});
+  }
+}
+
+/**
+ * Extracts bounded plain-text page sections from a PDF via pdfjs-dist with strict cleanup.
+ */
+export async function extractPdfTextSections(
+  pdfBytes: Uint8Array,
+  options?: ExtractPdfTextOptions,
+): Promise<BookContentSectionInput[]> {
+  if (options?.signal?.aborted) {
+    throw new DOMException('Indexación cancelada', 'AbortError');
+  }
+
+  const loadingTask = pdfjsLib.getDocument({
+    data: options?.transferData ? pdfBytes : pdfBytes.slice(),
+    ...(options?.worker ? { worker: options.worker } : {}),
+    maxImageSize: MAX_PDF_IMAGE_PIXELS,
+    disableFontFace: true,
+    enableXfa: false,
+  });
+
+  let pdf: pdfjsLib.PDFDocumentProxy | null = null;
+  const sections: BookContentSectionInput[] = [];
+
+  try {
+    pdf = await loadingTask.promise;
+    const total = Math.min(pdf.numPages, MAX_INDEX_SECTIONS);
+    let totalChars = 0;
+
+    for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
+      if (options?.signal?.aborted) {
+        throw new DOMException('Indexación cancelada', 'AbortError');
+      }
+      options?.onProgress?.(pageNumber, total);
+
+      let page: pdfjsLib.PDFPageProxy | null = null;
+      try {
+        page = await pdf.getPage(pageNumber);
+        const textContent = await page.getTextContent();
+        const rawItems: Array<{ str?: string; hasEOL?: boolean }> = [];
+        for (const item of textContent.items) {
+          if (item && typeof item === 'object' && 'str' in item) {
+            rawItems.push(item as { str?: string; hasEOL?: boolean });
+          }
+        }
+        const joined = joinPdfTextItems(rawItems);
+        if (joined) {
+          const bounded = joined.slice(0, MAX_SECTION_CHARS).trim();
+          if (bounded) {
+            if (totalChars + bounded.length > MAX_BOOK_CHARS) {
+              break;
+            }
+            totalChars += bounded.length;
+            sections.push({
+              page_number: pageNumber,
+              section_title: `Página ${pageNumber}`,
+              content: bounded,
+            });
+          }
+        }
+      } finally {
+        try {
+          page?.cleanup();
+        } catch {
+          // Ignorar errores al liberar página.
+        }
+      }
+
+      if (pageNumber % PDF_TEXT_YIELD_INTERVAL === 0) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      }
+    }
+
+    return sections;
+  } finally {
     if (pdf) {
       await pdf.cleanup().catch(() => {});
     }

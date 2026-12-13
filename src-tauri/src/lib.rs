@@ -131,6 +131,12 @@ pub fn run() {
             db::db_delete_flashcard,
             db::db_review_flashcard,
             db::db_get_flashcard_stats,
+            db::db_replace_book_content_index,
+            db::db_search_book_content_fts,
+            db::db_get_book_index_summary,
+            db::db_get_item_index_status,
+            db::db_list_unindexed_local_books,
+            db::db_clear_book_content_index,
         ])
         .setup(|app| {
             #[cfg(desktop)]

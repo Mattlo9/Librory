@@ -8,6 +8,7 @@ import {
   Highlighter,
   MessageSquarePlus,
   NotebookPen,
+  TextSearch,
   X,
 } from 'lucide-react';
 import {
@@ -62,6 +63,7 @@ import {
 interface PdfReaderViewProps {
   itemId: string;
   initialPage?: number;
+  initialSearchQuery?: string;
   onClose: () => void;
 }
 
@@ -154,6 +156,7 @@ function clampPage(page: number, numPages: number): number {
 export function PdfReaderView({
   itemId,
   initialPage,
+  initialSearchQuery,
   onClose,
 }: PdfReaderViewProps) {
   const detailQuery = useItemDetail(itemId);
@@ -200,6 +203,13 @@ export function PdfReaderView({
     pageNumber: number;
   } | null>(null);
   const [quickToast, setQuickToast] = useState<string | null>(null);
+  const [searchBannerQuery, setSearchBannerQuery] = useState(
+    () => initialSearchQuery?.trim() ?? '',
+  );
+
+  useEffect(() => {
+    setSearchBannerQuery(initialSearchQuery?.trim() ?? '');
+  }, [initialSearchQuery]);
 
   const initialRestoreDoneRef = useRef(false);
   const lastInitialPageRef = useRef<number | undefined>(initialPage);
@@ -969,6 +979,27 @@ export function PdfReaderView({
               theme={embedPdfTheme}
               onReady={handleViewerReady}
             />
+
+            {searchBannerQuery ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute top-3 right-4 z-30 flex items-center gap-2 rounded-full border border-border bg-popover/95 px-3 py-1 text-xs text-foreground shadow-lg backdrop-blur-md"
+              >
+                <TextSearch className="size-3.5 shrink-0 text-accent-brand" />
+                <span className="max-w-[200px] truncate">
+                  Pág. {currentPage} · «{searchBannerQuery}»
+                </span>
+                <button
+                  type="button"
+                  aria-label="Cerrar indicador de búsqueda"
+                  onClick={() => setSearchBannerQuery('')}
+                  className="rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            ) : null}
 
             {selectionPrompt ? (
               <div

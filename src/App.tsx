@@ -45,6 +45,8 @@ import {
 } from '@/features/library/lib/libraryGrouping';
 import { PomodoroEngine } from '@/features/pomodoro/components/PomodoroEngine';
 import { PomodoroNoticeBanner } from '@/features/pomodoro/components/PomodoroNoticeBanner';
+import { BookIndexingEngine } from '@/features/search/components/BookIndexingEngine';
+import { IndexingStatusBanner } from '@/features/search/components/IndexingStatusBanner';
 import { Sidebar } from '@/features/shelves/components/Sidebar';
 import { useShelves, useTags } from '@/features/shelves/hooks/useShelvesAndTags';
 import { useThemeSync } from '@/hooks/useTheme';
@@ -111,6 +113,11 @@ const LazyNotesView = lazy(() =>
 const LazyReviewView = lazy(() =>
   import('@/features/flashcards/components/ReviewView').then((m) => ({
     default: m.ReviewView,
+  })),
+);
+const LazyBookSearchView = lazy(() =>
+  import('@/features/search/components/BookSearchView').then((m) => ({
+    default: m.BookSearchView,
   })),
 );
 
@@ -537,10 +544,15 @@ export function App() {
 
   const isHighlightsView = activeSection === 'highlights';
   const isReviewView = activeSection === 'review';
+  const isSearchView = activeSection === 'search';
   const isNotesView = activeSection === 'notes';
   const isStatsView = activeSection === 'stats';
   const isSecondaryView =
-    isHighlightsView || isReviewView || isNotesView || isStatsView;
+    isHighlightsView ||
+    isReviewView ||
+    isSearchView ||
+    isNotesView ||
+    isStatsView;
   const hasActiveFilters =
     activeTypeFilter !== 'all' ||
     (activeSection !== 'inbox' && activeStatusFilter !== 'all');
@@ -550,8 +562,10 @@ export function App() {
     <>
       <ThemeSync />
       <PomodoroEngine />
+      <BookIndexingEngine enabled={tauriActive} />
       <div className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col-reverse items-end gap-2.5">
         <PomodoroNoticeBanner />
+        <IndexingStatusBanner />
         <UpdateNoticeBanner tauriActive={tauriActive} />
         <ImportStatusBanner
           progress={importProgress}
@@ -569,6 +583,7 @@ export function App() {
               key={readerTarget.itemId}
               itemId={readerTarget.itemId}
               initialPage={readerTarget.page}
+              initialSearchQuery={readerTarget.searchQuery}
               onClose={closeReader}
             />
           </Suspense>
@@ -624,6 +639,13 @@ export function App() {
               ) : isReviewView ? (
                 <Suspense fallback={LIBRARY_LOADING_SKELETON}>
                   <LazyReviewView
+                    onOpenItem={setSelectedItemId}
+                    onOpenInReader={openReader}
+                  />
+                </Suspense>
+              ) : isSearchView ? (
+                <Suspense fallback={LIBRARY_LOADING_SKELETON}>
+                  <LazyBookSearchView
                     onOpenItem={setSelectedItemId}
                     onOpenInReader={openReader}
                   />

@@ -1,12 +1,16 @@
 import {
   BookOpen,
   Check,
+  Database,
   ExternalLink,
   FolderOpen,
   Hash,
   ImageDown,
+  Loader2,
   Plus,
+  RefreshCw,
   Star,
+  TextSearch,
   Trash2,
   Type,
 } from 'lucide-react';
@@ -43,10 +47,14 @@ import {
   useToggleItemShelf,
   useToggleItemTag,
 } from '@/features/shelves/hooks/useShelvesAndTags';
+import { useItemIndexStatus } from '@/features/search/hooks/useBookContentSearch';
 import { isItemReadableLocally } from '@/lib/highlights';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_SINGULAR } from '@/lib/text';
 import { cn } from '@/lib/utils';
+import { reindexSingleItem } from '@/services/bookIndexingService';
+import { useIndexingStore } from '@/store/indexingStore';
+import { useUiStore } from '@/store/uiStore';
 import {
   ITEM_STATUSES,
   ITEM_TYPES,
@@ -107,6 +115,10 @@ function InspectorBody({
   const toggleShelf = useToggleItemShelf();
   const toggleTag = useToggleItemTag();
   const createTag = useCreateTag();
+  const openContentSearch = useUiStore((s) => s.openContentSearch);
+  const indexStatusQuery = useItemIndexStatus(item.id);
+  const activeIndexingId = useIndexingStore((s) => s.currentItemId);
+  const isIndexingThis = activeIndexingId === item.id;
 
   const [title, setTitle] = useState(item.title);
   const [author, setAuthor] = useState(item.author);
@@ -391,6 +403,62 @@ function InspectorBody({
               {actionError}
             </p>
           ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-secondary/35 px-3 py-2">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
+                {isIndexingThis ? (
+                  <Loader2 className="size-3 animate-spin text-accent-brand" />
+                ) : (
+                  <Database className="size-3 text-accent-brand" />
+                )}
+                <span>Índice full-text</span>
+              </div>
+              <p className="truncate font-mono text-[10.5px] text-muted-foreground">
+                {isIndexingThis
+                  ? 'Extrayendo e indexando contenido...'
+                  : indexStatusQuery.data?.status === 'indexed'
+                    ? `${indexStatusQuery.data.section_count} secciones · ${indexStatusQuery.data.word_count.toLocaleString('es-ES')} palabras`
+                    : indexStatusQuery.data?.status === 'empty'
+                      ? 'Sin texto seleccionable (PDF escaneado)'
+                      : indexStatusQuery.data?.status === 'error'
+                        ? indexStatusQuery.data.error_message || 'Error al indexar'
+                        : 'Pendiente de indexación'}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={isIndexingThis}
+                onClick={() => {
+                  setActionError(null);
+                  void reindexSingleItem(item).catch((err: unknown) => {
+                    setActionError(
+                      err instanceof Error ? err.message : String(err),
+                    );
+                  });
+                }}
+              >
+                <RefreshCw className="size-3" />
+                {indexStatusQuery.data?.status === 'indexed'
+                  ? 'Reindexar'
+                  : 'Indexar'}
+              </Button>
+              {indexStatusQuery.data?.status === 'indexed' ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => openContentSearch('', item.id)}
+                >
+                  <TextSearch className="size-3" />
+                  Buscar dentro
+                </Button>
+              ) : null}
+            </div>
+          </div>
         </div>
       ) : null}
 

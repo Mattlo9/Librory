@@ -281,6 +281,49 @@ const SAMPLE_FLASHCARDS: Array<{
   },
 ];
 
+const SAMPLE_CONTENT_SECTIONS: Array<{
+  item_slug: string;
+  page_number: number;
+  section_title: string;
+  content: string;
+}> = [
+  {
+    item_slug: 'local-first-software',
+    page_number: 4,
+    section_title: 'Seven Ideals for Local-First Software',
+    content:
+      'In local-first software, the availability of your data does not depend on any server remaining online. Full-text indexing stays on your own machine with zero cloud lock-in and instant offline search.',
+  },
+  {
+    item_slug: 'local-first-software',
+    page_number: 12,
+    section_title: 'Ownership and Long-Term Preservation',
+    content:
+      'Unlike SaaS silos where your archive can vanish when a startup pivots, storing EPUB, PDF, and SQLite databases locally guarantees agency over your personal library for decades.',
+  },
+  {
+    item_slug: 'thinking-in-systems',
+    page_number: 14,
+    section_title: 'Chapter 1: The Basics — Stocks, Flows, and Feedback',
+    content:
+      'Purposes are deduced from behavior, not from rhetoric or stated goals. A balancing feedback loop seeks equilibrium and resists sudden shocks inside complex adaptive systems.',
+  },
+  {
+    item_slug: 'sqlite-fts5-internals',
+    page_number: 9,
+    section_title: 'External Content Tables and BM25 Ranking',
+    content:
+      'An external-content FTS5 virtual table uses content_rowid to mirror paragraphs without duplicating raw document pages inside internal shadow storage, ranking matches with BM25.',
+  },
+  {
+    item_slug: 'effectual-entrepreneurship',
+    page_number: 38,
+    section_title: 'Bird-in-Hand and Affordable Loss',
+    content:
+      'Expert entrepreneurs start with who they are, what they know, and whom they know, iterating collaboratively with committed stakeholders rather than waiting for predictive forecasts.',
+  },
+];
+
 let seedInFlight: Promise<void> | null = null;
 
 /**
@@ -320,6 +363,7 @@ export async function seedSampleLibrary(): Promise<void> {
         items,
         highlights: SAMPLE_HIGHLIGHTS,
         flashcards: SAMPLE_FLASHCARDS,
+        content_sections: SAMPLE_CONTENT_SECTIONS,
         local_date: formatLocalDateKey(new Date()),
       },
     });
