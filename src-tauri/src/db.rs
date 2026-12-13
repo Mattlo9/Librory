@@ -6070,7 +6070,7 @@ mod tests {
         // returns the matching rows when SQLite pushes filters down before LIMIT.
         conn.execute(
             "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color, created_at, updated_at)
-             VALUES ('hl-target', 'book-target', 'epistemologia objetivo precisa', '', 12, 'mint', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+             VALUES ('hl-target', 'book-target', 'epistemologia objetivo precisa', '', 12, 'sage', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
             [],
         )
         .unwrap();
@@ -6124,7 +6124,7 @@ mod tests {
         let hl_hits = search_highlights_fts(
             &conn,
             "epistemologia",
-            Some("mint"),
+            Some("sage"),
             Some("book-target"),
             Some(50),
         )
@@ -6253,11 +6253,11 @@ mod tests {
                 note_markdown: Some("Nota".to_string()),
                 page_number: Some(4),
                 location_cfi: None,
-                color: Some("mint".to_string()),
+                color: Some("sage".to_string()),
             },
         )
         .unwrap();
-        assert_eq!(hl.color, "mint");
+        assert_eq!(hl.color, "sage");
 
         let note = insert_note(
             &conn,
