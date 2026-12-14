@@ -20,9 +20,7 @@ struct ReaderPool {
 impl ReaderPool {
     fn open(db_path: &Path, size: usize) -> Result<Self, AppError> {
         let mut conns = Vec::with_capacity(size);
-        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX
-            | OpenFlags::SQLITE_OPEN_URI;
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         for _ in 0..size {
             let mut conn = Connection::open_with_flags(db_path, flags)
                 .map_err(|err| AppError::from_sqlite("Error abriendo lector WAL", err))?;
@@ -428,6 +426,83 @@ mod tests {
         assert!(write_err.is_err());
 
         pool.shutdown_maintenance();
+    }
+
+    #[test]
+    fn upgrades_legacy_sqlx_sha384_and_windows_crlf_sha256_databases() {
+        use sha2::{Digest, Sha256, Sha384};
+
+        let dir = TempDbDir::new("legacy_upgrade");
+        let db_path = dir.0.join("library.db");
+
+        // Build a v0.4.2-like database: migrations 1..8 applied, where:
+        // - v1, v3, v4 have sqlx SHA-384 (LF)
+        // - v2 has sqlx SHA-384 (CRLF)
+        // - v5..v8 have Windows rusqlite SHA-256 (CRLF)
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 PRAGMA recursive_triggers = ON;
+                 CREATE TABLE _sqlx_migrations (
+                     version BIGINT PRIMARY KEY,
+                     description TEXT NOT NULL,
+                     installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                     success BOOLEAN NOT NULL,
+                     checksum BLOB NOT NULL,
+                     execution_time BIGINT NOT NULL
+                 );",
+            )
+            .unwrap();
+
+            for spec in migrations::migration_specs()
+                .into_iter()
+                .filter(|s| s.version <= 8)
+            {
+                conn.execute_batch(spec.sql).unwrap();
+                let lf = spec.sql.replace("\r\n", "\n");
+                let crlf = lf.replace('\n', "\r\n");
+                let checksum = match spec.version {
+                    1 | 3 | 4 => Sha384::digest(lf.as_bytes()).to_vec(),
+                    2 => Sha384::digest(crlf.as_bytes()).to_vec(),
+                    _ => Sha256::digest(crlf.as_bytes()).to_vec(),
+                };
+                conn.execute(
+                    "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+                     VALUES (?1, ?2, 1, ?3, 0)",
+                    rusqlite::params![spec.version, spec.description, checksum],
+                )
+                .unwrap();
+            }
+        }
+
+        // Opening with DbPool must accept legacy checksums and apply migration 9 cleanly.
+        let pool = DbPool::open_file(&db_path, 2).expect("legacy db must upgrade cleanly");
+        pool.with_read(|conn| {
+            let applied: Vec<i64> = conn
+                .prepare("SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+            Ok(())
+        })
+        .unwrap();
+        pool.shutdown_maintenance();
+        drop(pool);
+
+        // A genuinely tampered checksum must still be rejected.
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE _sqlx_migrations SET checksum = X'DEADBEEF' WHERE version = 1",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(DbPool::open_file(&db_path, 1).is_err());
     }
 
     #[test]

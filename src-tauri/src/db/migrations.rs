@@ -1,7 +1,7 @@
 use crate::error::AppError;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
 
 const INITIAL_SCHEMA_SQL: &str = include_str!("../../migrations/001_initial_schema.sql");
 const ADD_FAVORITES_SQL: &str = include_str!("../../migrations/002_add_favorites.sql");
@@ -82,10 +82,42 @@ fn sha256_lf_normalized(sql: &str) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
-fn sha256_raw(sql: &str) -> Vec<u8> {
+fn sha256_crlf_normalized(sql: &str) -> Vec<u8> {
+    let normalized = sql.replace("\r\n", "\n").replace('\n', "\r\n");
     let mut hasher = Sha256::new();
-    hasher.update(sql.as_bytes());
+    hasher.update(normalized.as_bytes());
     hasher.finalize().to_vec()
+}
+
+fn sha384_lf_normalized(sql: &str) -> Vec<u8> {
+    let normalized = sql.replace("\r\n", "\n");
+    let mut hasher = Sha384::new();
+    hasher.update(normalized.as_bytes());
+    hasher.finalize().to_vec()
+}
+
+fn sha384_crlf_normalized(sql: &str) -> Vec<u8> {
+    let normalized = sql.replace("\r\n", "\n").replace('\n', "\r\n");
+    let mut hasher = Sha384::new();
+    hasher.update(normalized.as_bytes());
+    hasher.finalize().to_vec()
+}
+
+fn matches_known_migration_checksum(stored: &[u8], sql: &str, canonical_sha256_lf: &[u8]) -> bool {
+    if stored == canonical_sha256_lf {
+        return true;
+    }
+    // Historical databases may store:
+    // - SHA-256 over CRLF SQL (Windows builds of rusqlite runner in v0.4.0–v0.4.2)
+    // - SHA-384 over LF or CRLF SQL (legacy tauri-plugin-sql / sqlx runner in v0.1–v0.3)
+    match stored.len() {
+        32 => stored == sha256_crlf_normalized(sql).as_slice(),
+        48 => {
+            stored == sha384_lf_normalized(sql).as_slice()
+                || stored == sha384_crlf_normalized(sql).as_slice()
+        }
+        _ => false,
+    }
 }
 
 pub fn install_security_authorizer(conn: &mut Connection) -> Result<(), AppError> {
@@ -161,8 +193,7 @@ pub fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), App
 
         let canonical_checksum = sha256_lf_normalized(spec.sql);
         if let Some(stored_checksum) = existing_checksum {
-            let legacy_raw_checksum = sha256_raw(spec.sql);
-            if stored_checksum != canonical_checksum && stored_checksum != legacy_raw_checksum {
+            if !matches_known_migration_checksum(&stored_checksum, spec.sql, &canonical_checksum) {
                 return Err(AppError::database(format!(
                     "Checksum incompatible para migración {}.",
                     spec.version
