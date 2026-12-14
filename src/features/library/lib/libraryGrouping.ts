@@ -1,3 +1,4 @@
+import { getBuiltinSectionLabel } from '@/app/sections';
 import {
   collectDescendantShelfIds,
   getShelfBreadcrumb,
@@ -21,32 +22,9 @@ export function getSectionHeading(
   shelves: ShelfWithCount[],
   tags: TagWithCount[],
 ): { title: string; segments: string[] } {
-  if (section === 'inbox') {
-    return { title: 'Inbox', segments: ['Inbox'] };
-  }
-  if (section === 'all') {
-    return { title: 'All Books', segments: ['All Books'] };
-  }
-  if (section === 'favorites') {
-    return { title: 'Favoritos', segments: ['Favoritos'] };
-  }
-  if (section === 'recent') {
-    return { title: 'Recent', segments: ['Recent'] };
-  }
-  if (section === 'highlights') {
-    return { title: 'Highlights', segments: ['Highlights'] };
-  }
-  if (section === 'review') {
-    return { title: 'Repaso', segments: ['Repaso'] };
-  }
-  if (section === 'search') {
-    return { title: 'Buscar en libros', segments: ['Buscar en libros'] };
-  }
-  if (section === 'notes') {
-    return { title: 'Notas', segments: ['Notas'] };
-  }
-  if (section === 'stats') {
-    return { title: 'Estadísticas', segments: ['Estadísticas'] };
+  if (typeof section === 'string') {
+    const label = getBuiltinSectionLabel(section);
+    return { title: label, segments: [label] };
   }
 
   if (section.kind === 'shelf') {

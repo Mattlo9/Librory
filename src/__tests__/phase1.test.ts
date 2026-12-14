@@ -10,11 +10,9 @@ import {
   __resetAppDataDirSingletonForTest,
   useAssetUrl,
 } from '@/features/library/hooks/useAssetUrl';
-import {
-  hasOpenModalDialog,
-  useGlobalShortcuts,
-} from '@/features/library/hooks/useGlobalShortcuts';
+import { useGlobalShortcuts } from '@/features/library/hooks/useGlobalShortcuts';
 import { formatLocalDateKey, parseLocalDateKey } from '@/lib/date';
+import { hasOpenModalDialog } from '@/lib/dom';
 import {
   __setIndexingDepsForTest,
   cancelIndexing,
@@ -22,7 +20,8 @@ import {
 } from '@/services/bookIndexingService';
 import { extractEpubTextSections } from '@/services/bookTextExtractor';
 import { useIndexingStore } from '@/store/indexingStore';
-import { useUiStore } from '@/store/uiStore';
+import { useNavigationStore } from '@/store/navigationStore';
+import { useSelectionStore } from '@/store/selectionStore';
 
 describe('Date helpers (Phase 1 startup split & calendar guard)', () => {
   test('formatLocalDateKey formats local dates and parseLocalDateKey rejects calendar rollovers', () => {
@@ -259,11 +258,13 @@ describe('UI hooks hardening (useAssetUrl singleton & useGlobalShortcuts modal g
       g.HTMLElement = win.HTMLElement;
       g.IS_REACT_ACT_ENVIRONMENT = true;
 
-      useUiStore.setState({
+      useNavigationStore.setState({
         activeSection: 'inbox',
         readerTarget: null,
         selectedItemId: null,
         commandPaletteOpen: false,
+      });
+      useSelectionStore.setState({
         selectionMode: false,
         selectedItemIds: [],
       });
@@ -325,13 +326,13 @@ describe('UI hooks hardening (useAssetUrl singleton & useGlobalShortcuts modal g
 
       expect(selectAllCalls).toBe(0);
       expect(importCalls).toBe(0);
-      expect(useUiStore.getState().activeSection).toBe('inbox');
-      expect(useUiStore.getState().commandPaletteOpen).toBe(false);
+      expect(useNavigationStore.getState().activeSection).toBe('inbox');
+      expect(useNavigationStore.getState().commandPaletteOpen).toBe(false);
 
       // Ctrl+K should still allow closing if Command Palette itself is open
-      useUiStore.setState({ commandPaletteOpen: true });
+      useNavigationStore.setState({ commandPaletteOpen: true });
       fireKey({ key: 'k', ctrlKey: true });
-      expect(useUiStore.getState().commandPaletteOpen).toBe(false);
+      expect(useNavigationStore.getState().commandPaletteOpen).toBe(false);
 
       // Removing modal restores shortcuts
       modal.remove();
@@ -342,17 +343,19 @@ describe('UI hooks hardening (useAssetUrl singleton & useGlobalShortcuts modal g
       fireKey({ key: '3', altKey: true });
       expect(selectAllCalls).toBe(1);
       expect(importCalls).toBe(1);
-      expect(useUiStore.getState().activeSection).toBe('recent');
+      expect(useNavigationStore.getState().activeSection).toBe('recent');
 
       await act(async () => {
         root.unmount();
       });
     } finally {
-      useUiStore.setState({
+      useNavigationStore.setState({
         activeSection: 'all',
         readerTarget: null,
         selectedItemId: null,
         commandPaletteOpen: false,
+      });
+      useSelectionStore.setState({
         selectionMode: false,
         selectedItemIds: [],
       });

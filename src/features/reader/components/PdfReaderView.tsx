@@ -28,11 +28,13 @@ import { ThemeMenu } from '@/components/ui/theme-menu';
 import { PomodoroWidget } from '@/features/pomodoro/components/PomodoroWidget';
 import {
   useCreateHighlight,
-  useItemDetail,
   useItemHighlights,
+} from '@/features/highlights/hooks/useHighlights';
+import {
   useOpenBookExternally,
   useSaveReadingProgress,
-} from '@/features/library/hooks/useLibraryData';
+} from '@/features/library/hooks/useLibraryMutations';
+import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import { useItemNotesCount } from '@/features/notes/hooks/useNotes';
 import {
   createHighlightDraftId,
@@ -48,12 +50,14 @@ import {
   HIGHLIGHT_COLOR_LABELS,
   HIGHLIGHT_DOT_CLASS,
   HIGHLIGHT_HEX,
-  isPdfReadableLocally,
 } from '@/lib/highlights';
+import { isPdfReadableLocally } from '@/lib/itemGuards';
 import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
 import { cn } from '@/lib/utils';
 import { openExternalUrl } from '@/services/fileService';
-import { useUiStore } from '@/store/uiStore';
+import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
+import { useNavigationStore } from '@/store/navigationStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import {
   HIGHLIGHT_COLORS,
   type HighlightColor,
@@ -182,7 +186,7 @@ export function PdfReaderView({
   const highlights = highlightsQuery.data ?? [];
   const bookNotesCount = notesCountQuery.data ?? 0;
 
-  const theme = useUiStore((s) => s.theme);
+  const theme = usePreferencesStore((s) => s.theme);
   const embedPdfTheme = useMemo<NonNullable<ViewerConfig['theme']>>(
     () => ({
       preference: theme,
@@ -550,19 +554,8 @@ export function PdfReaderView({
   // Atajos seguros del lector (sin interferir con inputs, diálogos ni Ctrl+K).
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (useUiStore.getState().commandPaletteOpen) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
-        return;
-      }
-
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+      if (useNavigationStore.getState().commandPaletteOpen) return;
+      if (hasOpenModalDialog() || isEditableTarget(event.target)) {
         return;
       }
 

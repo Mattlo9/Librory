@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { ALL_RESETTABLE_STORAGE_KEYS } from '@/lib/storageKeys';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -30,10 +31,9 @@ export class AppErrorBoundary extends Component<
 
   private handleResetPreferences = () => {
     try {
-      window.localStorage.removeItem('librory-ui-v1');
-      window.localStorage.removeItem('librory-pomodoro-v1');
-      window.localStorage.removeItem('librory-epub-prefs-v1');
-      window.localStorage.removeItem('librory-epub-scroll-v1');
+      for (const key of ALL_RESETTABLE_STORAGE_KEYS) {
+        window.localStorage.removeItem(key);
+      }
     } catch {
       // Ignore storage failures.
     }

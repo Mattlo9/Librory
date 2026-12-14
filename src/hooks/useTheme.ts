@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { useUiStore } from '@/store/uiStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import type { ResolvedTheme, ThemePreference } from '@/types/domain';
 
 const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
@@ -52,7 +52,7 @@ function getDarkSnapshot(): ResolvedTheme {
 
 /** Reactively resolves the active theme, updating when preference or OS scheme changes. */
 export function useResolvedTheme(): ResolvedTheme {
-  const preference = useUiStore((s) => s.theme);
+  const preference = usePreferencesStore((s) => s.theme);
   const isSystem = preference === 'system';
   const systemTheme = useSyncExternalStore(
     isSystem ? subscribeSystemTheme : noopSubscribe,
@@ -64,7 +64,7 @@ export function useResolvedTheme(): ResolvedTheme {
 
 /** Keeps the document root theme attributes synchronized with store & OS changes. */
 export function useThemeSync(): ResolvedTheme {
-  const preference = useUiStore((s) => s.theme);
+  const preference = usePreferencesStore((s) => s.theme);
   const resolved = useResolvedTheme();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Re-apply document theme attributes when OS system preference resolves differently.

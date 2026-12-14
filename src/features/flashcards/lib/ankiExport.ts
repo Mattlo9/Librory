@@ -1,5 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
-import { normalizeClozeForAnki } from '@/features/flashcards/lib/srs';
+import { invokeCommand } from '@/ipc/client';
+import { normalizeClozeForAnki } from '@/features/flashcards/lib/cloze';
 import { normalizeForSearch } from '@/lib/text';
 import type { FlashcardWithItem } from '@/types/domain';
 
@@ -305,7 +305,7 @@ export async function exportFlashcardsToAnkiTsv(
     return null;
   }
   const content = buildAnkiTsv(cards);
-  return invoke<string | null>('export_anki_tsv', {
+  return invokeCommand('export_anki_tsv', {
     suggestedFilename,
     content,
   });

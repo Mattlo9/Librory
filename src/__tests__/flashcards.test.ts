@@ -2,49 +2,19 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { buildAnkiTsv } from '@/features/flashcards/lib/ankiExport';
 import {
-  addDaysToIsoDate,
-  buildHighlightCardDraft,
-  computeSm2Preview,
-  DEFAULT_EASE_FACTOR,
-  formatIntervalShort,
   hasClozeTokens,
-  MAX_EASE_FACTOR,
-  MAX_INTERVAL_DAYS,
-  MIN_EASE_FACTOR,
   normalizeClozeForAnki,
   parseClozeSegments,
+  wrapSelectionInCloze,
+} from '@/features/flashcards/lib/cloze';
+import {
+  buildHighlightCardDraft,
   readDailyDigestState,
   selectDailyHighlightDigest,
-  wrapSelectionInCloze,
   writeDailyDigestState,
-} from '@/features/flashcards/lib/srs';
-import type {
-  Flashcard,
-  FlashcardState,
-  FlashcardWithItem,
-  HighlightWithItem,
-} from '@/types/domain';
-
-function makeCardState(
-  overrides: Partial<
-    Pick<
-      Flashcard,
-      'state' | 'repetitions' | 'interval_days' | 'ease_factor' | 'lapses'
-    >
-  > = {},
-): Pick<
-  Flashcard,
-  'state' | 'repetitions' | 'interval_days' | 'ease_factor' | 'lapses'
-> {
-  return {
-    state: 'new',
-    repetitions: 0,
-    interval_days: 0,
-    ease_factor: DEFAULT_EASE_FACTOR,
-    lapses: 0,
-    ...overrides,
-  };
-}
+} from '@/features/flashcards/lib/dailyDigest';
+import { formatIntervalShort } from '@/features/flashcards/lib/formatting';
+import type { FlashcardWithItem, HighlightWithItem } from '@/types/domain';
 
 function makeFlashcardWithItem(
   overrides: Partial<FlashcardWithItem> = {},
@@ -67,6 +37,7 @@ function makeFlashcardWithItem(
     lapses: 0,
     is_suspended: 0,
     last_reviewed_at: null,
+    rating_preview_days: [1, 1, 3, 4],
     created_at: '2026-12-12T10:00:00.000Z',
     updated_at: '2026-12-12T10:00:00.000Z',
     item_title: 'Local-First Software',
@@ -100,104 +71,8 @@ function makeHighlight(
   };
 }
 
-describe('SM-2 spaced repetition scheduling', () => {
-  test('maintains strict ordering Again < Hard < Good < Easy across all card states', () => {
-    const states: Array<{
-      state: FlashcardState;
-      repetitions: number;
-      interval_days: number;
-      ease_factor: number;
-      lapses: number;
-    }> = [
-      { state: 'new', repetitions: 0, interval_days: 0, ease_factor: 2.5, lapses: 0 },
-      {
-        state: 'learning',
-        repetitions: 1,
-        interval_days: 1,
-        ease_factor: 2.3,
-        lapses: 0,
-      },
-      {
-        state: 'review',
-        repetitions: 2,
-        interval_days: 6,
-        ease_factor: 2.5,
-        lapses: 0,
-      },
-      {
-        state: 'review',
-        repetitions: 4,
-        interval_days: 20,
-        ease_factor: MIN_EASE_FACTOR,
-        lapses: 2,
-      },
-      {
-        state: 'relearning',
-        repetitions: 0,
-        interval_days: 0,
-        ease_factor: 1.8,
-        lapses: 1,
-      },
-    ];
-
-    for (const card of states) {
-      const r1 = computeSm2Preview(card, 1, '2026-12-12');
-      const r2 = computeSm2Preview(card, 2, '2026-12-12');
-      const r3 = computeSm2Preview(card, 3, '2026-12-12');
-      const r4 = computeSm2Preview(card, 4, '2026-12-12');
-
-      expect(r1.nextIntervalDays).toBeLessThan(r2.nextIntervalDays);
-      expect(r2.nextIntervalDays).toBeLessThan(r3.nextIntervalDays);
-      expect(r3.nextIntervalDays).toBeLessThan(r4.nextIntervalDays);
-      expect(r1.nextEaseFactor).toBeGreaterThanOrEqual(MIN_EASE_FACTOR);
-      expect(r4.nextEaseFactor).toBeLessThanOrEqual(MAX_EASE_FACTOR);
-    }
-  });
-
-  test('increments lapses only on review/relearning and clamps bounds', () => {
-    const newCard = makeCardState({ state: 'new', lapses: 0 });
-    expect(computeSm2Preview(newCard, 1, '2026-12-12').nextLapses).toBe(0);
-    expect(computeSm2Preview(newCard, 1, '2026-12-12').nextState).toBe('learning');
-
-    const learningCard = makeCardState({ state: 'learning', lapses: 0 });
-    expect(computeSm2Preview(learningCard, 1, '2026-12-12').nextLapses).toBe(0);
-
-    const reviewCard = makeCardState({
-      state: 'review',
-      repetitions: 3,
-      interval_days: 14,
-      ease_factor: 1.35,
-      lapses: 1,
-    });
-    const again = computeSm2Preview(reviewCard, 1, '2026-12-12');
-    expect(again.nextLapses).toBe(2);
-    expect(again.nextState).toBe('relearning');
-    expect(again.nextEaseFactor).toBe(MIN_EASE_FACTOR);
-    expect(again.nextIntervalDays).toBe(0);
-    expect(again.nextDueDate).toBe('2026-12-12');
-
-    const hugeIntervalCard = makeCardState({
-      state: 'review',
-      repetitions: 12,
-      interval_days: 3400,
-      ease_factor: MAX_EASE_FACTOR,
-      lapses: 0,
-    });
-    const easyHuge = computeSm2Preview(hugeIntervalCard, 4, '2026-12-12');
-    expect(easyHuge.nextIntervalDays).toBe(MAX_INTERVAL_DAYS);
-    expect(easyHuge.nextEaseFactor).toBe(MAX_EASE_FACTOR);
-  });
-
-  test('handles leap years, month/year boundaries, and rejects invalid dates', () => {
-    expect(addDaysToIsoDate('2024-02-28', 1)).toBe('2024-02-29');
-    expect(addDaysToIsoDate('2024-02-29', 1)).toBe('2024-03-01');
-    expect(addDaysToIsoDate('2026-02-28', 1)).toBe('2026-03-01');
-    expect(addDaysToIsoDate('2026-12-31', 1)).toBe('2027-01-01');
-
-    expect(() => addDaysToIsoDate('2026-02-29', 1)).toThrow();
-    expect(() => addDaysToIsoDate('2026-13-01', 1)).toThrow();
-    expect(() => addDaysToIsoDate('not-a-date', 1)).toThrow();
-
+describe('Flashcard formatting helpers', () => {
+  test('scales interval days cleanly into days, weeks, months, and years', () => {
     expect(formatIntervalShort(0)).toBe('hoy');
     expect(formatIntervalShort(1)).toBe('1 d');
     expect(formatIntervalShort(6)).toBe('6 d');

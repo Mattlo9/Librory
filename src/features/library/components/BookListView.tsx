@@ -1,3 +1,4 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { Check, Star } from 'lucide-react';
 import {
   memo,
@@ -8,6 +9,7 @@ import {
   useState,
   type CSSProperties,
   type MouseEvent,
+  type RefObject,
 } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { CoverImage } from '@/components/ui/cover-image';
@@ -18,10 +20,11 @@ import {
   type BookItemActions,
 } from '@/features/library/components/BookItemMenu';
 import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
-import { isItemReadableLocally } from '@/lib/highlights';
+import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_SINGULAR } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import { useUiStore } from '@/store/uiStore';
+import { useNavigationStore } from '@/store/navigationStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import type {
   CoverFitMode,
   LibraryItemWithRelations,
@@ -36,6 +39,7 @@ interface BookListViewProps {
   bookActions: BookItemActions;
   selectedIdsSet: ReadonlySet<string>;
   selectionActive: boolean;
+  scrollContainerRef?: RefObject<HTMLDivElement | null>;
 }
 
 interface BookListRowProps {
@@ -324,11 +328,15 @@ export const BookListView = memo(function BookListView({
   bookActions,
   selectedIdsSet,
   selectionActive,
+  scrollContainerRef,
 }: BookListViewProps) {
-  const listCoverSize = useUiStore((s) => s.listCoverSize);
-  const coverFit = useUiStore((s) => s.coverFit);
-  const compactCover = listCoverSize < 64;
+  const listCoverSize = usePreferencesStore((s) => s.listCoverSize);
+  const liveListCoverSize = useNavigationStore((s) => s.liveListCoverSize);
+  const coverFit = usePreferencesStore((s) => s.coverFit);
+  const effectiveCoverSize = liveListCoverSize ?? listCoverSize;
+  const compactCover = effectiveCoverSize < 64;
   const [contextMenu, setContextMenu] = useState<BookContextMenuState | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const handleOpenContextMenu = useCallback(
     (item: LibraryItemWithRelations, x: number, y: number) => {
@@ -350,17 +358,32 @@ export const BookListView = memo(function BookListView({
     [tags],
   );
 
+  const rowHeight = Math.round(effectiveCoverSize * 1.5 + 22);
+
   const listStyle = useMemo(
     () =>
       ({
-        '--list-cover-w': `var(--list-cover-w-live, ${listCoverSize}px)`,
-        '--list-row-h': `var(--list-row-h-live, ${Math.round(listCoverSize * 1.5 + 22)}px)`,
+        '--list-cover-w': `var(--list-cover-w-live, ${effectiveCoverSize}px)`,
+        '--list-row-h': `var(--list-row-h-live, ${rowHeight}px)`,
       }) as CSSProperties,
-    [listCoverSize],
+    [effectiveCoverSize, rowHeight],
   );
 
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () =>
+      scrollContainerRef?.current ??
+      (containerRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ??
+      null,
+    getItemKey: (index) => items[index]!.id,
+    estimateSize: () => rowHeight,
+    overscan: 8,
+  });
+
+  const virtualRows = virtualizer.getVirtualItems();
+
   return (
-    <div className="px-6 py-4" style={listStyle}>
+    <div ref={containerRef} className="px-6 py-4" style={listStyle}>
       <div className="mb-1 grid grid-cols-[24px_var(--list-cover-w,56px)_minmax(0,2fr)_minmax(0,1.3fr)_120px_100px_110px_64px] gap-4 border-b border-border px-3 pb-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
         <span />
         <span />
@@ -372,21 +395,44 @@ export const BookListView = memo(function BookListView({
         <span />
       </div>
 
-      <div className="divide-y divide-border/50">
-        {items.map((item) => (
-          <BookListRow
-            key={item.id}
-            item={item}
-            shelfNameById={shelfNameById}
-            tagNameById={tagNameById}
-            actions={bookActions}
-            coverFit={coverFit}
-            compactCover={compactCover}
-            selected={selectedIdsSet.has(item.id)}
-            selectionActive={selectionActive}
-            onOpenContextMenu={handleOpenContextMenu}
-          />
-        ))}
+      <div
+        style={{
+          height: `${virtualizer.getTotalSize()}px`,
+          width: '100%',
+          position: 'relative',
+        }}
+      >
+        {virtualRows.map((virtualRow) => {
+          const item = items[virtualRow.index];
+          if (!item) return null;
+
+          return (
+            <div
+              key={item.id}
+              data-index={virtualRow.index}
+              className="border-b border-border/50"
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                transform: `translateY(${virtualRow.start}px)`,
+              }}
+            >
+              <BookListRow
+                item={item}
+                shelfNameById={shelfNameById}
+                tagNameById={tagNameById}
+                actions={bookActions}
+                coverFit={coverFit}
+                compactCover={compactCover}
+                selected={selectedIdsSet.has(item.id)}
+                selectionActive={selectionActive}
+                onOpenContextMenu={handleOpenContextMenu}
+              />
+            </div>
+          );
+        })}
       </div>
 
       <SharedBookContextMenu

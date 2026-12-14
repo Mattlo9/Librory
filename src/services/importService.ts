@@ -26,7 +26,6 @@ const MAX_METADATA_TITLE_LEN = 512;
 const MAX_METADATA_AUTHOR_LEN = 256;
 const MAX_METADATA_EXTRACT_BYTES = 128 * 1024 * 1024; // 128 MiB cap for in-WebView cover extraction
 const IMPORT_BATCH_CONCURRENCY = 2;
-const REMOVE_FILES_CONCURRENCY = 4;
 
 async function runWithConcurrency<T>(
   items: readonly T[],
@@ -370,22 +369,8 @@ export async function bulkDeleteItemsAndFiles(ids: string[]): Promise<void> {
   const uniqueIds = Array.from(new Set(ids));
   if (uniqueIds.length === 0) return;
 
-  // Atomic Rust transaction returns exact deleted rows so disk cleanup matches committed state.
-  const deletedItems = await bulkDeleteItems(uniqueIds);
-
-  const pathsToRemove: string[] = [];
-  for (const item of deletedItems) {
-    pathsToRemove.push(item.file_path);
-    if (item.cover_path) {
-      pathsToRemove.push(item.cover_path);
-    }
-  }
-
-  await runWithConcurrency(
-    pathsToRemove,
-    REMOVE_FILES_CONCURRENCY,
-    (relativePath) => removeStoredFile(relativePath),
-  );
+  // Rust executes DB cascade deletion + Windows-retry file cleanup + hash cleanup atomically.
+  await bulkDeleteItems(uniqueIds);
 }
 
 export async function openBookExternally(item: LibraryItem): Promise<void> {

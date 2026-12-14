@@ -31,22 +31,50 @@ const FULL_DATE_FORMATTER = new Intl.DateTimeFormat('es', {
   month: 'short',
   year: 'numeric',
 });
+const MONTH_LABEL_CACHE = new Map<string, string>();
+const DATE_LABEL_CACHE = new Map<string, string>();
 
 function formatMonthLabel(dateKey: string): string {
+  const monthKey = dateKey.slice(0, 7);
+  const cached = MONTH_LABEL_CACHE.get(monthKey);
+  if (cached !== undefined) return cached;
   const parsed = parseLocalDateKey(dateKey);
   if (!parsed) return '';
-  const raw = SHORT_MONTH_FORMATTER.format(parsed).replace(/\.$/, '');
-  return raw.toLowerCase();
+  const raw = SHORT_MONTH_FORMATTER.format(parsed).replace(/\.$/, '').toLowerCase();
+  if (MONTH_LABEL_CACHE.size < 256) {
+    MONTH_LABEL_CACHE.set(monthKey, raw);
+  }
+  return raw;
+}
+
+function getCachedFullDateLabel(dateKey: string): string {
+  const cached = DATE_LABEL_CACHE.get(dateKey);
+  if (cached !== undefined) return cached;
+  const parsed = parseLocalDateKey(dateKey);
+  const label = parsed ? FULL_DATE_FORMATTER.format(parsed) : dateKey;
+  if (DATE_LABEL_CACHE.size < 2048) {
+    DATE_LABEL_CACHE.set(dateKey, label);
+  }
+  return label;
 }
 
 function formatDayDetail(day: StudyHeatmapDay): string {
-  const parsed = parseLocalDateKey(day.date);
-  const dateLabel = parsed ? FULL_DATE_FORMATTER.format(parsed) : day.date;
+  const dateLabel = getCachedFullDateLabel(day.date);
   if (day.sessions === 0) {
     return `${dateLabel}: Sin sesiones`;
   }
   const sessionWord = day.sessions === 1 ? 'sesión' : 'sesiones';
   return `${dateLabel}: ${day.sessions} ${sessionWord} · ${formatDurationCompact(day.focusSeconds)}`;
+}
+
+function readDayIndex(target: EventTarget | null): number | null {
+  if (!(target instanceof Element)) return null;
+  const cell = target.closest('[data-day-index]');
+  if (!cell) return null;
+  const raw = cell.getAttribute('data-day-index');
+  if (raw === null) return null;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isNaN(parsed) ? null : parsed;
 }
 
 interface StudyHeatmapGridProps {
@@ -72,6 +100,12 @@ const StudyHeatmapGrid = memo(function StudyHeatmapGrid({
     }),
     [weeks.length],
   );
+
+  function resolveDetailByFlatIndex(dayIndex: number): string | null {
+    const colIndex = Math.trunc(dayIndex / 7);
+    const rowIdx = dayIndex % 7;
+    return weeks[colIndex]?.[rowIdx]?.detail ?? null;
+  }
 
   return (
     <div className="scrollbar-subtle overflow-x-auto pb-1">
@@ -114,7 +148,24 @@ const StudyHeatmapGrid = memo(function StudyHeatmapGrid({
           <div
             className="grid flex-1 gap-[3px]"
             style={gridColumnsStyle}
+            onMouseOver={(event) => {
+              const dayIndex = readDayIndex(event.target);
+              if (dayIndex !== null) {
+                onHoverDetail(resolveDetailByFlatIndex(dayIndex));
+              }
+            }}
             onMouseLeave={() => onHoverDetail(null)}
+            onFocus={(event) => {
+              const dayIndex = readDayIndex(event.target);
+              if (dayIndex !== null) {
+                onHoverDetail(resolveDetailByFlatIndex(dayIndex));
+              }
+            }}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                onHoverDetail(null);
+              }
+            }}
           >
             {weeks.map((week, colIndex) => (
               <div
@@ -140,15 +191,15 @@ const StudyHeatmapGrid = memo(function StudyHeatmapGrid({
                     rangeStartDate !== null &&
                     day.date < rangeStartDate;
 
+                  const flatIndex = colIndex * 7 + rowIdx;
+
                   return (
                     <button
                       key={day.date}
                       type="button"
+                      data-day-index={flatIndex}
                       aria-label={detail}
                       title={detail}
-                      onMouseEnter={() => onHoverDetail(detail)}
-                      onFocus={() => onHoverDetail(detail)}
-                      onBlur={() => onHoverDetail(null)}
                       className={cn(
                         'aspect-square w-full rounded-[3px] transition-opacity outline-none focus-visible:ring-1 focus-visible:ring-ring',
                         INTENSITY_CLASSES[day.intensity],

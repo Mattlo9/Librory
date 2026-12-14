@@ -1,6 +1,6 @@
+import { invokeCommand } from '@/ipc/client';
 import { formatLocalDateKey } from '@/lib/date';
 import { sanitizeFtsQuery } from '@/lib/text';
-import { invokeDb } from '@/services/db';
 import type {
   BulkCreateFlashcardsInput,
   CreateFlashcardInput,
@@ -13,7 +13,7 @@ import type {
 } from '@/types/domain';
 
 export async function listFlashcardsWithItems(): Promise<FlashcardWithItem[]> {
-  return invokeDb<FlashcardWithItem[]>('db_list_flashcards_with_items');
+  return invokeCommand('db_list_flashcards_with_items');
 }
 
 export async function listDueFlashcards(
@@ -23,7 +23,7 @@ export async function listDueFlashcards(
 ): Promise<FlashcardWithItem[]> {
   const safeLimit =
     Number.isFinite(limit) && limit > 0 ? Math.min(1000, Math.floor(limit)) : 200;
-  return invokeDb<FlashcardWithItem[]>('db_list_due_flashcards', {
+  return invokeCommand('db_list_due_flashcards', {
     localDate,
     itemId: itemId ?? null,
     limit: safeLimit,
@@ -31,7 +31,7 @@ export async function listDueFlashcards(
 }
 
 export async function listFlashcardHighlightIds(): Promise<string[]> {
-  return invokeDb<string[]>('db_list_flashcard_highlight_ids');
+  return invokeCommand('db_list_flashcard_highlight_ids');
 }
 
 export type FlashcardFtsStatusFilter =
@@ -66,7 +66,7 @@ export async function searchFlashcardsFts(
   const localDate =
     status === 'due' ? (opts.localDate ?? formatLocalDateKey(new Date())) : null;
 
-  return invokeDb<FlashcardWithItem[]>('db_search_flashcards_fts', {
+  return invokeCommand('db_search_flashcards_fts', {
     query,
     itemId: opts.itemId && opts.itemId !== 'all' ? opts.itemId : null,
     cardType: opts.cardType && opts.cardType !== 'all' ? opts.cardType : null,
@@ -82,7 +82,7 @@ export async function createFlashcard(
   if (!input.front_markdown.trim()) {
     throw new Error('El anverso de la flashcard no puede estar vacío.');
   }
-  return invokeDb<FlashcardWithItem>('db_create_flashcard', {
+  return invokeCommand('db_create_flashcard', {
     input: {
       ...input,
       highlight_id: input.highlight_id || null,
@@ -97,17 +97,14 @@ export async function bulkCreateFlashcardsFromHighlights(
 ): Promise<FlashcardWithItem[]> {
   const uniqueIds = Array.from(new Set(input.highlight_ids));
   if (uniqueIds.length === 0) return [];
-  return invokeDb<FlashcardWithItem[]>(
-    'db_bulk_create_flashcards_from_highlights',
-    {
-      input: {
-        highlight_ids: uniqueIds,
-        card_type: input.card_type ?? 'recall',
-        due_date: input.due_date ?? formatLocalDateKey(new Date()),
-        skip_existing: input.skip_existing ?? true,
-      },
+  return invokeCommand('db_bulk_create_flashcards_from_highlights', {
+    input: {
+      highlight_ids: uniqueIds,
+      card_type: input.card_type ?? 'recall',
+      due_date: input.due_date ?? formatLocalDateKey(new Date()),
+      skip_existing: input.skip_existing ?? true,
     },
-  );
+  });
 }
 
 export async function updateFlashcard(
@@ -117,7 +114,7 @@ export async function updateFlashcard(
   if (patch.front_markdown !== undefined && !patch.front_markdown.trim()) {
     throw new Error('El anverso de la flashcard no puede estar vacío.');
   }
-  return invokeDb<FlashcardWithItem | null>('db_update_flashcard', {
+  return invokeCommand('db_update_flashcard', {
     id,
     patch,
   });
@@ -127,26 +124,26 @@ export async function resetFlashcardProgress(
   id: string,
   localDate = formatLocalDateKey(new Date()),
 ): Promise<FlashcardWithItem | null> {
-  return invokeDb<FlashcardWithItem | null>('db_reset_flashcard_progress', {
+  return invokeCommand('db_reset_flashcard_progress', {
     id,
     localDate,
   });
 }
 
 export async function deleteFlashcard(id: string): Promise<void> {
-  await invokeDb<void>('db_delete_flashcard', { id });
+  await invokeCommand('db_delete_flashcard', { id });
 }
 
 export async function reviewFlashcard(
   input: ReviewFlashcardInput,
 ): Promise<ReviewFlashcardResult> {
-  return invokeDb<ReviewFlashcardResult>('db_review_flashcard', { input });
+  return invokeCommand('db_review_flashcard', { input });
 }
 
 export async function getFlashcardStats(
   localDate = formatLocalDateKey(new Date()),
 ): Promise<FlashcardStatsSummary> {
-  return invokeDb<FlashcardStatsSummary>('db_get_flashcard_stats', {
+  return invokeCommand('db_get_flashcard_stats', {
     localDate,
   });
 }

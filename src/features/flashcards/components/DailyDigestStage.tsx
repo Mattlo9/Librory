@@ -27,16 +27,17 @@ import {
   selectDailyHighlightDigest,
   writeDailyDigestState,
   type DailyDigestState,
-} from '@/features/flashcards/lib/srs';
-import { useHighlightsList } from '@/features/library/hooks/useLibraryData';
+} from '@/features/flashcards/lib/dailyDigest';
+import { useHighlightsList } from '@/features/highlights/hooks/useHighlights';
 import {
   HIGHLIGHT_BORDER_CLASS,
   HIGHLIGHT_COLOR_LABELS,
   HIGHLIGHT_DOT_CLASS,
-  isItemReadableLocally,
 } from '@/lib/highlights';
+import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
+import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
-import { useUiStore } from '@/store/uiStore';
+import { useNavigationStore } from '@/store/navigationStore';
 import type { HighlightWithItem } from '@/types/domain';
 
 interface DailyDigestStageProps {
@@ -47,17 +48,6 @@ interface DailyDigestStageProps {
   onOpenInReader: (itemId: string, page?: number) => void;
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
-  );
-}
-
 export const DailyDigestStage = memo(function DailyDigestStage({
   localDate,
   selectedItemIdFilter,
@@ -66,7 +56,8 @@ export const DailyDigestStage = memo(function DailyDigestStage({
   onOpenInReader,
 }: DailyDigestStageProps) {
   const highlightsQuery = useHighlightsList(true);
-  const { idSet: convertedIds } = useFlashcardHighlightIds(true);
+  const { idSet: convertedIds, isLoading: convertedIdsLoading } =
+    useFlashcardHighlightIds(true);
   const createFlashcard = useCreateFlashcard();
 
   const [digestState, setDigestState] = useState<DailyDigestState>(() =>
@@ -92,7 +83,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
   );
 
   useEffect(() => {
-    if (highlightsQuery.isLoading) return;
+    if (highlightsQuery.isLoading || convertedIdsLoading) return;
     setSnapshot((prev) => {
       if (prev && prev.key === snapshotKey) {
         const existingSet = new Set(scopedHighlights.map((h) => h.id));
@@ -118,6 +109,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
     });
   }, [
     highlightsQuery.isLoading,
+    convertedIdsLoading,
     scopedHighlights,
     snapshotKey,
     localDate,
@@ -264,8 +256,8 @@ export const DailyDigestStage = memo(function DailyDigestStage({
         return;
       }
       if (
-        useUiStore.getState().commandPaletteOpen ||
-        document.querySelector('[role="dialog"], [role="alertdialog"]') ||
+        useNavigationStore.getState().commandPaletteOpen ||
+        hasOpenModalDialog() ||
         isEditableTarget(event.target)
       ) {
         return;
@@ -288,7 +280,12 @@ export const DailyDigestStage = memo(function DailyDigestStage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  if (highlightsQuery.isLoading) {
+  if (
+    highlightsQuery.isLoading ||
+    convertedIdsLoading ||
+    snapshot === null ||
+    snapshot.key !== snapshotKey
+  ) {
     return (
       <div className="mx-auto max-w-2xl space-y-4 py-6">
         <Skeleton className="h-8 w-64 rounded-lg" />

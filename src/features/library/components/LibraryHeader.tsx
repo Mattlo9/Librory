@@ -35,7 +35,9 @@ import {
 } from '@/components/ui/tooltip';
 import { SORT_OPTION_LABELS } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import { useUiStore } from '@/store/uiStore';
+import { useNavigationStore } from '@/store/navigationStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
+import { useSelectionStore } from '@/store/selectionStore';
 import type { CoverFitMode, SortOption, ViewMode } from '@/types/domain';
 
 interface LibraryHeaderProps {
@@ -68,11 +70,13 @@ function applyLiveCoverVar(isListMode: boolean, size: number): void {
 }
 
 const CoverSizeControl = memo(function CoverSizeControl() {
-  const viewMode = useUiStore((s) => s.viewMode);
-  const coverSize = useUiStore((s) => s.coverSize);
-  const setCoverSize = useUiStore((s) => s.setCoverSize);
-  const listCoverSize = useUiStore((s) => s.listCoverSize);
-  const setListCoverSize = useUiStore((s) => s.setListCoverSize);
+  const viewMode = usePreferencesStore((s) => s.viewMode);
+  const coverSize = usePreferencesStore((s) => s.coverSize);
+  const setCoverSize = usePreferencesStore((s) => s.setCoverSize);
+  const listCoverSize = usePreferencesStore((s) => s.listCoverSize);
+  const setListCoverSize = usePreferencesStore((s) => s.setListCoverSize);
+  const setLiveCoverSize = useNavigationStore((s) => s.setLiveCoverSize);
+  const setLiveListCoverSize = useNavigationStore((s) => s.setLiveListCoverSize);
 
   const isListMode = viewMode === 'list';
   const committedSize = isListMode ? listCoverSize : coverSize;
@@ -81,11 +85,15 @@ const CoverSizeControl = memo(function CoverSizeControl() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reset transient slider drag state when view mode switches.
   useEffect(() => {
     setDragSize(null);
+    setLiveCoverSize(null);
+    setLiveListCoverSize(null);
     clearLiveCoverVars();
     return () => {
+      setLiveCoverSize(null);
+      setLiveListCoverSize(null);
       clearLiveCoverVars();
     };
-  }, [isListMode]);
+  }, [isListMode, setLiveCoverSize, setLiveListCoverSize]);
 
   const activeSize = dragSize ?? committedSize;
   const sliderValue = useMemo(() => [activeSize], [activeSize]);
@@ -96,8 +104,13 @@ const CoverSizeControl = memo(function CoverSizeControl() {
       if (typeof next !== 'number') return;
       setDragSize(next);
       applyLiveCoverVar(isListMode, next);
+      if (isListMode) {
+        setLiveListCoverSize(next);
+      } else {
+        setLiveCoverSize(next);
+      }
     },
-    [isListMode],
+    [isListMode, setLiveCoverSize, setLiveListCoverSize],
   );
 
   const handleValueCommit = useCallback(
@@ -105,6 +118,11 @@ const CoverSizeControl = memo(function CoverSizeControl() {
       const next = values[0];
       setDragSize(null);
       clearLiveCoverVars();
+      if (isListMode) {
+        setLiveListCoverSize(null);
+      } else {
+        setLiveCoverSize(null);
+      }
       if (typeof next !== 'number') return;
       if (isListMode) {
         setListCoverSize(next);
@@ -112,7 +130,13 @@ const CoverSizeControl = memo(function CoverSizeControl() {
         setCoverSize(next);
       }
     },
-    [isListMode, setCoverSize, setListCoverSize],
+    [
+      isListMode,
+      setCoverSize,
+      setListCoverSize,
+      setLiveCoverSize,
+      setLiveListCoverSize,
+    ],
   );
 
   const label = isListMode
@@ -146,9 +170,9 @@ const CoverSizeControl = memo(function CoverSizeControl() {
 });
 
 const SelectionModeButton = memo(function SelectionModeButton() {
-  const selectionMode = useUiStore((s) => s.selectionMode);
-  const selectedCount = useUiStore((s) => s.selectedItemIds.length);
-  const setSelectionMode = useUiStore((s) => s.setSelectionMode);
+  const selectionMode = useSelectionStore((s) => s.selectionMode);
+  const selectedCount = useSelectionStore((s) => s.selectedItemIds.length);
+  const setSelectionMode = useSelectionStore((s) => s.setSelectionMode);
 
   return (
     <Tooltip>
@@ -188,19 +212,21 @@ export const LibraryHeader = memo(function LibraryHeader({
   onImportFiles,
   onPreloadCommandPalette,
 }: LibraryHeaderProps) {
-  const historyIndex = useUiStore((s) => s.historyIndex);
-  const historyLength = useUiStore((s) => s.history.length);
-  const goBack = useUiStore((s) => s.goBack);
-  const goForward = useUiStore((s) => s.goForward);
-  const coverFit = useUiStore((s) => s.coverFit);
-  const setCoverFit = useUiStore((s) => s.setCoverFit);
-  const viewMode = useUiStore((s) => s.viewMode);
-  const setViewMode = useUiStore((s) => s.setViewMode);
-  const sortBy = useUiStore((s) => s.sortBy);
-  const setSortBy = useUiStore((s) => s.setSortBy);
-  const groupByShelf = useUiStore((s) => s.groupByShelf);
-  const setGroupByShelf = useUiStore((s) => s.setGroupByShelf);
-  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const historyIndex = useNavigationStore((s) => s.historyIndex);
+  const historyLength = useNavigationStore((s) => s.history.length);
+  const goBack = useNavigationStore((s) => s.goBack);
+  const goForward = useNavigationStore((s) => s.goForward);
+  const coverFit = usePreferencesStore((s) => s.coverFit);
+  const setCoverFit = usePreferencesStore((s) => s.setCoverFit);
+  const viewMode = usePreferencesStore((s) => s.viewMode);
+  const setViewMode = usePreferencesStore((s) => s.setViewMode);
+  const sortBy = usePreferencesStore((s) => s.sortBy);
+  const setSortBy = usePreferencesStore((s) => s.setSortBy);
+  const groupByShelf = usePreferencesStore((s) => s.groupByShelf);
+  const setGroupByShelf = usePreferencesStore((s) => s.setGroupByShelf);
+  const setCommandPaletteOpen = useNavigationStore(
+    (s) => s.setCommandPaletteOpen,
+  );
 
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < historyLength - 1;

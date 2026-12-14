@@ -24,7 +24,7 @@ import {
   useBulkRemoveItemsFromShelf,
   useBulkUpdateItemsStatus,
   useRegenerateItemCover,
-} from '@/features/library/hooks/useLibraryData';
+} from '@/features/library/hooks/useLibraryMutations';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
 import { ITEM_STATUS_LABELS } from '@/lib/text';
 import { isSafeStoredBookPath } from '@/lib/validation';

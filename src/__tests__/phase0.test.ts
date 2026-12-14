@@ -5,12 +5,13 @@ import {
 } from '@/features/notes/lib/noteAutosaveQueue';
 import {
   POMODORO_SLEEP_GAP_MS,
-  usePomodoroStore,
-} from '@/store/pomodoroStore';
+  usePomodoroSessionStore,
+} from '@/store/pomodoroSessionStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { buildLatestJsonManifest } from '../../.github/scripts/build-latest-json.mjs';
 
 function resetPomodoroStoreForTest() {
-  const store = usePomodoroStore.getState();
+  const store = usePomodoroSessionStore.getState();
   store.reset();
   store.selectPhase('focus');
   store.updateSettings({
@@ -30,28 +31,29 @@ describe('Pomodoro Phase 0 reliability and deletion cleanup', () => {
   test('clearDeletedBooks clears linked, active session, and reader book references only for deleted IDs', () => {
     resetPomodoroStoreForTest();
 
-    usePomodoroStore
+    usePomodoroSessionStore
       .getState()
       .setLinkedBook({ id: 'book-a', title: 'Libro A' });
-    usePomodoroStore
+    usePomodoroSessionStore
       .getState()
       .setReaderBook({ id: 'book-a', title: 'Libro A' });
-    usePomodoroStore.getState().start();
+    usePomodoroSessionStore.getState().start();
 
-    expect(usePomodoroStore.getState().sessionItemId).toBe('book-a');
-    expect(usePomodoroStore.getState().linkedItemId).toBe('book-a');
+    expect(usePomodoroSessionStore.getState().sessionItemId).toBe('book-a');
+    expect(usePreferencesStore.getState().linkedItemId).toBe('book-a');
 
     // Deleting an unrelated book leaves current linkage intact
-    usePomodoroStore.getState().clearDeletedBooks(['book-other']);
-    expect(usePomodoroStore.getState().linkedItemId).toBe('book-a');
-    expect(usePomodoroStore.getState().sessionItemId).toBe('book-a');
-    expect(usePomodoroStore.getState().readerBook?.id).toBe('book-a');
+    usePomodoroSessionStore.getState().clearDeletedBooks(['book-other']);
+    expect(usePreferencesStore.getState().linkedItemId).toBe('book-a');
+    expect(usePomodoroSessionStore.getState().sessionItemId).toBe('book-a');
+    expect(usePomodoroSessionStore.getState().readerBook?.id).toBe('book-a');
 
     // Deleting the linked book clears all references cleanly
-    usePomodoroStore.getState().clearDeletedBooks(['book-a']);
-    const after = usePomodoroStore.getState();
-    expect(after.linkedItemId).toBe(null);
-    expect(after.linkedItemTitle).toBe(null);
+    usePomodoroSessionStore.getState().clearDeletedBooks(['book-a']);
+    const after = usePomodoroSessionStore.getState();
+    const afterPrefs = usePreferencesStore.getState();
+    expect(afterPrefs.linkedItemId).toBe(null);
+    expect(afterPrefs.linkedItemTitle).toBe(null);
     expect(after.sessionItemId).toBe(null);
     expect(after.sessionItemTitle).toBe(null);
     expect(after.readerBook).toBe(null);
@@ -62,23 +64,23 @@ describe('Pomodoro Phase 0 reliability and deletion cleanup', () => {
 
   test('detects OS sleep gaps in tick(), pauses with pre-sleep elapsed time, and never emits ghost sessions', () => {
     resetPomodoroStoreForTest();
-    usePomodoroStore.getState().start();
-    const t0 = usePomodoroStore.getState().lastTickMs!;
+    usePomodoroSessionStore.getState().start();
+    const t0 = usePomodoroSessionStore.getState().lastTickMs!;
 
     // Normal ticks advance in 1-minute steps for 10 minutes
     let midTick = t0;
     for (let m = 1; m <= 10; m += 1) {
       midTick = t0 + m * 60_000;
-      expect(usePomodoroStore.getState().tick(midTick)).toBe(null);
+      expect(usePomodoroSessionStore.getState().tick(midTick)).toBe(null);
     }
-    expect(usePomodoroStore.getState().status).toBe('running');
+    expect(usePomodoroSessionStore.getState().status).toBe('running');
 
     // Simulate 3-hour OS sleep after midTick
     const wakeMs = midTick + 3 * 60 * 60 * 1000;
-    const ghostPayload = usePomodoroStore.getState().tick(wakeMs);
+    const ghostPayload = usePomodoroSessionStore.getState().tick(wakeMs);
     expect(ghostPayload).toBe(null);
 
-    const afterWake = usePomodoroStore.getState();
+    const afterWake = usePomodoroSessionStore.getState();
     expect(afterWake.status).toBe('paused');
     expect(afterWake.accumulatedSeconds).toBe(600);
     expect(afterWake.remainingSeconds).toBe(900);
@@ -86,26 +88,26 @@ describe('Pomodoro Phase 0 reliability and deletion cleanup', () => {
 
     // Break sleep recovery never auto-starts focus even if autoStartNext is enabled
     resetPomodoroStoreForTest();
-    usePomodoroStore.getState().updateSettings({ autoStartNext: true });
-    usePomodoroStore.getState().selectPhase('short_break');
-    usePomodoroStore.getState().start();
-    const breakStart = usePomodoroStore.getState().lastTickMs!;
+    usePomodoroSessionStore.getState().updateSettings({ autoStartNext: true });
+    usePomodoroSessionStore.getState().selectPhase('short_break');
+    usePomodoroSessionStore.getState().start();
+    const breakStart = usePomodoroSessionStore.getState().lastTickMs!;
     const afterBreakSleep = breakStart + POMODORO_SLEEP_GAP_MS + 600_000;
-    expect(usePomodoroStore.getState().tick(afterBreakSleep)).toBe(null);
-    expect(usePomodoroStore.getState().phase).toBe('focus');
-    expect(usePomodoroStore.getState().status).toBe('idle');
-    expect(usePomodoroStore.getState().notice?.kind).toBe('info');
+    expect(usePomodoroSessionStore.getState().tick(afterBreakSleep)).toBe(null);
+    expect(usePomodoroSessionStore.getState().phase).toBe('focus');
+    expect(usePomodoroSessionStore.getState().status).toBe('idle');
+    expect(usePomodoroSessionStore.getState().notice?.kind).toBe('info');
 
     // Normal focus completion bounds ended_at to targetEndMs
     resetPomodoroStoreForTest();
-    usePomodoroStore.getState().start();
-    const startMs = usePomodoroStore.getState().lastTickMs!;
-    const targetEndMs = usePomodoroStore.getState().targetEndMs!;
+    usePomodoroSessionStore.getState().start();
+    const startMs = usePomodoroSessionStore.getState().lastTickMs!;
+    const targetEndMs = usePomodoroSessionStore.getState().targetEndMs!;
     for (let t = startMs + 60_000; t < targetEndMs; t += 60_000) {
-      expect(usePomodoroStore.getState().tick(t)).toBe(null);
+      expect(usePomodoroSessionStore.getState().tick(t)).toBe(null);
     }
-    expect(usePomodoroStore.getState().tick(targetEndMs - 1000)).toBe(null);
-    const completed = usePomodoroStore.getState().tick(targetEndMs + 250);
+    expect(usePomodoroSessionStore.getState().tick(targetEndMs - 1000)).toBe(null);
+    const completed = usePomodoroSessionStore.getState().tick(targetEndMs + 250);
     expect(completed).not.toBe(null);
     expect(completed?.ended_at).toBe(new Date(targetEndMs).toISOString());
     expect(startMs).toBeLessThan(targetEndMs);
@@ -115,39 +117,39 @@ describe('Pomodoro Phase 0 reliability and deletion cleanup', () => {
 
   test('transactional partial save preserves elapsed state on DB failure and commits cleanly on success', () => {
     resetPomodoroStoreForTest();
-    usePomodoroStore.getState().start();
-    const startMs = usePomodoroStore.getState().lastTickMs!;
+    usePomodoroSessionStore.getState().start();
+    const startMs = usePomodoroSessionStore.getState().lastTickMs!;
 
     // Below 60s returns null
-    expect(usePomodoroStore.getState().preparePartialSession(startMs + 30_000)).toBe(
+    expect(usePomodoroSessionStore.getState().preparePartialSession(startMs + 30_000)).toBe(
       null,
     );
 
     // At 3 minutes, preparePartialSession pauses and returns payload without clearing session
-    const snap = usePomodoroStore
+    const snap = usePomodoroSessionStore
       .getState()
       .preparePartialSession(startMs + 180_000);
     expect(snap).not.toBe(null);
     expect(snap?.elapsedMinutes).toBe(3);
     expect(snap?.payload.duration_seconds).toBe(180);
     expect(snap?.payload.completed).toBe(false);
-    expect(usePomodoroStore.getState().status).toBe('paused');
-    expect(usePomodoroStore.getState().getElapsedFocusSeconds()).toBe(180);
+    expect(usePomodoroSessionStore.getState().status).toBe('paused');
+    expect(usePomodoroSessionStore.getState().getElapsedFocusSeconds()).toBe(180);
 
     // Simulated DB failure leaves time paused & allows error notice without chime kind
-    usePomodoroStore.getState().setNotice({
+    usePomodoroSessionStore.getState().setNotice({
       id: 'err-1',
       kind: 'error',
       title: 'No se pudo guardar la sesión',
       subtitle: 'Fallo DB simulado',
     });
-    expect(usePomodoroStore.getState().status).toBe('paused');
-    expect(usePomodoroStore.getState().notice?.kind).toBe('error');
+    expect(usePomodoroSessionStore.getState().status).toBe('paused');
+    expect(usePomodoroSessionStore.getState().notice?.kind).toBe('error');
 
     // Retry succeeds -> commitPartialSession transitions to idle and sets saved_partial notice
-    usePomodoroStore.getState().commitPartialSession(snap!.elapsedMinutes);
-    expect(usePomodoroStore.getState().status).toBe('idle');
-    expect(usePomodoroStore.getState().notice?.kind).toBe('saved_partial');
+    usePomodoroSessionStore.getState().commitPartialSession(snap!.elapsedMinutes);
+    expect(usePomodoroSessionStore.getState().status).toBe('idle');
+    expect(usePomodoroSessionStore.getState().notice?.kind).toBe('saved_partial');
 
     resetPomodoroStoreForTest();
   });

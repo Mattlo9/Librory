@@ -1,6 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { libraryKeys } from '@/features/library/hooks/useLibraryData';
-import { isTauriRuntime } from '@/services/db';
+import { isTauriRuntime } from '@/ipc/client';
+import {
+  invalidateShelfMembership,
+  invalidateShelfMutation,
+  invalidateTagMembership,
+  invalidateTagMutation,
+} from '@/query/invalidations';
+import { queryKeys } from '@/query/keys';
 import {
   assignItemToShelf,
   createShelf,
@@ -17,6 +23,8 @@ import {
   removeTagFromItem,
   updateTag,
 } from '@/services/tagRepository';
+import { useNavigationStore } from '@/store/navigationStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import type {
   CreateShelfInput,
   CreateTagInput,
@@ -27,8 +35,14 @@ import type {
 export function useShelves() {
   const tauriActive = isTauriRuntime();
   return useQuery({
-    queryKey: libraryKeys.shelves,
-    queryFn: listShelvesWithCounts,
+    queryKey: queryKeys.shelves,
+    queryFn: async () => {
+      const shelves = await listShelvesWithCounts();
+      usePreferencesStore
+        .getState()
+        .pruneExpandedShelfIds(shelves.map((s) => s.id));
+      return shelves;
+    },
     enabled: tauriActive,
   });
 }
@@ -36,7 +50,7 @@ export function useShelves() {
 export function useTags() {
   const tauriActive = isTauriRuntime();
   return useQuery({
-    queryKey: libraryKeys.tags,
+    queryKey: queryKeys.tags,
     queryFn: listTagsWithCounts,
     enabled: tauriActive,
   });
@@ -47,7 +61,7 @@ export function useCreateShelf() {
   return useMutation({
     mutationFn: (input: CreateShelfInput) => createShelf(input),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.shelves });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.shelves });
     },
   });
 }
@@ -58,11 +72,7 @@ export function useUpdateShelf() {
     mutationFn: ({ id, patch }: { id: string; patch: UpdateShelfInput }) =>
       updateShelf(id, patch),
     onSuccess: () => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.shelves }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
-      ]);
+      void invalidateShelfMutation(queryClient);
     },
   });
 }
@@ -71,13 +81,17 @@ export function useDeleteShelf() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteShelf(id),
-    onSuccess: () => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.shelves }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemDetailRoot }),
-      ]);
+    onSuccess: (_data, id) => {
+      usePreferencesStore.getState().removeExpandedShelfId(id);
+      const navState = useNavigationStore.getState();
+      if (
+        typeof navState.activeSection === 'object' &&
+        navState.activeSection.kind === 'shelf' &&
+        navState.activeSection.shelfId === id
+      ) {
+        navState.navigate('all');
+      }
+      void invalidateShelfMutation(queryClient, { deletedShelf: true });
     },
   });
 }
@@ -98,14 +112,7 @@ export function useToggleItemShelf() {
         ? removeItemFromShelf(itemId, shelfId)
         : assignItemToShelf(itemId, shelfId),
     onSuccess: (_data, variables) => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.shelves }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
-        queryClient.invalidateQueries({
-          queryKey: libraryKeys.itemDetail(variables.itemId),
-        }),
-      ]);
+      void invalidateShelfMembership(queryClient, variables.itemId);
     },
   });
 }
@@ -115,7 +122,7 @@ export function useCreateTag() {
   return useMutation({
     mutationFn: (input: CreateTagInput) => createTag(input),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.tags });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tags });
     },
   });
 }
@@ -126,10 +133,7 @@ export function useUpdateTag() {
     mutationFn: ({ id, patch }: { id: string; patch: UpdateTagInput }) =>
       updateTag(id, patch),
     onSuccess: () => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.tags }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-      ]);
+      void invalidateTagMutation(queryClient);
     },
   });
 }
@@ -138,13 +142,16 @@ export function useDeleteTag() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteTag(id),
-    onSuccess: () => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.tags }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemDetailRoot }),
-      ]);
+    onSuccess: (_data, id) => {
+      const navState = useNavigationStore.getState();
+      if (
+        typeof navState.activeSection === 'object' &&
+        navState.activeSection.kind === 'tag' &&
+        navState.activeSection.tagId === id
+      ) {
+        navState.navigate('all');
+      }
+      void invalidateTagMutation(queryClient, { deletedTag: true });
     },
   });
 }
@@ -165,14 +172,7 @@ export function useToggleItemTag() {
         ? removeTagFromItem(itemId, tagId)
         : assignTagToItem(itemId, tagId),
     onSuccess: (_data, variables) => {
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: libraryKeys.tags }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: libraryKeys.typeCountsRoot }),
-        queryClient.invalidateQueries({
-          queryKey: libraryKeys.itemDetail(variables.itemId),
-        }),
-      ]);
+      void invalidateTagMembership(queryClient, variables.itemId);
     },
   });
 }

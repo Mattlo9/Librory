@@ -1,3 +1,4 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   BookOpen,
   Brain,
@@ -12,12 +13,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type RefObject,
 } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -27,17 +31,14 @@ import { Input } from '@/components/ui/input';
 import { MarkdownPreview } from '@/components/ui/markdown-preview';
 import { Skeleton } from '@/components/ui/skeleton';
 import { HighlightEditorForm } from '@/features/highlights/components/HighlightEditorForm';
-import {
-  FlashcardEditorDialog,
-  type FlashcardHighlightSource,
-} from '@/features/flashcards/components/FlashcardEditorDialog';
+import type { FlashcardHighlightSource } from '@/features/flashcards/components/FlashcardEditorDialog';
 import { useFlashcardHighlightIds } from '@/features/flashcards/hooks/useFlashcards';
 import {
   useDeleteHighlight,
   useHighlightsList,
   useSearchHighlightsFts,
   useUpdateHighlight,
-} from '@/features/library/hooks/useLibraryData';
+} from '@/features/highlights/hooks/useHighlights';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   formatHighlightAsMarkdown,
@@ -45,19 +46,28 @@ import {
   HIGHLIGHT_COLOR_LABELS,
   HIGHLIGHT_DOT_CLASS,
   HIGHLIGHT_SOFT_BG_CLASS,
-  isItemReadableLocally,
 } from '@/lib/highlights';
+import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
-import { useUiStore } from '@/store/uiStore';
+import { useNavigationStore } from '@/store/navigationStore';
 import {
   HIGHLIGHT_COLORS,
   type HighlightColor,
   type HighlightWithItem,
 } from '@/types/domain';
 
+const LazyFlashcardEditorDialog = lazy(() =>
+  import('@/features/flashcards/components/FlashcardEditorDialog').then(
+    (m) => ({
+      default: m.FlashcardEditorDialog,
+    }),
+  ),
+);
+
 interface HighlightsViewProps {
   onOpenItem: (itemId: string) => void;
   onOpenInReader: (itemId: string, page?: number) => void;
+  scrollContainerRef?: RefObject<HTMLDivElement | null>;
 }
 
 const RESOURCE_TITLE_COLLATOR = new Intl.Collator('es', {
@@ -243,6 +253,7 @@ const HighlightItemCard = memo(function HighlightItemCard({
 export function HighlightsView({
   onOpenItem,
   onOpenInReader,
+  scrollContainerRef,
 }: HighlightsViewProps) {
   const [searchText, setSearchText] = useState('');
   const debouncedQuery = useDebouncedValue(searchText, 150);
@@ -262,11 +273,13 @@ export function HighlightsView({
   const ftsHighlightsQuery = useSearchHighlightsFts(trimmedQuery, isFtsActive, {
     color: colorFilter,
     itemId: itemFilter,
+    limit: 200,
   });
   const { idSet: flashcardHighlightIds } = useFlashcardHighlightIds(true);
   const updateHighlight = useUpdateHighlight();
   const deleteHighlight = useDeleteHighlight();
-  const navigate = useUiStore((s) => s.navigate);
+  const navigate = useNavigationStore((s) => s.navigate);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
 
   const copyTimerRef = useRef<number | null>(null);
 
@@ -525,52 +538,35 @@ export function HighlightsView({
           />
         </div>
       ) : (
-        <div className="space-y-4">
-          {filteredHighlights.map((entry) => {
-            if (editingId === entry.id) {
-              return (
-                <HighlightEditorForm
-                  key={`edit-${entry.id}`}
-                  initialQuote={entry.quote_text}
-                  initialNote={entry.note_markdown}
-                  initialColor={entry.color}
-                  initialPageNumber={entry.page_number}
-                  submitLabel="Guardar cambios"
-                  isPending={updateHighlight.isPending}
-                  onSubmit={async (values) => {
-                    await updateHighlight.mutateAsync({
-                      id: entry.id,
-                      itemId: entry.item_id,
-                      patch: {
-                        quote_text: values.quote_text,
-                        note_markdown: values.note_markdown,
-                        color: values.color,
-                        page_number: values.page_number,
-                      },
-                    });
-                    setEditingId(null);
-                  }}
-                  onCancel={() => setEditingId(null)}
-                />
-              );
-            }
-
-            return (
-              <HighlightItemCard
-                key={entry.id}
-                entry={entry}
-                isCopied={copiedId === entry.id}
-                hasFlashcard={flashcardHighlightIds.has(entry.id)}
-                onOpenItem={onOpenItem}
-                onOpenInReader={onOpenInReader}
-                onCopy={handleCopyMarkdown}
-                onCreateFlashcard={handleCreateFlashcard}
-                onEdit={handleStartEdit}
-                onDelete={handleRequestDelete}
-              />
-            );
-          })}
-        </div>
+        <VirtualizedHighlightsList
+          entries={filteredHighlights}
+          editingId={editingId}
+          copiedId={copiedId}
+          flashcardHighlightIds={flashcardHighlightIds}
+          updatePending={updateHighlight.isPending}
+          scrollContainerRef={scrollContainerRef}
+          listContainerRef={listContainerRef}
+          onSaveEdit={async (entry, values) => {
+            await updateHighlight.mutateAsync({
+              id: entry.id,
+              itemId: entry.item_id,
+              patch: {
+                quote_text: values.quote_text,
+                note_markdown: values.note_markdown,
+                color: values.color,
+                page_number: values.page_number,
+              },
+            });
+            setEditingId(null);
+          }}
+          onCancelEdit={() => setEditingId(null)}
+          onOpenItem={onOpenItem}
+          onOpenInReader={onOpenInReader}
+          onCopy={handleCopyMarkdown}
+          onCreateFlashcard={handleCreateFlashcard}
+          onEdit={handleStartEdit}
+          onDelete={handleRequestDelete}
+        />
       )}
 
       <ConfirmDialog
@@ -588,13 +584,139 @@ export function HighlightsView({
         }}
       />
 
-      <FlashcardEditorDialog
-        open={Boolean(flashcardSource)}
-        onOpenChange={(open) => {
-          if (!open) setFlashcardSource(null);
-        }}
-        sourceHighlight={flashcardSource}
-      />
+      {flashcardSource ? (
+        <Suspense fallback={null}>
+          <LazyFlashcardEditorDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setFlashcardSource(null);
+            }}
+            sourceHighlight={flashcardSource}
+          />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}
+
+const HIGHLIGHT_ROW_GAP_PX = 16;
+
+function VirtualizedHighlightsList({
+  entries,
+  editingId,
+  copiedId,
+  flashcardHighlightIds,
+  updatePending,
+  scrollContainerRef,
+  listContainerRef,
+  onSaveEdit,
+  onCancelEdit,
+  onOpenItem,
+  onOpenInReader,
+  onCopy,
+  onCreateFlashcard,
+  onEdit,
+  onDelete,
+}: {
+  entries: HighlightWithItem[];
+  editingId: string | null;
+  copiedId: string | null;
+  flashcardHighlightIds: ReadonlySet<string>;
+  updatePending: boolean;
+  scrollContainerRef?: RefObject<HTMLDivElement | null>;
+  listContainerRef: RefObject<HTMLDivElement | null>;
+  onSaveEdit: (
+    entry: HighlightWithItem,
+    values: {
+      quote_text: string;
+      note_markdown: string;
+      color: HighlightColor;
+      page_number: number | null;
+    },
+  ) => Promise<void>;
+  onCancelEdit: () => void;
+  onOpenItem: (itemId: string) => void;
+  onOpenInReader: (itemId: string, page?: number) => void;
+  onCopy: (entry: HighlightWithItem) => void;
+  onCreateFlashcard: (entry: HighlightWithItem) => void;
+  onEdit: (id: string) => void;
+  onDelete: (entry: HighlightWithItem) => void;
+}) {
+  const virtualizer = useVirtualizer({
+    count: entries.length,
+    getScrollElement: () =>
+      scrollContainerRef?.current ??
+      (listContainerRef.current?.closest(
+        '.overflow-y-auto',
+      ) as HTMLElement | null) ??
+      null,
+    getItemKey: (index) =>
+      editingId === entries[index]?.id
+        ? `edit:${entries[index]!.id}`
+        : entries[index]!.id,
+    estimateSize: () => 185,
+    overscan: 5,
+  });
+
+  const virtualRows = virtualizer.getVirtualItems();
+
+  return (
+    <div
+      ref={listContainerRef}
+      style={{
+        height: `${virtualizer.getTotalSize()}px`,
+        width: '100%',
+        position: 'relative',
+      }}
+    >
+      {virtualRows.map((virtualRow) => {
+        const entry = entries[virtualRow.index];
+        if (!entry) return null;
+
+        return (
+          <div
+            key={entry.id}
+            data-index={virtualRow.index}
+            ref={virtualizer.measureElement}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: '100%',
+              transform: `translateY(${virtualRow.start}px)`,
+              paddingBottom:
+                virtualRow.index < entries.length - 1
+                  ? `${HIGHLIGHT_ROW_GAP_PX}px`
+                  : undefined,
+            }}
+          >
+            {editingId === entry.id ? (
+              <HighlightEditorForm
+                initialQuote={entry.quote_text}
+                initialNote={entry.note_markdown}
+                initialColor={entry.color}
+                initialPageNumber={entry.page_number}
+                submitLabel="Guardar cambios"
+                isPending={updatePending}
+                onSubmit={(values) => onSaveEdit(entry, values)}
+                onCancel={onCancelEdit}
+              />
+            ) : (
+              <HighlightItemCard
+                entry={entry}
+                isCopied={copiedId === entry.id}
+                hasFlashcard={flashcardHighlightIds.has(entry.id)}
+                onOpenItem={onOpenItem}
+                onOpenInReader={onOpenInReader}
+                onCopy={onCopy}
+                onCreateFlashcard={onCreateFlashcard}
+                onEdit={onEdit}
+                onDelete={onDelete}
+              />
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

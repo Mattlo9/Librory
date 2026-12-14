@@ -24,10 +24,10 @@ import {
   useUpdateFlashcard,
 } from '@/features/flashcards/hooks/useFlashcards';
 import {
-  buildHighlightCardDraft,
   hasClozeTokens,
   wrapSelectionInCloze,
-} from '@/features/flashcards/lib/srs';
+} from '@/features/flashcards/lib/cloze';
+import { buildHighlightCardDraft } from '@/features/flashcards/lib/dailyDigest';
 import { usePomodoroBookOptions } from '@/features/stats/hooks/useStudyStats';
 import { HIGHLIGHT_BORDER_CLASS } from '@/lib/highlights';
 import { cn } from '@/lib/utils';

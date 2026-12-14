@@ -20,19 +20,20 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { MarkdownPreview } from '@/components/ui/markdown-preview';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
-import { libraryKeys } from '@/features/library/hooks/useLibraryData';
+import { useNoteAutosave } from '@/features/notes/hooks/useNoteAutosave';
 import {
   useCreateNote,
   useDeleteNote,
   useItemNotes,
   useUpdateNote,
 } from '@/features/notes/hooks/useNotes';
-import {
-  NoteAutosaveQueue,
-  type NoteAutosaveStatus,
-} from '@/features/notes/lib/noteAutosaveQueue';
 import { cn } from '@/lib/utils';
-import type { NoteWithItem, UpdateNoteInput } from '@/types/domain';
+import { queryKeys } from '@/query/keys';
+import type {
+  NoteMetaWithItem,
+  NoteWithItem,
+  UpdateNoteInput,
+} from '@/types/domain';
 
 export interface ReaderNoteQuoteInsert {
   id: number;
@@ -56,7 +57,6 @@ interface ReaderNoteDraft {
 }
 
 type EditorMode = 'edit' | 'preview';
-type SaveStatus = NoteAutosaveStatus;
 
 const CHECKLIST_LINE_RE = /^(\s*[-*]\s+\[)[ xX](\])/;
 
@@ -95,13 +95,11 @@ export function ReaderNotesSection({
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ReaderNoteDraft | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('edit');
-  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [notePendingDelete, setNotePendingDelete] =
     useState<NoteWithItem | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const draftRef = useRef<ReaderNoteDraft | null>(null);
-  const autosaveTimerRef = useRef<number | null>(null);
   const updateMutateAsyncRef = useRef(updateNoteMutation.mutateAsync);
   const lastConsumedInsertIdRef = useRef<number | null>(null);
 
@@ -132,69 +130,58 @@ export function ReaderNotesSection({
         );
       };
       queryClient.setQueryData<NoteWithItem[]>(
-        libraryKeys.itemNotes(itemId),
+        queryKeys.itemNotes(itemId),
         patchList,
       );
-      queryClient.setQueryData<NoteWithItem[]>(libraryKeys.notes, patchList);
+      queryClient.setQueryData<NoteWithItem[]>(queryKeys.notes, patchList);
+      queryClient.setQueryData<NoteMetaWithItem[]>(queryKeys.notesMeta, (prev) =>
+        prev?.map((meta) =>
+          meta.id === noteId
+            ? {
+                ...meta,
+                ...(patch.title !== undefined ? { title: patch.title } : {}),
+                ...(patch.content !== undefined
+                  ? { snippet: patch.content.slice(0, 180) }
+                  : {}),
+                updated_at: updatedAt,
+              }
+            : meta,
+        ),
+      );
+      queryClient.setQueryData<NoteWithItem | null>(
+        queryKeys.noteDetail(noteId),
+        (prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(patch.title !== undefined ? { title: patch.title } : {}),
+                ...(patch.content !== undefined
+                  ? { content: patch.content }
+                  : {}),
+                updated_at: updatedAt,
+              }
+            : prev,
+      );
     },
     [itemId, queryClient],
   );
 
-  const applyOptimisticCachePatchRef = useRef(applyOptimisticCachePatch);
-  useEffect(() => {
-    applyOptimisticCachePatchRef.current = applyOptimisticCachePatch;
-  }, [applyOptimisticCachePatch]);
-
-  const autosaveQueueRef = useRef<NoteAutosaveQueue | null>(null);
-  if (autosaveQueueRef.current === null) {
-    autosaveQueueRef.current = new NoteAutosaveQueue({
-      persist: (noteId, patch) =>
-        updateMutateAsyncRef.current({ id: noteId, patch }),
-      onOptimisticPatch: (noteId, patch) =>
-        applyOptimisticCachePatchRef.current(noteId, patch),
-      onStatusChange: (status) => setSaveStatus(status),
-      onError: (_noteId, error) => {
-        console.error('Error guardando nota en el lector:', error);
-      },
-    });
-  }
-
-  const flushPendingSave = useCallback(async () => {
-    if (autosaveTimerRef.current !== null) {
-      window.clearTimeout(autosaveTimerRef.current);
-      autosaveTimerRef.current = null;
-    }
-
-    await autosaveQueueRef.current?.flushAll();
-  }, []);
-
-  useEffect(() => {
-    const triggerImmediateFlush = () => {
-      if (autosaveQueueRef.current?.hasPendingWork()) {
-        void flushPendingSave();
-      }
-    };
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        triggerImmediateFlush();
-      }
-    };
-
-    window.addEventListener('beforeunload', triggerImmediateFlush);
-    window.addEventListener('pagehide', triggerImmediateFlush);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      window.removeEventListener('beforeunload', triggerImmediateFlush);
-      window.removeEventListener('pagehide', triggerImmediateFlush);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (autosaveTimerRef.current !== null) {
-        window.clearTimeout(autosaveTimerRef.current);
-        autosaveTimerRef.current = null;
-      }
-      void autosaveQueueRef.current?.flushAll();
-    };
-  }, [flushPendingSave]);
+  const {
+    saveStatus,
+    setSaveStatus,
+    scheduleSave,
+    flushAll: flushPendingSave,
+    discardAndWait,
+    getPendingPatch,
+    getNoteStatus,
+  } = useNoteAutosave({
+    persist: (noteId, patch) =>
+      updateMutateAsyncRef.current({ id: noteId, patch }),
+    onOptimisticPatch: applyOptimisticCachePatch,
+    onError: (_noteId, error) => {
+      console.error('Error guardando nota en el lector:', error);
+    },
+  });
 
   // Auto-select first note for the current book when selection is missing or deleted.
   useEffect(() => {
@@ -223,7 +210,7 @@ export function ReaderNotesSection({
     if (draftRef.current && draftRef.current.id === selectedNote.id) {
       return;
     }
-    const pendingPatch = autosaveQueueRef.current?.getPendingPatch(selectedNote.id);
+    const pendingPatch = getPendingPatch(selectedNote.id);
     const nextDraft: ReaderNoteDraft = {
       id: selectedNote.id,
       title: pendingPatch?.title ?? selectedNote.title,
@@ -231,10 +218,8 @@ export function ReaderNotesSection({
     };
     draftRef.current = nextDraft;
     setDraft(nextDraft);
-    setSaveStatus(
-      autosaveQueueRef.current?.getNoteStatus(selectedNote.id) ?? 'saved',
-    );
-  }, [selectedNote]);
+    setSaveStatus(getNoteStatus(selectedNote.id));
+  }, [selectedNote, getPendingPatch, getNoteStatus, setSaveStatus]);
 
   const deferredPreviewContent = useDeferredValue(draft?.content ?? '');
 
@@ -252,17 +237,9 @@ export function ReaderNotesSection({
         ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.content !== undefined ? { content: patch.content } : {}),
       };
-
-      autosaveQueueRef.current?.enqueue(noteId, repoPatch);
-
-      if (autosaveTimerRef.current !== null) {
-        window.clearTimeout(autosaveTimerRef.current);
-      }
-      autosaveTimerRef.current = window.setTimeout(() => {
-        void flushPendingSave();
-      }, 600);
+      scheduleSave(noteId, repoPatch);
     },
-    [flushPendingSave],
+    [scheduleSave],
   );
 
   const selectNote = useCallback(
@@ -344,10 +321,7 @@ export function ReaderNotesSection({
       setSelectedNoteId(target.id);
       setDraft(nextDraft);
       setEditorMode('edit');
-      autosaveQueueRef.current?.enqueue(target.id, {
-        content: nextContent,
-      });
-      void flushPendingSave();
+      scheduleSave(target.id, { content: nextContent }, { immediate: true });
       window.setTimeout(() => {
         const el = textareaRef.current;
         if (!el) return;
@@ -365,7 +339,7 @@ export function ReaderNotesSection({
     onConsumeQuoteInsert,
     bookNotes,
     scheduleDraftPatch,
-    flushPendingSave,
+    scheduleSave,
     handleCreateBookNote,
   ]);
 
@@ -674,11 +648,7 @@ export function ReaderNotesSection({
         onConfirm={async () => {
           if (!notePendingDelete) return;
           const deleteId = notePendingDelete.id;
-          if (autosaveTimerRef.current !== null) {
-            window.clearTimeout(autosaveTimerRef.current);
-            autosaveTimerRef.current = null;
-          }
-          await autosaveQueueRef.current?.discardAndWait(deleteId);
+          await discardAndWait(deleteId);
           await deleteNoteMutation.mutateAsync(deleteId);
           setNotePendingDelete(null);
           if (selectedNoteId === deleteId) {

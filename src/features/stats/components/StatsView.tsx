@@ -7,6 +7,7 @@ import {
   Layers,
   Upload,
 } from 'lucide-react';
+import { memo } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CoverImage } from '@/components/ui/cover-image';
@@ -17,7 +18,7 @@ import { ActivityChartCard } from '@/features/stats/components/ActivityChartCard
 import { StudyEvolutionCard } from '@/features/stats/components/StudyEvolutionCard';
 import { StudyOverviewCard } from '@/features/stats/components/StudyOverviewCard';
 import { useReadingStats } from '@/features/stats/hooks/useReadingStats';
-import { isItemReadableLocally } from '@/lib/highlights';
+import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_LABELS } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import type {
@@ -69,7 +70,7 @@ const READING_STATS_BOTTOM_SKELETON = (
   </div>
 );
 
-function InProgressCard({
+const InProgressCard = memo(function InProgressCard({
   item,
   onOpenItem,
   onOpenReader,
@@ -141,9 +142,9 @@ function InProgressCard({
       </div>
     </button>
   );
-}
+});
 
-function RecentlyFinishedRow({
+const RecentlyFinishedRow = memo(function RecentlyFinishedRow({
   item,
   onOpenItem,
 }: {
@@ -188,7 +189,7 @@ function RecentlyFinishedRow({
       </Badge>
     </button>
   );
-}
+});
 
 export function StatsView({
   onOpenItem,

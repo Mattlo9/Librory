@@ -24,12 +24,13 @@ import {
   usePomodoroBookOptions,
 } from '@/features/stats/hooks/useStudyStats';
 import { cn } from '@/lib/utils';
-import { isTauriRuntime } from '@/services/db';
+import { isTauriRuntime } from '@/ipc/client';
+import { useNavigationStore } from '@/store/navigationStore';
 import {
   POMODORO_PHASE_MAX_MINUTES,
-  usePomodoroStore,
-} from '@/store/pomodoroStore';
-import { useUiStore } from '@/store/uiStore';
+  usePomodoroSessionStore,
+} from '@/store/pomodoroSessionStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import type { PomodoroPhase } from '@/types/domain';
 
 export interface PomodoroPopoverBodyProps {
@@ -126,28 +127,32 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
   const timeInputRef = useRef<HTMLInputElement | null>(null);
   const savingPartialRef = useRef(false);
 
-  const phase = usePomodoroStore((s) => s.phase);
-  const status = usePomodoroStore((s) => s.status);
-  const remainingSeconds = usePomodoroStore((s) => s.remainingSeconds);
-  const plannedSeconds = usePomodoroStore((s) => s.plannedSeconds);
-  const cyclesBeforeLongBreak = usePomodoroStore(
+  const phase = usePomodoroSessionStore((s) => s.phase);
+  const status = usePomodoroSessionStore((s) => s.status);
+  const remainingSeconds = usePomodoroSessionStore((s) => s.remainingSeconds);
+  const plannedSeconds = usePomodoroSessionStore((s) => s.plannedSeconds);
+  const cyclesBeforeLongBreak = usePreferencesStore(
     (s) => s.cyclesBeforeLongBreak,
   );
-  const completedFocusCycles = usePomodoroStore((s) => s.completedFocusCycles);
+  const completedFocusCycles = usePomodoroSessionStore(
+    (s) => s.completedFocusCycles,
+  );
 
-  const start = usePomodoroStore((s) => s.start);
-  const pause = usePomodoroStore((s) => s.pause);
-  const reset = usePomodoroStore((s) => s.reset);
-  const skipPhase = usePomodoroStore((s) => s.skipPhase);
-  const preparePartialSession = usePomodoroStore(
+  const start = usePomodoroSessionStore((s) => s.start);
+  const pause = usePomodoroSessionStore((s) => s.pause);
+  const reset = usePomodoroSessionStore((s) => s.reset);
+  const skipPhase = usePomodoroSessionStore((s) => s.skipPhase);
+  const preparePartialSession = usePomodoroSessionStore(
     (s) => s.preparePartialSession,
   );
-  const commitPartialSession = usePomodoroStore((s) => s.commitPartialSession);
-  const setNotice = usePomodoroStore((s) => s.setNotice);
-  const setCustomPhaseDuration = usePomodoroStore(
+  const commitPartialSession = usePomodoroSessionStore(
+    (s) => s.commitPartialSession,
+  );
+  const setNotice = usePomodoroSessionStore((s) => s.setNotice);
+  const setCustomPhaseDuration = usePomodoroSessionStore(
     (s) => s.setCustomPhaseDuration,
   );
-  const getElapsedFocusSeconds = usePomodoroStore(
+  const getElapsedFocusSeconds = usePomodoroSessionStore(
     (s) => s.getElapsedFocusSeconds,
   );
 
@@ -456,13 +461,13 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
  * Isolated book `<select>` so ticking seconds never reconcile library options.
  */
 const PomodoroBookSelector = memo(function PomodoroBookSelector() {
-  const readerBook = usePomodoroStore((s) => s.readerBook);
-  const manualBookOverrideInReader = usePomodoroStore(
+  const readerBook = usePomodoroSessionStore((s) => s.readerBook);
+  const manualBookOverrideInReader = usePomodoroSessionStore(
     (s) => s.manualBookOverrideInReader,
   );
-  const linkedItemId = usePomodoroStore((s) => s.linkedItemId);
-  const linkedItemTitle = usePomodoroStore((s) => s.linkedItemTitle);
-  const setLinkedBook = usePomodoroStore((s) => s.setLinkedBook);
+  const linkedItemId = usePreferencesStore((s) => s.linkedItemId);
+  const linkedItemTitle = usePreferencesStore((s) => s.linkedItemTitle);
+  const setLinkedBook = usePomodoroSessionStore((s) => s.setLinkedBook);
 
   const bookOptionsQuery = usePomodoroBookOptions(true);
   const bookOptions = bookOptionsQuery.data ?? [];
@@ -536,16 +541,16 @@ const PomodoroBookSelector = memo(function PomodoroBookSelector() {
 });
 
 const PomodoroSettingsPanel = memo(function PomodoroSettingsPanel() {
-  const focusMinutes = usePomodoroStore((s) => s.focusMinutes);
-  const shortBreakMinutes = usePomodoroStore((s) => s.shortBreakMinutes);
-  const longBreakMinutes = usePomodoroStore((s) => s.longBreakMinutes);
-  const cyclesBeforeLongBreak = usePomodoroStore(
+  const focusMinutes = usePreferencesStore((s) => s.focusMinutes);
+  const shortBreakMinutes = usePreferencesStore((s) => s.shortBreakMinutes);
+  const longBreakMinutes = usePreferencesStore((s) => s.longBreakMinutes);
+  const cyclesBeforeLongBreak = usePreferencesStore(
     (s) => s.cyclesBeforeLongBreak,
   );
-  const soundEnabled = usePomodoroStore((s) => s.soundEnabled);
-  const autoStartNext = usePomodoroStore((s) => s.autoStartNext);
-  const applyPreset = usePomodoroStore((s) => s.applyPreset);
-  const updateSettings = usePomodoroStore((s) => s.updateSettings);
+  const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
+  const autoStartNext = usePreferencesStore((s) => s.autoStartNext);
+  const applyPreset = usePomodoroSessionStore((s) => s.applyPreset);
+  const updateSettings = usePomodoroSessionStore((s) => s.updateSettings);
 
   return (
     <div className="space-y-3 border-t border-border/60 pt-3">
@@ -649,12 +654,14 @@ export function PomodoroPopoverBody({
 }: PomodoroPopoverBodyProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const phase = usePomodoroStore((s) => s.phase);
-  const soundEnabled = usePomodoroStore((s) => s.soundEnabled);
-  const completedFocusCycles = usePomodoroStore((s) => s.completedFocusCycles);
-  const selectPhase = usePomodoroStore((s) => s.selectPhase);
-  const updateSettings = usePomodoroStore((s) => s.updateSettings);
-  const navigate = useUiStore((s) => s.navigate);
+  const phase = usePomodoroSessionStore((s) => s.phase);
+  const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
+  const completedFocusCycles = usePomodoroSessionStore(
+    (s) => s.completedFocusCycles,
+  );
+  const selectPhase = usePomodoroSessionStore((s) => s.selectPhase);
+  const updateSettings = usePomodoroSessionStore((s) => s.updateSettings);
+  const navigate = useNavigationStore((s) => s.navigate);
 
   const handleOpenStats = () => {
     onClose();

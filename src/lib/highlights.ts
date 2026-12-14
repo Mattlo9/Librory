@@ -1,5 +1,4 @@
-import { isSafeStoredBookPath } from '@/lib/validation';
-import type { FileFormat, HighlightColor } from '@/types/domain';
+import type { HighlightColor } from '@/types/domain';
 
 export const HIGHLIGHT_COLOR_LABELS: Record<HighlightColor, string> = {
   amber: 'Ámbar',
@@ -38,23 +37,6 @@ export const HIGHLIGHT_SOFT_BG_CLASS: Record<HighlightColor, string> = {
     'border-rose-500/35 bg-rose-500/12 text-rose-700 dark:border-rose-400/35 dark:bg-rose-400/15 dark:text-rose-300',
   slate: 'border-accent-brand/40 bg-accent-brand/15 text-accent-brand',
 };
-
-export function isPdfReadableLocally(
-  filePath: string,
-  fileFormat: FileFormat,
-): boolean {
-  return fileFormat === 'pdf' && isSafeStoredBookPath(filePath);
-}
-
-export function isItemReadableLocally(
-  filePath: string,
-  fileFormat: FileFormat,
-): boolean {
-  return (
-    isSafeStoredBookPath(filePath) &&
-    (fileFormat === 'pdf' || fileFormat === 'epub')
-  );
-}
 
 export function formatHighlightAsMarkdown(params: {
   quote: string;

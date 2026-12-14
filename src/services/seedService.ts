@@ -1,6 +1,6 @@
+import { invokeCommand } from '@/ipc/client';
 import { formatLocalDateKey } from '@/lib/date';
 import { hasSampleItems } from '@/services/bookRepository';
-import { invokeDb } from '@/services/db';
 import type {
   FileFormat,
   FlashcardType,
@@ -356,7 +356,7 @@ export async function seedSampleLibrary(): Promise<void> {
       tags: spec.tags,
     }));
 
-    await invokeDb<void>('db_seed_sample_library', {
+    await invokeCommand('db_seed_sample_library', {
       payload: {
         shelves: SAMPLE_SHELVES,
         tags: SAMPLE_TAGS,
@@ -375,5 +375,5 @@ export async function seedSampleLibrary(): Promise<void> {
 }
 
 export async function clearSampleLibrary(): Promise<string[]> {
-  return invokeDb<string[]>('db_clear_sample_library');
+  return invokeCommand('db_clear_sample_library');
 }

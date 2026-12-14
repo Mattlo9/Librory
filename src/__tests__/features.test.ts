@@ -4,34 +4,18 @@ import { clampCoverAspectRatio } from '@/components/ui/cover-image';
 import { parsePomodoroDurationInput } from '@/features/pomodoro/lib/formatTime';
 import { safeUnzipEpubAsync } from '@/lib/safeZip';
 import { collectDescendantShelfIds } from '@/lib/shelfTree';
+import { decorateActivityBuckets } from '@/services/statsRepository';
 import {
-  computeStudyEvolutionStats,
-  type StudySessionWithItemRow,
+  computeHeatmapIntensity,
+  decorateEvolutionBucket,
 } from '@/services/studySessionRepository';
 import { createDedupLocalStorage } from '@/store/persistStorage';
-import type { Shelf, StudyEvolutionGranularity } from '@/types/domain';
-
-function makeSessionRow(
-  overrides: Partial<StudySessionWithItemRow> & {
-    id: string;
-    local_date: string;
-    duration_seconds: number;
-  },
-): StudySessionWithItemRow {
-  return {
-    item_id: null,
-    phase: 'focus',
-    planned_seconds: overrides.duration_seconds,
-    completed: 1,
-    started_at: `${overrides.local_date}T10:00:00Z`,
-    ended_at: `${overrides.local_date}T10:25:00Z`,
-    local_hour: 10,
-    created_at: `${overrides.local_date}T10:25:00Z`,
-    item_title: null,
-    item_author: null,
-    ...overrides,
-  };
-}
+import type {
+  ActivityBucketCount,
+  Shelf,
+  StudyEvolutionBucketRaw,
+  StudyEvolutionGranularity,
+} from '@/types/domain';
 
 describe('Pomodoro inline duration parser', () => {
   test('parses plain minutes and clamps to bounds', () => {
@@ -134,58 +118,60 @@ describe('Pomodoro store custom duration behavior', () => {
       g.window = { localStorage: delegatingStorage };
     }
 
-    const { usePomodoroStore } = await import('@/store/pomodoroStore');
-    const store = usePomodoroStore.getState();
+    const { usePomodoroSessionStore } = await import('@/store/pomodoroSessionStore');
+    const { usePreferencesStore } = await import('@/store/preferencesStore');
+    const store = usePomodoroSessionStore.getState();
 
     store.reset();
     store.selectPhase('focus');
 
     // Exact MM:SS (45:30 = 2730s) updates focusMinutes=45 and preserves 2730s on start()
-    usePomodoroStore.getState().setCustomPhaseDuration(2730);
-    expect(usePomodoroStore.getState().plannedSeconds).toBe(2730);
-    expect(usePomodoroStore.getState().remainingSeconds).toBe(2730);
-    expect(usePomodoroStore.getState().focusMinutes).toBe(45);
+    usePomodoroSessionStore.getState().setCustomPhaseDuration(2730);
+    expect(usePomodoroSessionStore.getState().plannedSeconds).toBe(2730);
+    expect(usePomodoroSessionStore.getState().remainingSeconds).toBe(2730);
+    expect(usePreferencesStore.getState().focusMinutes).toBe(45);
 
-    usePomodoroStore.getState().start();
-    expect(usePomodoroStore.getState().status).toBe('running');
-    expect(usePomodoroStore.getState().plannedSeconds).toBe(2730);
+    usePomodoroSessionStore.getState().start();
+    expect(usePomodoroSessionStore.getState().status).toBe('running');
+    expect(usePomodoroSessionStore.getState().plannedSeconds).toBe(2730);
 
     // Ignored while running
-    usePomodoroStore.getState().setCustomPhaseDuration(600);
-    expect(usePomodoroStore.getState().plannedSeconds).toBe(2730);
+    usePomodoroSessionStore.getState().setCustomPhaseDuration(600);
+    expect(usePomodoroSessionStore.getState().plannedSeconds).toBe(2730);
 
     // Ceiling up to 240 min when idle
-    usePomodoroStore.getState().reset();
-    usePomodoroStore.getState().setCustomPhaseDuration(240 * 60);
-    expect(usePomodoroStore.getState().focusMinutes).toBe(240);
-    expect(usePomodoroStore.getState().plannedSeconds).toBe(14400);
+    usePomodoroSessionStore.getState().reset();
+    usePomodoroSessionStore.getState().setCustomPhaseDuration(240 * 60);
+    expect(usePreferencesStore.getState().focusMinutes).toBe(240);
+    expect(usePomodoroSessionStore.getState().plannedSeconds).toBe(14400);
 
-    usePomodoroStore.getState().setCustomPhaseDuration(300 * 60);
-    expect(usePomodoroStore.getState().focusMinutes).toBe(240);
-    expect(usePomodoroStore.getState().plannedSeconds).toBe(14400);
+    usePomodoroSessionStore.getState().setCustomPhaseDuration(300 * 60);
+    expect(usePreferencesStore.getState().focusMinutes).toBe(240);
+    expect(usePomodoroSessionStore.getState().plannedSeconds).toBe(14400);
 
     // Short break phase custom duration
-    usePomodoroStore.getState().selectPhase('short_break');
-    usePomodoroStore.getState().setCustomPhaseDuration(90 * 60);
-    expect(usePomodoroStore.getState().shortBreakMinutes).toBe(60);
-    expect(usePomodoroStore.getState().plannedSeconds).toBe(3600);
+    usePomodoroSessionStore.getState().selectPhase('short_break');
+    usePomodoroSessionStore.getState().setCustomPhaseDuration(90 * 60);
+    expect(usePreferencesStore.getState().shortBreakMinutes).toBe(60);
+    expect(usePomodoroSessionStore.getState().plannedSeconds).toBe(3600);
 
     // Restore clean idle focus state
-    usePomodoroStore.getState().selectPhase('focus');
-    usePomodoroStore.getState().updateSettings({ focusMinutes: 25, shortBreakMinutes: 5 });
+    usePomodoroSessionStore.getState().selectPhase('focus');
+    usePomodoroSessionStore
+      .getState()
+      .updateSettings({ focusMinutes: 25, shortBreakMinutes: 5 });
 
-    // Also validate uiStore cover size (list) & coverFit state
-    const { useUiStore } = await import('@/store/uiStore');
-    useUiStore.getState().setListCoverSize(999);
-    expect(useUiStore.getState().listCoverSize).toBe(104);
-    useUiStore.getState().setListCoverSize(10);
-    expect(useUiStore.getState().listCoverSize).toBe(36);
-    useUiStore.getState().setListCoverSize(Number.NaN);
-    expect(useUiStore.getState().listCoverSize).toBe(36);
-    useUiStore.getState().setCoverFit('cover');
-    expect(useUiStore.getState().coverFit).toBe('cover');
-    useUiStore.getState().setCoverFit('contain');
-    useUiStore.getState().setListCoverSize(56);
+    // Also validate preferencesStore cover size (list) & coverFit state
+    usePreferencesStore.getState().setListCoverSize(999);
+    expect(usePreferencesStore.getState().listCoverSize).toBe(104);
+    usePreferencesStore.getState().setListCoverSize(10);
+    expect(usePreferencesStore.getState().listCoverSize).toBe(36);
+    usePreferencesStore.getState().setListCoverSize(Number.NaN);
+    expect(usePreferencesStore.getState().listCoverSize).toBe(36);
+    usePreferencesStore.getState().setCoverFit('cover');
+    expect(usePreferencesStore.getState().coverFit).toBe('cover');
+    usePreferencesStore.getState().setCoverFit('contain');
+    usePreferencesStore.getState().setListCoverSize(56);
 
     if (installedMock) {
       delete g.window;
@@ -206,198 +192,79 @@ describe('Cover aspect ratio normalization', () => {
   });
 });
 
-describe('Study evolution statistics aggregation', () => {
-  const referenceDate = new Date(2026, 10, 26, 12, 0, 0); // 2026-11-26 (Thu)
-  const sampleRows: StudySessionWithItemRow[] = [
-    makeSessionRow({
-      id: 's1',
-      local_date: '2026-11-26',
-      duration_seconds: 1500,
-      item_id: 'book-a',
-      item_title: 'Clean Architecture',
-      item_author: 'Robert C. Martin',
-    }),
-    makeSessionRow({
-      id: 's2',
-      local_date: '2026-11-26',
-      duration_seconds: 900,
-      item_id: null,
-    }),
-    makeSessionRow({
-      id: 's3',
-      local_date: '2026-11-25',
-      duration_seconds: 1200,
-      item_id: 'book-b',
-      item_title: 'Designing Data-Intensive Applications',
-      item_author: 'Martin Kleppmann',
-    }),
-    makeSessionRow({
-      id: 's4',
-      local_date: '2026-11-23',
-      duration_seconds: 600,
-      item_id: 'book-a',
-      item_title: 'Clean Architecture',
-      item_author: 'Robert C. Martin',
-    }),
-    makeSessionRow({
-      id: 's5',
-      local_date: '2026-11-18',
-      duration_seconds: 2100,
-      item_id: 'book-a',
-      item_title: 'Clean Architecture',
-      item_author: 'Robert C. Martin',
-    }),
-    makeSessionRow({
-      id: 's6',
-      local_date: '2026-11-05',
-      duration_seconds: 1800,
-      item_id: 'book-b',
-      item_title: 'Designing Data-Intensive Applications',
-      item_author: 'Martin Kleppmann',
-    }),
-    makeSessionRow({
-      id: 's7',
-      local_date: '2026-10-15',
-      duration_seconds: 5400,
-      item_id: 'book-a',
-      item_title: 'Clean Architecture',
-      item_author: 'Robert C. Martin',
-    }),
-    makeSessionRow({
-      id: 's8',
-      local_date: '2025-05-10',
-      duration_seconds: 3600,
-      item_id: 'book-b',
-      item_title: 'Designing Data-Intensive Applications',
-      item_author: 'Martin Kleppmann',
-    }),
-  ];
-
-  test('computes day/week/month/all-time summaries and percentage deltas', () => {
-    const stats = computeStudyEvolutionStats(sampleRows, 'day14', referenceDate);
-
-    expect(stats.summaries.today).toEqual({
-      currentSeconds: 2400,
-      previousSeconds: 1200,
-      currentSessions: 2,
-      deltaPercent: 100,
-    });
-    expect(stats.summaries.thisWeek).toEqual({
-      currentSeconds: 4200,
-      previousSeconds: 2100,
-      currentSessions: 4,
-      deltaPercent: 100,
-    });
-    expect(stats.summaries.thisMonth).toEqual({
-      currentSeconds: 8100,
-      previousSeconds: 5400,
-      currentSessions: 6,
-      deltaPercent: 50,
-    });
-    expect(stats.summaries.allTimeSeconds).toBe(17100);
-    expect(stats.summaries.allTimeSessions).toBe(8);
-  });
-
-  test('returns null deltaPercent when previous comparison period has zero seconds', () => {
-    const onlyToday = [
-      makeSessionRow({
-        id: 'only-today',
-        local_date: '2026-11-26',
-        duration_seconds: 1500,
-      }),
+describe('SQL-aggregated study & activity bucket decoration', () => {
+  test('formats localized study evolution labels across all granularities', () => {
+    const cases: Array<{
+      granularity: StudyEvolutionGranularity;
+      key: string;
+    }> = [
+      { granularity: 'day14', key: '2026-11-26' },
+      { granularity: 'day30', key: '2026-11-26' },
+      { granularity: 'week12', key: '2026-11-23' },
+      { granularity: 'month12', key: '2026-11' },
+      { granularity: 'year', key: '2026' },
     ];
-    const stats = computeStudyEvolutionStats(onlyToday, 'day14', referenceDate);
-    expect(stats.summaries.today.deltaPercent).toBe(null);
-    expect(stats.summaries.thisWeek.deltaPercent).toBe(null);
-    expect(stats.summaries.thisMonth.deltaPercent).toBe(null);
+
+    for (const entry of cases) {
+      const raw: StudyEvolutionBucketRaw = {
+        key: entry.key,
+        focusSeconds: 1500,
+        cumulativeSeconds: 3000,
+        sessions: 2,
+        isCurrentPeriod: true,
+      };
+      const decorated = decorateEvolutionBucket(raw, entry.granularity);
+      expect(decorated.key).toBe(entry.key);
+      expect(decorated.focusSeconds).toBe(1500);
+      expect(decorated.cumulativeSeconds).toBe(3000);
+      expect(decorated.sessions).toBe(2);
+      expect(decorated.isCurrentPeriod).toBe(true);
+      expect(decorated.label.length >= 2).toBe(true);
+      expect(decorated.fullLabel.length >= 4).toBe(true);
+      if (entry.granularity === 'year') {
+        expect(decorated.fullLabel).toBe('Año 2026');
+      }
+      if (entry.granularity === 'week12') {
+        expect(decorated.fullLabel).toContain('Semana del');
+      }
+    }
   });
 
-  test('builds chronological buckets with monotonic cumulative totals across all granularities', () => {
-    const expectedCounts: Record<StudyEvolutionGranularity, number> = {
-      day14: 14,
-      day30: 30,
-      week12: 12,
-      month12: 12,
-      year: 3, // 2024, 2025, 2026
-    };
+  test('computes heatmap intensity tiers 0..4 and decorates activity buckets', () => {
+    expect(computeHeatmapIntensity(0)).toBe(0);
+    expect(computeHeatmapIntensity(1)).toBe(1);
+    expect(computeHeatmapIntensity(14 * 60)).toBe(1);
+    expect(computeHeatmapIntensity(15 * 60)).toBe(2);
+    expect(computeHeatmapIntensity(45 * 60)).toBe(3);
+    expect(computeHeatmapIntensity(90 * 60)).toBe(4);
 
-    (Object.keys(expectedCounts) as StudyEvolutionGranularity[]).forEach(
-      (granularity) => {
-        const result = computeStudyEvolutionStats(
-          sampleRows,
-          granularity,
-          referenceDate,
-        );
-        expect(result.buckets.length).toBe(expectedCounts[granularity]);
-
-        let prevCum = 0;
-        for (const bucket of result.buckets) {
-          expect(bucket.cumulativeSeconds >= prevCum).toBe(true);
-          prevCum = bucket.cumulativeSeconds;
-        }
-        const last = result.buckets[result.buckets.length - 1]!;
-        expect(last.cumulativeSeconds).toBe(result.periodTotalSeconds);
-        expect(last.isCurrentPeriod).toBe(true);
+    const rawDaily: ActivityBucketCount[] = [
+      {
+        key: '2026-11-26',
+        addedCount: 2,
+        finishedCount: 1,
+        highlightsCount: 4,
+        notesCount: 1,
       },
-    );
-  });
-
-  test('ranks per-book breakdown including Estudio libre', () => {
-    const stats = computeStudyEvolutionStats(sampleRows, 'day30', referenceDate);
-
-    // Within 2026-10-28 .. 2026-11-26: book-a = 1500+600+2100 = 4200, book-b = 1200+1800 = 3000, free = 900 (total 8100)
-    expect(stats.periodTotalSeconds).toBe(8100);
-    expect(stats.bookBreakdown.length).toBe(3);
-    expect(stats.bookBreakdown[0]).toEqual({
-      itemId: 'book-a',
-      title: 'Clean Architecture',
-      author: 'Robert C. Martin',
-      focusSeconds: 4200,
-      sessions: 3,
-      sharePercent: 51.9,
-    });
-    expect(stats.bookBreakdown[1]).toEqual({
-      itemId: 'book-b',
-      title: 'Designing Data-Intensive Applications',
-      author: 'Martin Kleppmann',
-      focusSeconds: 3000,
-      sessions: 2,
-      sharePercent: 37,
-    });
-    expect(stats.bookBreakdown[2]).toEqual({
-      itemId: null,
-      title: 'Estudio libre',
-      author: '',
-      focusSeconds: 900,
-      sessions: 1,
-      sharePercent: 11.1,
-    });
-  });
-
-  test('clamps pathological ancient years (0001 / 1970) in yearly granularity', () => {
-    const withAncientDates: StudySessionWithItemRow[] = [
-      ...sampleRows,
-      makeSessionRow({
-        id: 'ancient-0001',
-        local_date: '0001-01-01',
-        duration_seconds: 1500,
-      }),
-      makeSessionRow({
-        id: 'epoch-1970',
-        local_date: '1970-01-01',
-        duration_seconds: 1500,
-      }),
     ];
+    const decorated7d = decorateActivityBuckets(rawDaily, '7d');
+    expect(decorated7d.length).toBe(1);
+    expect(decorated7d[0]?.addedCount).toBe(2);
+    expect(decorated7d[0]?.fullLabel).toContain('2026');
 
-    const stats = computeStudyEvolutionStats(
-      withAncientDates,
-      'year',
-      referenceDate,
+    const decorated6m = decorateActivityBuckets(
+      [
+        {
+          key: '2026-11',
+          addedCount: 5,
+          finishedCount: 2,
+          highlightsCount: 10,
+          notesCount: 3,
+        },
+      ],
+      '6m',
     );
-    expect(stats.buckets.length <= 26).toBe(true);
-    expect(stats.buckets.length).toBe(3);
-    expect(stats.buckets[0]?.key).toBe('2024');
-    expect(stats.buckets[stats.buckets.length - 1]?.key).toBe('2026');
+    expect(decorated6m[0]?.fullLabel).toContain('2026');
   });
 });
 
@@ -475,18 +342,18 @@ describe('Deduplicating lazy localStorage adapter (DATA-01)', () => {
       // Works seamlessly with Zustand store persist.rehydrate() after storage swap.
       const mockC = createCountingStorage();
       mockC.backing.set(
-        'librory-ui-v1',
+        'librory-prefs-v1',
         JSON.stringify({ state: { coverSize: 180 }, version: 1 }),
       );
       g.localStorage = mockC.storage;
       g.window = { localStorage: mockC.storage };
 
-      const { useUiStore } = await import('@/store/uiStore');
-      await useUiStore.persist.rehydrate();
-      expect(useUiStore.getState().coverSize).toBe(180);
+      const { usePreferencesStore } = await import('@/store/preferencesStore');
+      await usePreferencesStore.persist.rehydrate();
+      expect(usePreferencesStore.getState().coverSize).toBe(180);
 
       const writesBeforeNoop = mockC.getSetCalls();
-      useUiStore.getState().setCoverSize(180);
+      usePreferencesStore.getState().setCoverSize(180);
       expect(mockC.getSetCalls()).toBe(writesBeforeNoop);
     } finally {
       if (prevLocalStorage === undefined) delete g.localStorage;

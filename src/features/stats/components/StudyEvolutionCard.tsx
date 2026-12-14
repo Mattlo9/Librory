@@ -114,6 +114,16 @@ function formatBucketDetail(bucket: StudyEvolutionBucket): string {
   return `${bucket.fullLabel}: ${formatDurationCompact(bucket.focusSeconds)} (${bucket.sessions} ${sessionsLabel}) · Acumulado: ${formatDurationCompact(bucket.cumulativeSeconds)}`;
 }
 
+function readBucketIndex(target: EventTarget | null): number | null {
+  if (!(target instanceof Element)) return null;
+  const trigger = target.closest('[data-bucket-index]');
+  if (!trigger) return null;
+  const raw = trigger.getAttribute('data-bucket-index');
+  if (raw === null) return null;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
 const PeriodSummaryCard = memo(function PeriodSummaryCard({
   title,
   summary,
@@ -211,7 +221,7 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
   }, [buckets, chartMode]);
 
   const cumulativeGeometry = useMemo(() => {
-    if (buckets.length === 0) {
+    if (chartMode !== 'cumulative' || buckets.length === 0) {
       return {
         linePoints: '',
         areaPath: '',
@@ -251,7 +261,7 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
       areaPath,
       coords: coords.map(({ xPct, yPct }) => ({ xPct, yPct })),
     };
-  }, [buckets, yMaxSeconds]);
+  }, [buckets, chartMode, yMaxSeconds]);
 
   const hoveredDetail =
     hoveredIndex !== null ? (bucketDetails[hoveredIndex] ?? null) : null;
@@ -278,7 +288,20 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
           {/* Plot canvas */}
           <div
             className="relative h-52 min-w-0 flex-1"
+            onMouseOver={(event) => {
+              const idx = readBucketIndex(event.target);
+              if (idx !== null) setHoveredIndex(idx);
+            }}
             onMouseLeave={() => setHoveredIndex(null)}
+            onFocus={(event) => {
+              const idx = readBucketIndex(event.target);
+              if (idx !== null) setHoveredIndex(idx);
+            }}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                setHoveredIndex(null);
+              }
+            }}
           >
             {/* Horizontal grid lines */}
             <div
@@ -338,11 +361,9 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
                       <button
                         key={bucket.key}
                         type="button"
+                        data-bucket-index={idx}
                         aria-label={detail}
                         title={detail}
-                        onMouseEnter={() => setHoveredIndex(idx)}
-                        onFocus={() => setHoveredIndex(idx)}
-                        onBlur={() => setHoveredIndex(null)}
                         className={cn(
                           'flex h-full min-w-0 flex-1 flex-col items-center justify-end outline-none transition-opacity',
                           dimmed ? 'opacity-40' : 'opacity-100',
@@ -464,11 +485,9 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
                       <button
                         key={bucket.key}
                         type="button"
+                        data-bucket-index={idx}
                         aria-label={detail}
                         title={detail}
-                        onMouseEnter={() => setHoveredIndex(idx)}
-                        onFocus={() => setHoveredIndex(idx)}
-                        onBlur={() => setHoveredIndex(null)}
                         className="h-full min-w-0 flex-1 bg-transparent outline-none"
                       />
                     );
@@ -533,7 +552,9 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
  * Dedicated Pomodoro accumulated focus time & chronological evolution card
  * with Day/Week/Month/Year toggles, period bars vs cumulative curve, and book breakdown.
  */
-export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
+export const StudyEvolutionCard = memo(function StudyEvolutionCard({
+  onOpenItem,
+}: StudyEvolutionCardProps) {
   const [granularity, setGranularity] =
     useState<StudyEvolutionGranularity>('day14');
   const [chartMode, setChartMode] = useState<EvolutionChartMode>('period');
@@ -794,4 +815,4 @@ export function StudyEvolutionCard({ onOpenItem }: StudyEvolutionCardProps) {
       </div>
     </section>
   );
-}
+});

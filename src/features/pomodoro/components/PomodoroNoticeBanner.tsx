@@ -9,16 +9,16 @@ import {
 import { memo, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { usePomodoroStore } from '@/store/pomodoroStore';
+import { usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
 
 /**
- * Floating completion notice banner rendered inside App.tsx's shared notice stack.
+ * Floating completion notice banner rendered inside AppShell's shared notice stack.
  */
 export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
-  const notice = usePomodoroStore((s) => s.notice);
-  const status = usePomodoroStore((s) => s.status);
-  const start = usePomodoroStore((s) => s.start);
-  const dismissNotice = usePomodoroStore((s) => s.dismissNotice);
+  const notice = usePomodoroSessionStore((s) => s.notice);
+  const status = usePomodoroSessionStore((s) => s.status);
+  const start = usePomodoroSessionStore((s) => s.start);
+  const dismissNotice = usePomodoroSessionStore((s) => s.dismissNotice);
 
   useEffect(() => {
     if (!notice) return;

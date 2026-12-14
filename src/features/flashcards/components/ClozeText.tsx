@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import { parseClozeSegments } from '@/features/flashcards/lib/srs';
+import { parseClozeSegments } from '@/features/flashcards/lib/cloze';
 import { cn } from '@/lib/utils';
 
 interface ClozeTextProps {

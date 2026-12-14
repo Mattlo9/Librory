@@ -1,10 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { libraryKeys } from '@/features/library/hooks/useLibraryData';
+import { invalidateStudySessionMutation } from '@/query/invalidations';
 import { formatClock } from '@/features/pomodoro/lib/formatTime';
-import { isTauriRuntime } from '@/services/db';
+import { isTauriRuntime } from '@/ipc/client';
 import { createStudySession } from '@/services/studySessionRepository';
-import { usePomodoroStore } from '@/store/pomodoroStore';
+import { usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import type { PomodoroPhase } from '@/types/domain';
 
 const PHASE_TITLE_LABELS: Record<PomodoroPhase, string> = {
@@ -35,7 +36,7 @@ export function PomodoroEngine() {
     };
 
     const syncDocumentTitle = () => {
-      const state = usePomodoroStore.getState();
+      const state = usePomodoroSessionStore.getState();
       const nextTitle =
         state.status === 'running'
           ? `${formatClock(state.remainingSeconds)} · ${PHASE_TITLE_LABELS[state.phase]} — Librory`
@@ -47,7 +48,8 @@ export function PomodoroEngine() {
 
     const triggerChimeIfNeeded = () => {
       if (suppressNoticeChime) return;
-      const { notice, soundEnabled } = usePomodoroStore.getState();
+      const { notice } = usePomodoroSessionStore.getState();
+      const { soundEnabled } = usePreferencesStore.getState();
       if (!notice || notice.id === lastChimedNoticeIdRef.current) return;
       if (notice.kind !== 'focus_complete' && notice.kind !== 'break_complete') {
         return;
@@ -65,7 +67,7 @@ export function PomodoroEngine() {
       clearTicker();
       if (disposed) return;
 
-      const state = usePomodoroStore.getState();
+      const state = usePomodoroSessionStore.getState();
       if (state.status !== 'running' || state.targetEndMs === null) {
         return;
       }
@@ -84,7 +86,7 @@ export function PomodoroEngine() {
       timerId = null;
       if (disposed) return;
 
-      const stateBefore = usePomodoroStore.getState();
+      const stateBefore = usePomodoroSessionStore.getState();
       if (stateBefore.status !== 'running') {
         return;
       }
@@ -100,9 +102,9 @@ export function PomodoroEngine() {
         completedSession = stateBefore.tick(Date.now());
       } finally {
         if (completedSession && mayPersistFocus) {
-          const completedNotice = usePomodoroStore.getState().notice;
+          const completedNotice = usePomodoroSessionStore.getState().notice;
           if (completedNotice && completedNotice.kind === 'focus_complete') {
-            usePomodoroStore.setState({ notice: null });
+            usePomodoroSessionStore.setState({ notice: null });
           }
           suppressNoticeChime = false;
 
@@ -111,16 +113,14 @@ export function PomodoroEngine() {
               await createStudySession(completedSession);
               if (
                 completedNotice &&
-                usePomodoroStore.getState().notice === null
+                usePomodoroSessionStore.getState().notice === null
               ) {
-                usePomodoroStore.setState({ notice: completedNotice });
+                usePomodoroSessionStore.setState({ notice: completedNotice });
               }
-              await queryClient.invalidateQueries({
-                queryKey: libraryKeys.studyStatsRoot,
-              });
+              await invalidateStudySessionMutation(queryClient);
             } catch (error: unknown) {
               console.error('No se pudo guardar la sesión de estudio:', error);
-              usePomodoroStore.getState().setNotice({
+              usePomodoroSessionStore.getState().setNotice({
                 id: crypto.randomUUID(),
                 kind: 'error',
                 title: 'No se pudo guardar la sesión de estudio',
@@ -141,7 +141,7 @@ export function PomodoroEngine() {
       scheduleNextTick();
     };
 
-    const unsubscribe = usePomodoroStore.subscribe((state, prevState) => {
+    const unsubscribe = usePomodoroSessionStore.subscribe((state, prevState) => {
       if (
         state.status !== prevState.status ||
         state.phase !== prevState.phase ||
@@ -169,14 +169,14 @@ export function PomodoroEngine() {
     const handleVisibilityChange = () => {
       if (
         document.visibilityState === 'visible' &&
-        usePomodoroStore.getState().status === 'running'
+        usePomodoroSessionStore.getState().status === 'running'
       ) {
         runTick();
       }
     };
 
     const handleWindowFocus = () => {
-      if (usePomodoroStore.getState().status === 'running') {
+      if (usePomodoroSessionStore.getState().status === 'running') {
         runTick();
       }
     };
@@ -187,7 +187,7 @@ export function PomodoroEngine() {
     // Initial sync on mount
     syncDocumentTitle();
     triggerChimeIfNeeded();
-    if (usePomodoroStore.getState().status === 'running') {
+    if (usePomodoroSessionStore.getState().status === 'running') {
       runTick();
     }
 

@@ -371,29 +371,31 @@ describe('Zustand Persist Rehydration Hardening (SEC-21)', () => {
       g.localStorage = mockStorage as unknown as Storage;
       g.window = { localStorage: mockStorage as unknown as Storage };
 
-      const { usePomodoroStore } = await import('@/store/pomodoroStore');
-      const { useUiStore } = await import('@/store/uiStore');
-      await usePomodoroStore.persist.rehydrate();
-      await useUiStore.persist.rehydrate();
+      const { useNavigationStore } = await import('@/store/navigationStore');
+      const { usePomodoroSessionStore } = await import('@/store/pomodoroSessionStore');
+      const { usePreferencesStore } = await import('@/store/preferencesStore');
+      await usePreferencesStore.persist.rehydrate();
 
-      const pomo = usePomodoroStore.getState();
-      expect(pomo.focusMinutes).toBe(1);
-      expect(pomo.shortBreakMinutes).toBe(60);
-      expect(pomo.cyclesBeforeLongBreak).toBe(8);
+      const prefs = usePreferencesStore.getState();
+      const pomo = usePomodoroSessionStore.getState();
+      const nav = useNavigationStore.getState();
+
+      expect(prefs.focusMinutes).toBe(1);
+      expect(prefs.shortBreakMinutes).toBe(60);
+      expect(prefs.cyclesBeforeLongBreak).toBe(8);
       expect(pomo.status).toBe('idle');
       expect(typeof pomo.start).toBe('function');
 
-      const ui = useUiStore.getState();
-      expect(ui.coverSize).toBe(240);
-      expect(ui.viewMode).toBe('grid');
-      expect(ui.sortBy).toBe('created_desc');
-      expect(ui.theme).toBe('dark');
-      expect(ui.expandedShelfIds).toEqual({});
-      expect(ui.activeSection).toBe('all');
-      expect(typeof ui.setTheme).toBe('function');
+      expect(prefs.coverSize).toBe(240);
+      expect(prefs.viewMode).toBe('grid');
+      expect(prefs.sortBy).toBe('created_desc');
+      expect(prefs.theme).toBe('dark');
+      expect(prefs.expandedShelfIds).toEqual({});
+      expect(nav.activeSection).toBe('all');
+      expect(typeof prefs.setTheme).toBe('function');
 
-      ui.setCoverSize(Number.NaN);
-      expect(useUiStore.getState().coverSize).toBe(240);
+      prefs.setCoverSize(Number.NaN);
+      expect(usePreferencesStore.getState().coverSize).toBe(240);
     } finally {
       if (prevLocalStorageDesc) {
         Object.defineProperty(g, 'localStorage', prevLocalStorageDesc);

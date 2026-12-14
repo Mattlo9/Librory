@@ -1,8 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { libraryKeys } from '@/features/library/hooks/useLibraryData';
-import { useIndexingStore } from '@/store/indexingStore';
-import { useUiStore } from '@/store/uiStore';
+import { invalidateBookIndexed } from '@/query/invalidations';
+import { useNavigationStore } from '@/store/navigationStore';
 
 interface BookIndexingEngineProps {
   enabled: boolean;
@@ -16,24 +15,12 @@ const STARTUP_INDEX_DELAY_MS = 2500;
  */
 export function BookIndexingEngine({ enabled }: BookIndexingEngineProps) {
   const queryClient = useQueryClient();
-  const isReading = useUiStore((s) => s.readerTarget !== null);
+  const isReading = useNavigationStore((s) => s.readerTarget !== null);
 
   useEffect(() => {
-    const storeState = useIndexingStore.getState();
-    if (isReading) {
-      if (!storeState.pausedForReader) {
-        storeState.setProgressState({ pausedForReader: true });
-      }
-      return;
-    }
-
-    if (storeState.isRunning || storeState.queuedCount > 0) {
-      void import('@/services/bookIndexingService').then((mod) => {
-        mod.setReaderPaused(false);
-      });
-    } else if (storeState.pausedForReader) {
-      storeState.setProgressState({ pausedForReader: false });
-    }
+    void import('@/services/bookIndexingService').then((mod) => {
+      mod.setReaderPaused(isReading);
+    });
   }, [isReading]);
 
   useEffect(() => {
@@ -47,16 +34,7 @@ export function BookIndexingEngine({ enabled }: BookIndexingEngineProps) {
       if (disposed) return;
 
       unsubIndexed = mod.onItemIndexed((itemId) => {
-        void Promise.all([
-          queryClient.invalidateQueries({ queryKey: libraryKeys.bookIndexSummary }),
-          queryClient.invalidateQueries({
-            queryKey: libraryKeys.itemIndexStatus(itemId),
-          }),
-          queryClient.invalidateQueries({
-            queryKey: libraryKeys.bookContentSearchRoot,
-            refetchType: 'active',
-          }),
-        ]);
+        void invalidateBookIndexed(queryClient, itemId);
       });
 
       timer = window.setTimeout(() => {

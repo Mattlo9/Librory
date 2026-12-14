@@ -1,38 +1,18 @@
-import { formatLocalDateKey } from '@/lib/date';
-import { invokeDb } from '@/services/db';
-import {
-  ITEM_STATUSES,
-  ITEM_TYPES,
-  type ActivityBucket,
-  type ActivityRange,
-  type ActivityStatsSnapshot,
-  type ItemStatus,
-  type ItemType,
-  type LibraryItem,
-  type ReadingStatsSnapshot,
+import { invokeCommand } from '@/ipc/client';
+import { formatLocalDateKey, parseLocalDateKey } from '@/lib/date';
+import type {
+  ActivityBucket,
+  ActivityBucketCount,
+  ActivityRange,
+  ActivityStatsSnapshot,
+  ReadingStatsSnapshot,
 } from '@/types/domain';
 
-interface ShelfProgressRow {
-  id: string;
-  name: string;
-  totalCount: number;
-  finishedCount: number;
-}
-
-interface ReadingStatsRawPayload {
-  items: LibraryItem[];
-  top_shelves: ShelfProgressRow[];
-  highlight_count?: number;
-  highlight_created_at?: string[];
-}
-
-interface ActivityStatsRawPayload {
-  items: Array<{ status: ItemStatus; created_at: string; updated_at: string }>;
-  highlight_created_at: string[];
-  note_created_at: string[];
-}
-
 const MONTH_SHORT_FMT = new Intl.DateTimeFormat('es', { month: 'short' });
+const MONTH_FULL_FMT = new Intl.DateTimeFormat('es', {
+  month: 'long',
+  year: 'numeric',
+});
 const DAY_SHORT_FMT = new Intl.DateTimeFormat('es', {
   day: 'numeric',
   month: 'short',
@@ -47,297 +27,75 @@ const WEEKDAY_DAY_FMT = new Intl.DateTimeFormat('es', {
   day: 'numeric',
 });
 
-function formatMonthShortCap(date: Date): string {
-  const raw = MONTH_SHORT_FMT.format(date).replace(/\.$/, '');
-  return raw.charAt(0).toUpperCase() + raw.slice(1);
+function capitalizeFirst(raw: string): string {
+  const clean = raw.replace(/\.$/, '').trim();
+  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : clean;
 }
 
-function computePagesReadForItem(item: LibraryItem): number {
-  if (item.status === 'finished' && item.page_count > 0) {
-    return item.page_count;
-  }
-  if (item.page_count > 0) {
-    return Math.min(Math.max(0, item.current_page), item.page_count);
-  }
-  return Math.max(0, item.current_page);
-}
-
-/**
- * Aggregates library reading progress, status/type breakdown, and shelf completion.
- */
-export async function getReadingStats(): Promise<ReadingStatsSnapshot> {
-  const raw = await invokeDb<ReadingStatsRawPayload>('db_get_reading_stats_raw');
-  const { items, top_shelves: topShelves } = raw;
-  const totalHighlights =
-    typeof raw.highlight_count === 'number'
-      ? raw.highlight_count
-      : (raw.highlight_created_at?.length ?? 0);
-
-  const statusMap = new Map<ItemStatus, number>(
-    ITEM_STATUSES.map((status) => [status, 0]),
-  );
-  const typeMap = new Map<ItemType, number>(
-    ITEM_TYPES.map((type) => [type, 0]),
-  );
-
-  let totalPagesRead = 0;
-  let totalLibraryPages = 0;
-  let pdfCount = 0;
-  let epubCount = 0;
-  let activeProgressSum = 0;
-  let activeProgressCount = 0;
-
-  const inProgressPool: LibraryItem[] = [];
-  const finishedPool: LibraryItem[] = [];
-
-  for (const item of items) {
-    statusMap.set(item.status, (statusMap.get(item.status) ?? 0) + 1);
-    typeMap.set(item.type, (typeMap.get(item.type) ?? 0) + 1);
-
-    if (item.file_format === 'pdf') pdfCount += 1;
-    else if (item.file_format === 'epub') epubCount += 1;
-
-    totalPagesRead += computePagesReadForItem(item);
-    totalLibraryPages += Math.max(0, item.page_count);
-
-    if (item.status === 'reading' && item.page_count > 0) {
-      const pct = Math.min(
-        100,
-        Math.round((Math.max(0, item.current_page) / item.page_count) * 100),
-      );
-      activeProgressSum += pct;
-      activeProgressCount += 1;
-    }
-
-    if (
-      item.status === 'reading' ||
-      (item.status !== 'finished' && item.current_page > 0)
-    ) {
-      inProgressPool.push(item);
-    }
-
-    if (item.status === 'finished') {
-      finishedPool.push(item);
-    }
+function formatActivityBucketLabels(
+  key: string,
+  range: ActivityRange,
+): { label: string; fullLabel: string } {
+  if (range === '6m') {
+    const parsed = parseLocalDateKey(`${key}-01`);
+    if (!parsed) return { label: key, fullLabel: key };
+    return {
+      label: capitalizeFirst(MONTH_SHORT_FMT.format(parsed)),
+      fullLabel: capitalizeFirst(MONTH_FULL_FMT.format(parsed)),
+    };
   }
 
-  inProgressPool.sort((a, b) => {
-    const aTime = a.last_opened_at ?? a.updated_at;
-    const bTime = b.last_opened_at ?? b.updated_at;
-    return bTime.localeCompare(aTime);
-  });
-
-  finishedPool.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-
-  const totalItems = items.length;
-  const finishedCount = statusMap.get('finished') ?? 0;
-  const readingCount = statusMap.get('reading') ?? 0;
-  const toReadCount = statusMap.get('to_read') ?? 0;
-  const inboxCount = statusMap.get('inbox') ?? 0;
-  const referenceCount = statusMap.get('reference') ?? 0;
-
+  const parsed = parseLocalDateKey(key);
+  if (!parsed) return { label: key, fullLabel: key };
+  const label =
+    range === '7d'
+      ? capitalizeFirst(WEEKDAY_DAY_FMT.format(parsed))
+      : DAY_SHORT_FMT.format(parsed).replace(/\.$/, '');
   return {
-    totals: {
-      totalItems,
-      finishedCount,
-      readingCount,
-      toReadCount,
-      inboxCount,
-      referenceCount,
-      totalPagesRead,
-      totalLibraryPages,
-      completionRate:
-        totalItems > 0 ? Math.round((finishedCount / totalItems) * 100) : 0,
-      averageActiveProgress:
-        activeProgressCount > 0
-          ? Math.round(activeProgressSum / activeProgressCount)
-          : 0,
-      totalHighlights,
-      pdfCount,
-      epubCount,
-    },
-    byStatus: ITEM_STATUSES.map((status) => ({
-      status,
-      count: statusMap.get(status) ?? 0,
-    })),
-    byType: ITEM_TYPES.map((type) => ({
-      type,
-      count: typeMap.get(type) ?? 0,
-    })),
-    inProgressItems: inProgressPool.slice(0, 6),
-    recentlyFinished: finishedPool.slice(0, 6),
-    topShelves: topShelves.map((row) => ({
-      id: row.id,
-      name: row.name,
-      totalCount: Number(row.totalCount) || 0,
-      finishedCount: Number(row.finishedCount) || 0,
-    })),
+    label,
+    fullLabel: DAY_FULL_FMT.format(parsed).replace(/\.$/, ''),
   };
 }
 
-function parseIsoToLocalMonthKey(iso: string): string | null {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return null;
-  const year = parsed.getFullYear();
-  const month = String(parsed.getMonth() + 1).padStart(2, '0');
-  return `${year}-${month}`;
-}
-
-function parseIsoToLocalDateKey(iso: string): string | null {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return formatLocalDateKey(parsed);
-}
-
-function buildActivityBuckets(range: ActivityRange): ActivityBucket[] {
-  const now = new Date();
-  const today = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    12,
-    0,
-    0,
-    0,
-  );
-  const buckets: ActivityBucket[] = [];
-
-  if (range === '6m') {
-    for (let offset = 5; offset >= 0; offset -= 1) {
-      const date = new Date(
-        today.getFullYear(),
-        today.getMonth() - offset,
-        1,
-        12,
-        0,
-        0,
-        0,
-      );
-      const year = date.getFullYear();
-      const month = String(date.getMonth() + 1).padStart(2, '0');
-      const shortLabel = formatMonthShortCap(date);
-      buckets.push({
-        key: `${year}-${month}`,
-        label: shortLabel,
-        fullLabel: `${shortLabel} ${year}`,
-        addedCount: 0,
-        finishedCount: 0,
-        highlightsCount: 0,
-        notesCount: 0,
-      });
-    }
-    return buckets;
-  }
-
-  const dayCount = range === '7d' ? 7 : 30;
-  for (let offset = dayCount - 1; offset >= 0; offset -= 1) {
-    const date = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate() - offset,
-      12,
-      0,
-      0,
-      0,
-    );
-    const key = formatLocalDateKey(date);
-    const label =
-      range === '7d'
-        ? WEEKDAY_DAY_FMT.format(date).replace(/\.$/, '')
-        : DAY_SHORT_FMT.format(date).replace(/\.$/, '');
-    const fullLabel = DAY_FULL_FMT.format(date).replace(/\.$/, '');
-    buckets.push({
-      key,
+export function decorateActivityBuckets(
+  buckets: ActivityBucketCount[],
+  range: ActivityRange,
+): ActivityBucket[] {
+  return buckets.map((b) => {
+    const { label, fullLabel } = formatActivityBucketLabels(b.key, range);
+    return {
+      key: b.key,
       label,
       fullLabel,
-      addedCount: 0,
-      finishedCount: 0,
-      highlightsCount: 0,
-      notesCount: 0,
-    });
-  }
-
-  return buckets;
-}
-
-function computeActivitySinceIso(range: ActivityRange): string {
-  const now = new Date();
-  const marginDays = range === '7d' ? 9 : range === '30d' ? 32 : 195;
-  const since = new Date(now.getTime() - marginDays * 24 * 60 * 60 * 1000);
-  return since.toISOString();
+      addedCount: b.addedCount,
+      finishedCount: b.finishedCount,
+      highlightsCount: b.highlightsCount,
+      notesCount: b.notesCount,
+    };
+  });
 }
 
 /**
- * Aggregates added items, finished items, highlights, and Markdown notes across 6m, 30d, or 7d.
+ * Fetches reading KPIs and breakdowns aggregated inside SQLite.
+ */
+export async function getReadingStats(): Promise<ReadingStatsSnapshot> {
+  return invokeCommand('db_get_reading_stats');
+}
+
+/**
+ * Fetches activity buckets aggregated inside SQLite and formats localized bucket labels in TS.
  */
 export async function getActivityStats(
   range: ActivityRange,
+  localDate = formatLocalDateKey(new Date()),
 ): Promise<ActivityStatsSnapshot> {
-  const sinceIso = computeActivitySinceIso(range);
-  const {
-    items: itemRows,
-    highlight_created_at: highlightDates,
-    note_created_at: noteDates,
-  } = await invokeDb<ActivityStatsRawPayload>('db_get_activity_stats_raw', {
-    sinceIso,
-  });
-
-  const buckets = buildActivityBuckets(range);
-  const bucketMap = new Map(buckets.map((bucket) => [bucket.key, bucket]));
-  const toKey =
-    range === '6m' ? parseIsoToLocalMonthKey : parseIsoToLocalDateKey;
-
-  for (const item of itemRows) {
-    const addedKey = toKey(item.created_at);
-    if (addedKey) {
-      const bucket = bucketMap.get(addedKey);
-      if (bucket) bucket.addedCount += 1;
-    }
-    if (item.status === 'finished') {
-      const finishedKey = toKey(item.updated_at);
-      if (finishedKey) {
-        const bucket = bucketMap.get(finishedKey);
-        if (bucket) bucket.finishedCount += 1;
-      }
-    }
-  }
-
-  for (const createdAt of highlightDates) {
-    const key = toKey(createdAt);
-    if (key) {
-      const bucket = bucketMap.get(key);
-      if (bucket) bucket.highlightsCount += 1;
-    }
-  }
-
-  for (const createdAt of noteDates) {
-    const key = toKey(createdAt);
-    if (key) {
-      const bucket = bucketMap.get(key);
-      if (bucket) bucket.notesCount += 1;
-    }
-  }
-
-  let added = 0;
-  let finished = 0;
-  let highlights = 0;
-  let notes = 0;
-  for (const bucket of buckets) {
-    added += bucket.addedCount;
-    finished += bucket.finishedCount;
-    highlights += bucket.highlightsCount;
-    notes += bucket.notesCount;
-  }
-
-  return {
+  const payload = await invokeCommand('db_get_activity_stats', {
     range,
-    buckets,
-    totals: {
-      added,
-      finished,
-      highlights,
-      notes,
-      total: added + finished + highlights + notes,
-    },
+    localDate,
+  });
+  return {
+    range: payload.range,
+    buckets: decorateActivityBuckets(payload.buckets, payload.range),
+    totals: payload.totals,
   };
 }

@@ -5,10 +5,14 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import { libraryKeys } from '@/features/library/hooks/useLibraryData';
+import { isTauriRuntime } from '@/ipc/client';
 import { formatLocalDateKey } from '@/lib/date';
 import { sanitizeFtsQuery } from '@/lib/text';
-import { isTauriRuntime } from '@/services/db';
+import {
+  invalidateFlashcardMutation,
+  invalidateFlashcardReview,
+} from '@/query/invalidations';
+import { FTS_GC_TIME, queryKeys } from '@/query/keys';
 import {
   bulkCreateFlashcardsFromHighlights,
   createFlashcard,
@@ -32,28 +36,10 @@ import type {
 
 const EMPTY_STRING_ARRAY: string[] = [];
 
-function invalidateFlashcardQueries(
-  queryClient: ReturnType<typeof useQueryClient>,
-): Promise<void[]> {
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: libraryKeys.flashcardsRoot }),
-    queryClient.invalidateQueries({ queryKey: libraryKeys.dueFlashcardsRoot }),
-    queryClient.invalidateQueries({ queryKey: libraryKeys.flashcardStatsRoot }),
-    queryClient.invalidateQueries({
-      queryKey: libraryKeys.flashcardHighlightIds,
-    }),
-    queryClient.invalidateQueries({
-      queryKey: libraryKeys.searchFlashcardsFtsRoot,
-      refetchType: 'active',
-    }),
-    queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
-  ]);
-}
-
 export function useFlashcardsList(enabled = true) {
   const tauriActive = isTauriRuntime();
   return useQuery({
-    queryKey: libraryKeys.flashcards,
+    queryKey: queryKeys.flashcards,
     queryFn: listFlashcardsWithItems,
     enabled: tauriActive && enabled,
   });
@@ -66,7 +52,7 @@ export function useDueFlashcards(
 ) {
   const tauriActive = isTauriRuntime();
   return useQuery({
-    queryKey: libraryKeys.dueFlashcards(localDate, itemId),
+    queryKey: queryKeys.dueFlashcards(localDate, itemId),
     queryFn: () => listDueFlashcards(localDate, itemId, 200),
     enabled: tauriActive && enabled,
   });
@@ -75,7 +61,7 @@ export function useDueFlashcards(
 export function useFlashcardStats(localDate: string, enabled = true) {
   const tauriActive = isTauriRuntime();
   return useQuery({
-    queryKey: libraryKeys.flashcardStats(localDate),
+    queryKey: queryKeys.flashcardStats(localDate),
     queryFn: () => getFlashcardStats(localDate),
     enabled: tauriActive && enabled,
   });
@@ -84,7 +70,7 @@ export function useFlashcardStats(localDate: string, enabled = true) {
 export function useFlashcardHighlightIds(enabled = true) {
   const tauriActive = isTauriRuntime();
   const query = useQuery({
-    queryKey: libraryKeys.flashcardHighlightIds,
+    queryKey: queryKeys.flashcardHighlightIds,
     queryFn: listFlashcardHighlightIds,
     enabled: tauriActive && enabled,
   });
@@ -112,7 +98,7 @@ export function useSearchFlashcardsFts(
   const limit = options?.limit ?? 50;
 
   return useQuery({
-    queryKey: libraryKeys.searchFlashcardsFts(
+    queryKey: queryKeys.searchFlashcardsFts(
       normalized,
       itemId,
       cardType,
@@ -130,6 +116,7 @@ export function useSearchFlashcardsFts(
       }),
     enabled: tauriActive && enabled && normalized.length > 0,
     placeholderData: keepPreviousData,
+    gcTime: FTS_GC_TIME,
   });
 }
 
@@ -138,7 +125,7 @@ export function useCreateFlashcard() {
   return useMutation({
     mutationFn: (input: CreateFlashcardInput) => createFlashcard(input),
     onSuccess: () => {
-      void invalidateFlashcardQueries(queryClient);
+      void invalidateFlashcardMutation(queryClient);
     },
   });
 }
@@ -152,7 +139,7 @@ export function useBulkCreateFlashcardsFromHighlights() {
       },
     ) => bulkCreateFlashcardsFromHighlights(input),
     onSuccess: () => {
-      void invalidateFlashcardQueries(queryClient);
+      void invalidateFlashcardMutation(queryClient);
     },
   });
 }
@@ -163,7 +150,7 @@ export function useUpdateFlashcard() {
     mutationFn: ({ id, patch }: { id: string; patch: UpdateFlashcardInput }) =>
       updateFlashcard(id, patch),
     onSuccess: () => {
-      void invalidateFlashcardQueries(queryClient);
+      void invalidateFlashcardMutation(queryClient);
     },
   });
 }
@@ -179,7 +166,7 @@ export function useResetFlashcardProgress() {
       localDate?: string;
     }) => resetFlashcardProgress(id, localDate),
     onSuccess: () => {
-      void invalidateFlashcardQueries(queryClient);
+      void invalidateFlashcardMutation(queryClient);
     },
   });
 }
@@ -189,7 +176,7 @@ export function useDeleteFlashcard() {
   return useMutation({
     mutationFn: (id: string) => deleteFlashcard(id),
     onSuccess: () => {
-      void invalidateFlashcardQueries(queryClient);
+      void invalidateFlashcardMutation(queryClient);
     },
   });
 }
@@ -199,7 +186,7 @@ export function useReviewFlashcard() {
   return useMutation({
     mutationFn: (input: ReviewFlashcardInput) => reviewFlashcard(input),
     onSuccess: () => {
-      void invalidateFlashcardQueries(queryClient);
+      void invalidateFlashcardReview(queryClient);
     },
   });
 }

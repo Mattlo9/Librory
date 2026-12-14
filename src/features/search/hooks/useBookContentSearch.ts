@@ -1,13 +1,13 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { libraryKeys } from '@/features/library/hooks/useLibraryData';
+import { isTauriRuntime } from '@/ipc/client';
 import { sanitizeFtsQuery } from '@/lib/text';
+import { FTS_GC_TIME, queryKeys } from '@/query/keys';
 import {
   getBookIndexSummary,
   getItemIndexStatus,
   searchBookContentFts,
 } from '@/services/bookContentRepository';
 import { listItems } from '@/services/bookRepository';
-import { isTauriRuntime } from '@/services/db';
 import type { BookContentSearchFilter } from '@/types/domain';
 
 export function useBookContentSearch(
@@ -23,19 +23,20 @@ export function useBookContentSearch(
   const offsetKey = filter.offset ?? 0;
 
   return useQuery({
-    queryKey: libraryKeys.bookContentSearch(
+    queryKey: queryKeys.bookContentSearch(
       `${normalizedQuery}|${itemIdKey}|${formatKey}|${typeKey}|${limitKey}|${offsetKey}`,
     ),
     queryFn: () => searchBookContentFts(filter),
     enabled: tauriActive && enabled && normalizedQuery.length > 0,
     placeholderData: keepPreviousData,
+    gcTime: FTS_GC_TIME,
   });
 }
 
 export function useBookIndexSummary(enabled = true) {
   const tauriActive = isTauriRuntime();
   return useQuery({
-    queryKey: libraryKeys.bookIndexSummary,
+    queryKey: queryKeys.bookIndexSummary,
     queryFn: getBookIndexSummary,
     enabled: tauriActive && enabled,
   });
@@ -44,7 +45,7 @@ export function useBookIndexSummary(enabled = true) {
 export function useItemIndexStatus(itemId: string | null) {
   const tauriActive = isTauriRuntime();
   return useQuery({
-    queryKey: libraryKeys.itemIndexStatus(itemId ?? ''),
+    queryKey: queryKeys.itemIndexStatus(itemId ?? ''),
     queryFn: () =>
       itemId ? getItemIndexStatus(itemId) : Promise.resolve(null),
     enabled: Boolean(tauriActive && itemId),
@@ -54,7 +55,7 @@ export function useItemIndexStatus(itemId: string | null) {
 export function useSearchBookOptions(enabled = true) {
   const tauriActive = isTauriRuntime();
   return useQuery({
-    queryKey: libraryKeys.searchBookOptions,
+    queryKey: queryKeys.searchBookOptions,
     queryFn: () => listItems({ sortBy: 'title_asc' }),
     enabled: tauriActive && enabled,
   });

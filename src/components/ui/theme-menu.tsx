@@ -9,7 +9,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useUiStore } from '@/store/uiStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import type { ThemePreference } from '@/types/domain';
 
 interface ThemeMenuProps {
@@ -45,12 +45,12 @@ export const ThemeMenu = memo(function ThemeMenu({
   align = 'end',
   className,
 }: ThemeMenuProps) {
-  const rawTheme = useUiStore((s) => s.theme);
+  const rawTheme = usePreferencesStore((s) => s.theme);
   const theme: ThemePreference =
     rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'system'
       ? rawTheme
       : 'dark';
-  const setTheme = useUiStore((s) => s.setTheme);
+  const setTheme = usePreferencesStore((s) => s.setTheme);
 
   const ActiveIcon =
     theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;

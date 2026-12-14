@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { isSafeStoredCoverPath } from '@/lib/validation';
-import { isTauriRuntime } from '@/services/db';
+import { isTauriRuntime } from '@/ipc/client';
 import { buildAssetUrlSync, getAppDataDir } from '@/services/fileService';
 
 let cachedAppDataDir: string | null = null;

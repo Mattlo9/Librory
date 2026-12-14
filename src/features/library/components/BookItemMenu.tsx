@@ -21,7 +21,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { isItemReadableLocally } from '@/lib/highlights';
+import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS } from '@/lib/text';
 import { isSafeStoredBookPath } from '@/lib/validation';
 import { cn } from '@/lib/utils';

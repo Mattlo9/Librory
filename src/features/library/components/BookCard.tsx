@@ -6,7 +6,7 @@ import {
   type BookItemActions,
 } from '@/features/library/components/BookItemMenu';
 import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
-import { isItemReadableLocally } from '@/lib/highlights';
+import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
 import type { CoverFitMode, LibraryItemWithRelations } from '@/types/domain';
 

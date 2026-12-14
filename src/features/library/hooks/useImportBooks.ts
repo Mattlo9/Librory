@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { libraryKeys } from '@/features/library/hooks/useLibraryData';
+import { invalidateBookImport } from '@/query/invalidations';
 import {
   pickImportableFiles,
   subscribeToFileDrops,
@@ -57,31 +57,7 @@ export function useImportBooks(enabled: boolean) {
             })),
             { resetNotice: true },
           );
-          void Promise.all([
-            queryClient.invalidateQueries({ queryKey: libraryKeys.itemsRoot }),
-            queryClient.invalidateQueries({ queryKey: libraryKeys.navCounts }),
-            queryClient.invalidateQueries({
-              queryKey: libraryKeys.typeCountsRoot,
-            }),
-            queryClient.invalidateQueries({
-              queryKey: libraryKeys.statusCountsRoot,
-            }),
-            queryClient.invalidateQueries({ queryKey: libraryKeys.stats }),
-            queryClient.invalidateQueries({
-              queryKey: libraryKeys.activityStatsRoot,
-            }),
-            queryClient.invalidateQueries({
-              queryKey: libraryKeys.pomodoroBookOptions,
-            }),
-            queryClient.invalidateQueries({ queryKey: libraryKeys.shelves }),
-            queryClient.invalidateQueries({ queryKey: libraryKeys.hasSample }),
-            queryClient.invalidateQueries({
-              queryKey: libraryKeys.bookIndexSummary,
-            }),
-            queryClient.invalidateQueries({
-              queryKey: libraryKeys.searchBookOptions,
-            }),
-          ]);
+          void invalidateBookImport(queryClient);
         }
       } finally {
         isRunningRef.current = false;

@@ -9,7 +9,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatClock } from '@/features/pomodoro/lib/formatTime';
 import { cn } from '@/lib/utils';
-import { usePomodoroStore } from '@/store/pomodoroStore';
+import { usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
 
 const LazyPomodoroPopoverBody = lazy(() =>
   import('@/features/pomodoro/components/PomodoroPopoverBody').then((m) => ({
@@ -41,9 +41,9 @@ export const PomodoroWidget = memo(function PomodoroWidget({
   const [cancelEditSignal, setCancelEditSignal] = useState(0);
   const isEditingTimeRef = useRef(false);
 
-  const status = usePomodoroStore((s) => s.status);
-  const phase = usePomodoroStore((s) => s.phase);
-  const remainingSeconds = usePomodoroStore((s) => s.remainingSeconds);
+  const status = usePomodoroSessionStore((s) => s.status);
+  const phase = usePomodoroSessionStore((s) => s.phase);
+  const remainingSeconds = usePomodoroSessionStore((s) => s.remainingSeconds);
 
   const handleClose = useCallback(() => {
     setOpen(false);
@@ -62,7 +62,9 @@ export const PomodoroWidget = memo(function PomodoroWidget({
         : 'Descanso largo';
 
   const effectiveBook =
-    status === 'idle' ? null : usePomodoroStore.getState().getEffectiveBook();
+    status === 'idle'
+      ? null
+      : usePomodoroSessionStore.getState().getEffectiveBook();
   const triggerTitle =
     status === 'idle'
       ? 'Abrir temporizador Pomodoro'

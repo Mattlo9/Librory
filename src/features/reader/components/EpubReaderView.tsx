@@ -45,11 +45,13 @@ import { ThemeMenu } from '@/components/ui/theme-menu';
 import { PomodoroWidget } from '@/features/pomodoro/components/PomodoroWidget';
 import {
   useCreateHighlight,
-  useItemDetail,
   useItemHighlights,
+} from '@/features/highlights/hooks/useHighlights';
+import {
   useOpenBookExternally,
   useSaveReadingProgress,
-} from '@/features/library/hooks/useLibraryData';
+} from '@/features/library/hooks/useLibraryMutations';
+import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import { useItemNotesCount } from '@/features/notes/hooks/useNotes';
 import {
   createHighlightDraftId,
@@ -73,7 +75,8 @@ import {
 } from '@/services/epubReaderService';
 import { extractSearchTokens } from '@/features/search/lib/snippet';
 import { openExternalUrl } from '@/services/fileService';
-import { useUiStore } from '@/store/uiStore';
+import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
+import { useNavigationStore } from '@/store/navigationStore';
 import {
   HIGHLIGHT_COLORS,
   type HighlightColor,
@@ -781,19 +784,8 @@ export function EpubReaderView({
   // Atajos del lector EPUB.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (useUiStore.getState().commandPaletteOpen) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
-        return;
-      }
-
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+      if (useNavigationStore.getState().commandPaletteOpen) return;
+      if (hasOpenModalDialog() || isEditableTarget(event.target)) {
         return;
       }
 

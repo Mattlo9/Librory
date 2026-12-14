@@ -127,6 +127,7 @@ export interface LibraryItem {
   current_page: number;
   is_favorite: number;
   notes: string;
+  finished_at: string | null;
   last_opened_at: string | null;
   created_at: string;
   updated_at: string;
@@ -434,6 +435,25 @@ export interface NoteWithItem extends Note {
   item_author: string | null;
 }
 
+export interface NoteMetaWithItem {
+  id: string;
+  title: string;
+  snippet: string;
+  folder: string;
+  item_id: string | null;
+  is_pinned: 0 | 1;
+  created_at: string;
+  updated_at: string;
+  tags: string[];
+  item_title: string | null;
+  item_author: string | null;
+}
+
+export interface NoteBacklink {
+  id: string;
+  title: string;
+}
+
 export interface CreateNoteInput {
   title: string;
   content?: string;
@@ -516,6 +536,7 @@ export interface FlashcardWithItem extends Flashcard {
   item_author: string | null;
   item_file_format: FileFormat | null;
   item_file_path: string | null;
+  rating_preview_days: [number, number, number, number];
 }
 
 export interface CreateFlashcardInput {
@@ -645,4 +666,72 @@ export interface BookContentSearchFilter {
   itemType?: ItemType | 'all';
   limit?: number;
   offset?: number;
+}
+
+export interface NavigationCounts {
+  inbox: number;
+  all: number;
+  favorites: number;
+  recent: number;
+  highlights: number;
+  notes: number;
+  due_flashcards: number;
+}
+
+export interface GcReport {
+  scannedFiles: number;
+  removedFiles: number;
+  freedBytes: number;
+  failedFiles: number;
+}
+
+export interface RustImportReport {
+  status: 'imported' | 'duplicate';
+  itemId: string;
+  filePath: string;
+  fileFormat: FileFormat;
+  fileSize: number;
+  fileHash: string;
+  originalFilename: string;
+}
+
+export interface VaultExportResult {
+  exportedCount: number;
+  rootDir: string;
+}
+
+export interface ActivityBucketCount {
+  key: string;
+  addedCount: number;
+  finishedCount: number;
+  highlightsCount: number;
+  notesCount: number;
+}
+
+export interface ActivityStatsSqlPayload {
+  range: ActivityRange;
+  buckets: ActivityBucketCount[];
+  totals: ActivityStatsSnapshot['totals'];
+}
+
+export type StudyOverviewSqlPayload = Omit<StudyOverviewStats, 'rangeStartDate'>;
+
+export interface StudyEvolutionBucketRaw {
+  key: string;
+  focusSeconds: number;
+  cumulativeSeconds: number;
+  sessions: number;
+  isCurrentPeriod: boolean;
+}
+
+export interface StudyEvolutionSqlPayload {
+  granularity: StudyEvolutionGranularity;
+  summaries: StudyEvolutionStats['summaries'];
+  buckets: StudyEvolutionBucketRaw[];
+  periodTotalSeconds: number;
+  periodSessions: number;
+  averageBucketSeconds: number;
+  averageActiveBucketSeconds: number;
+  bestBucket: StudyEvolutionBucketRaw | null;
+  bookBreakdown: StudyEvolutionStats['bookBreakdown'];
 }

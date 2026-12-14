@@ -5,10 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App } from '@/App';
 import { AppErrorBoundary } from '@/components/ui/error-boundary';
 import { applyThemeToDocument } from '@/hooks/useTheme';
-import { useUiStore } from '@/store/uiStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import '@/styles/globals.css';
 
-applyThemeToDocument(useUiStore.getState().theme);
+applyThemeToDocument(usePreferencesStore.getState().theme);
 
 const queryClient = new QueryClient({
   defaultOptions: {

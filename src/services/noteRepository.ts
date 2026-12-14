@@ -1,8 +1,10 @@
+import { invokeCommand } from '@/ipc/client';
 import { sanitizeFtsQuery } from '@/lib/text';
 import { sanitizeNoteFolder } from '@/lib/validation';
-import { invokeDb } from '@/services/db';
 import type {
   CreateNoteInput,
+  NoteBacklink,
+  NoteMetaWithItem,
   NoteWithItem,
   UpdateNoteInput,
 } from '@/types/domain';
@@ -31,20 +33,32 @@ export function normalizeNoteTags(tags: string[]): string[] {
   return normalized;
 }
 
+export async function listNotesMeta(): Promise<NoteMetaWithItem[]> {
+  return invokeCommand('db_list_notes_meta');
+}
+
 export async function listNotesWithItems(): Promise<NoteWithItem[]> {
-  return invokeDb<NoteWithItem[]>('db_list_notes_with_items');
+  return invokeCommand('db_list_notes_with_items');
 }
 
 export async function countNotesByItem(itemId: string): Promise<number> {
-  return invokeDb<number>('db_count_notes_by_item', { itemId });
+  return invokeCommand('db_count_notes_by_item', { itemId });
 }
 
 export async function listNotesByItem(itemId: string): Promise<NoteWithItem[]> {
-  return invokeDb<NoteWithItem[]>('db_list_notes_by_item', { itemId });
+  return invokeCommand('db_list_notes_by_item', { itemId });
 }
 
 export async function getNoteById(id: string): Promise<NoteWithItem | null> {
-  return invokeDb<NoteWithItem | null>('db_get_note_by_id', { id });
+  return invokeCommand('db_get_note_by_id', { id });
+}
+
+export async function listNoteBacklinks(
+  excludeId: string,
+  title: string,
+): Promise<NoteBacklink[]> {
+  if (!title.trim()) return [];
+  return invokeCommand('db_list_note_backlinks', { excludeId, title });
 }
 
 export interface SearchNotesFtsOptions {
@@ -57,7 +71,7 @@ export interface SearchNotesFtsOptions {
 export async function searchNotesFts(
   query: string,
   limitOrOptions: number | SearchNotesFtsOptions = 50,
-): Promise<NoteWithItem[]> {
+): Promise<NoteMetaWithItem[]> {
   if (!sanitizeFtsQuery(query)) {
     return [];
   }
@@ -81,7 +95,7 @@ export async function searchNotesFts(
       ? opts.itemId
       : null;
 
-  return invokeDb<NoteWithItem[]>('db_search_notes_fts', {
+  return invokeCommand('db_search_notes_fts', {
     query,
     folder,
     itemId,
@@ -91,7 +105,7 @@ export async function searchNotesFts(
 }
 
 export async function createNote(input: CreateNoteInput): Promise<NoteWithItem> {
-  return invokeDb<NoteWithItem>('db_create_note', {
+  return invokeCommand('db_create_note', {
     input: {
       ...input,
       folder: input.folder !== undefined ? sanitizeNoteFolder(input.folder) : '',
@@ -104,7 +118,7 @@ export async function updateNote(
   id: string,
   patch: UpdateNoteInput,
 ): Promise<NoteWithItem | null> {
-  return invokeDb<NoteWithItem | null>('db_update_note', {
+  return invokeCommand('db_update_note', {
     id,
     patch: {
       ...patch,
@@ -115,5 +129,5 @@ export async function updateNote(
 }
 
 export async function deleteNote(id: string): Promise<void> {
-  await invokeDb<void>('db_delete_note', { id });
+  await invokeCommand('db_delete_note', { id });
 }

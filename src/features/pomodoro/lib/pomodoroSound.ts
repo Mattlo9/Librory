@@ -1,5 +1,8 @@
+const RESUME_TIMEOUT_MS = 400;
+
 let sharedAudioContext: AudioContext | null = null;
 let suspendTimerId: number | null = null;
+let chimeGeneration = 0;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -14,14 +17,42 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioContext;
 }
 
+async function resumeWithTimeout(ctx: AudioContext): Promise<boolean> {
+  if (ctx.state === 'running') {
+    return true;
+  }
+  if (ctx.state !== 'suspended') {
+    return false;
+  }
+
+  let timeoutId: number | null = null;
+  try {
+    await Promise.race([
+      ctx.resume(),
+      new Promise<void>((resolve) => {
+        timeoutId = window.setTimeout(resolve, RESUME_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId);
+    }
+  }
+
+  return (ctx.state as AudioContextState) === 'running';
+}
+
 function scheduleBellNote(
   ctx: AudioContext,
+  baseTime: number,
   frequency: number,
   startOffsetSec: number,
   durationSec: number,
   peakGain = 0.12,
 ): number {
-  const startTime = ctx.currentTime + startOffsetSec;
+  const startTime = baseTime + startOffsetSec;
   const stopOffsetSec = startOffsetSec + durationSec + 0.05;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
@@ -46,14 +77,13 @@ function scheduleBellNote(
   };
 
   osc.start(startTime);
-  osc.stop(ctx.currentTime + stopOffsetSec);
+  osc.stop(baseTime + stopOffsetSec);
   return stopOffsetSec;
 }
 
 /**
  * Plays a gentle synthesized bell chime using Web Audio API without external audio assets.
- * Awaits AudioContext resume before scheduling notes, disconnects nodes on completion,
- * and suspends the context ~1.5s after the last note so the OS audio thread idles cleanly.
+ * Uses a generation guard and resume timeout so rapid chimes never overlap or get suspended mid-play.
  */
 export async function playPomodoroChime(
   kind: 'focus_complete' | 'break_complete',
@@ -62,29 +92,33 @@ export async function playPomodoroChime(
     const ctx = getAudioContext();
     if (!ctx) return;
 
+    const generation = ++chimeGeneration;
     if (suspendTimerId !== null) {
       window.clearTimeout(suspendTimerId);
       suspendTimerId = null;
     }
 
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
+    const ready = await resumeWithTimeout(ctx);
+    if (!ready || generation !== chimeGeneration) {
+      return;
     }
 
+    const baseTime = ctx.currentTime;
     let lastEndOffsetSec: number;
     if (kind === 'focus_complete') {
       // Soft ascending C5 - E5 - G5 chime
-      scheduleBellNote(ctx, 523.25, 0, 0.55, 0.11);
-      scheduleBellNote(ctx, 659.25, 0.16, 0.65, 0.12);
-      lastEndOffsetSec = scheduleBellNote(ctx, 783.99, 0.32, 0.9, 0.12);
+      scheduleBellNote(ctx, baseTime, 523.25, 0, 0.55, 0.11);
+      scheduleBellNote(ctx, baseTime, 659.25, 0.16, 0.65, 0.12);
+      lastEndOffsetSec = scheduleBellNote(ctx, baseTime, 783.99, 0.32, 0.9, 0.12);
     } else {
       // Soft descending E5 - C5 chime
-      scheduleBellNote(ctx, 659.25, 0, 0.5, 0.1);
-      lastEndOffsetSec = scheduleBellNote(ctx, 523.25, 0.18, 0.75, 0.11);
+      scheduleBellNote(ctx, baseTime, 659.25, 0, 0.5, 0.1);
+      lastEndOffsetSec = scheduleBellNote(ctx, baseTime, 523.25, 0.18, 0.75, 0.11);
     }
 
     const suspendDelayMs = Math.ceil((lastEndOffsetSec + 1.5) * 1000);
     suspendTimerId = window.setTimeout(() => {
+      if (generation !== chimeGeneration) return;
       suspendTimerId = null;
       if (sharedAudioContext && sharedAudioContext.state === 'running') {
         void sharedAudioContext.suspend().catch(() => {});
@@ -93,4 +127,13 @@ export async function playPomodoroChime(
   } catch {
     // Ignore audio context errors when autoplay or audio hardware is restricted.
   }
+}
+
+export function __resetPomodoroSoundForTest(): void {
+  chimeGeneration += 1;
+  if (suspendTimerId !== null && typeof window !== 'undefined') {
+    window.clearTimeout(suspendTimerId);
+  }
+  suspendTimerId = null;
+  sharedAudioContext = null;
 }

@@ -31,7 +31,7 @@ import {
   useCreateHighlight,
   useDeleteHighlight,
   useUpdateHighlight,
-} from '@/features/library/hooks/useLibraryData';
+} from '@/features/highlights/hooks/useHighlights';
 import {
   formatHighlightAsMarkdown,
   HIGHLIGHT_BORDER_CLASS,

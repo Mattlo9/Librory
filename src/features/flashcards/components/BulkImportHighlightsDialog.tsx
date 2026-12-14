@@ -15,7 +15,7 @@ import {
   useBulkCreateFlashcardsFromHighlights,
   useFlashcardHighlightIds,
 } from '@/features/flashcards/hooks/useFlashcards';
-import { useHighlightsList } from '@/features/library/hooks/useLibraryData';
+import { useHighlightsList } from '@/features/highlights/hooks/useHighlights';
 import { HIGHLIGHT_BORDER_CLASS } from '@/lib/highlights';
 import { cn } from '@/lib/utils';
 import type { FlashcardType } from '@/types/domain';

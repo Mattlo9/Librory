@@ -1,40 +1,16 @@
 import { useEffect, useRef } from 'react';
-import { useUiStore } from '@/store/uiStore';
-import type { NavigationSection } from '@/types/domain';
-
-const ALT_NAV_SHORTCUTS: Record<string, NavigationSection> = {
-  '1': 'inbox',
-  '2': 'all',
-  '3': 'recent',
-  '4': 'highlights',
-  '5': 'favorites',
-  '6': 'stats',
-  '7': 'notes',
-  '8': 'review',
-  '9': 'search',
-};
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
-  );
-}
-
-export function hasOpenModalDialog(): boolean {
-  if (typeof document === 'undefined') return false;
-  return Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
-}
+import { ALT_SHORTCUT_TO_SECTION, isSecondarySection } from '@/app/sections';
+import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
+import { useNavigationStore } from '@/store/navigationStore';
+import { useSelectionStore } from '@/store/selectionStore';
 
 /**
- * Registers global desktop keyboard shortcuts once without subscribing to UI store state.
+ * Registers global desktop keyboard shortcuts once without subscribing to store state.
  * - Ctrl/Cmd+K: toggle command palette
+ * - Ctrl/Cmd+Shift+F: open full-text book content search
  * - Ctrl/Cmd+I: open native file import picker
- * - Alt+1..4: jump to Inbox, All Books, Recent, Highlights
+ * - Ctrl/Cmd+A: select all visible library items
+ * - Alt+1..9: jump to built-in sections
  */
 export function useGlobalShortcuts(
   enabled: boolean,
@@ -66,15 +42,16 @@ export function useGlobalShortcuts(
         if (modalOpen) {
           return;
         }
-        const state = useUiStore.getState();
+        const navState = useNavigationStore.getState();
+        const selState = useSelectionStore.getState();
         if (
-          state.readerTarget === null &&
-          state.selectedItemId === null &&
-          !state.commandPaletteOpen &&
-          (state.selectedItemIds.length > 0 || state.selectionMode)
+          navState.readerTarget === null &&
+          navState.selectedItemId === null &&
+          !navState.commandPaletteOpen &&
+          (selState.selectedItemIds.length > 0 || selState.selectionMode)
         ) {
           event.preventDefault();
-          state.clearSelection();
+          selState.clearSelection();
         }
         return;
       }
@@ -84,7 +61,8 @@ export function useGlobalShortcuts(
         (event.ctrlKey || event.metaKey) &&
         !event.altKey
       ) {
-        const { commandPaletteOpen, setCommandPaletteOpen } = useUiStore.getState();
+        const { commandPaletteOpen, setCommandPaletteOpen } =
+          useNavigationStore.getState();
         if (!commandPaletteOpen && modalOpen) {
           return;
         }
@@ -102,18 +80,14 @@ export function useGlobalShortcuts(
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
         !event.altKey &&
-        !isEditableElement(event.target)
+        !isEditableTarget(event.target)
       ) {
-        const state = useUiStore.getState();
+        const navState = useNavigationStore.getState();
         if (
-          state.readerTarget === null &&
-          state.selectedItemId === null &&
-          !state.commandPaletteOpen &&
-          state.activeSection !== 'highlights' &&
-          state.activeSection !== 'review' &&
-          state.activeSection !== 'search' &&
-          state.activeSection !== 'notes' &&
-          state.activeSection !== 'stats' &&
+          navState.readerTarget === null &&
+          navState.selectedItemId === null &&
+          !navState.commandPaletteOpen &&
+          !isSecondarySection(navState.activeSection) &&
           selectAllHandlerRef.current
         ) {
           event.preventDefault();
@@ -128,11 +102,11 @@ export function useGlobalShortcuts(
         event.shiftKey &&
         !event.altKey
       ) {
-        if (useUiStore.getState().readerTarget !== null) {
+        if (useNavigationStore.getState().readerTarget !== null) {
           return;
         }
         event.preventDefault();
-        useUiStore.getState().openContentSearch();
+        useNavigationStore.getState().openContentSearch();
         return;
       }
 
@@ -141,9 +115,9 @@ export function useGlobalShortcuts(
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
         !event.altKey &&
-        !isEditableElement(event.target)
+        !isEditableTarget(event.target)
       ) {
-        if (useUiStore.getState().readerTarget !== null) {
+        if (useNavigationStore.getState().readerTarget !== null) {
           return;
         }
         event.preventDefault();
@@ -156,12 +130,12 @@ export function useGlobalShortcuts(
         !event.ctrlKey &&
         !event.metaKey &&
         !event.shiftKey &&
-        !isEditableElement(event.target)
+        !isEditableTarget(event.target)
       ) {
-        const targetSection = ALT_NAV_SHORTCUTS[event.key];
+        const targetSection = ALT_SHORTCUT_TO_SECTION[event.key];
         if (targetSection) {
           event.preventDefault();
-          useUiStore.getState().navigate(targetSection);
+          useNavigationStore.getState().navigate(targetSection);
         }
       }
     };

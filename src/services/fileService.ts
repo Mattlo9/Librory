@@ -1,5 +1,11 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { appDataDir, sep } from '@tauri-apps/api/path';
+import {
+  invokeBinaryRead,
+  invokeBinaryWrite,
+  invokeCommand,
+  isTauriRuntime,
+} from '@/ipc/client';
 import {
   isSafeAssetUrl,
   isSafeHttpUrl,
@@ -7,22 +13,17 @@ import {
   isSafeStoredBookPath,
   isSafeStoredCoverPath,
 } from '@/lib/validation';
-import { isTauriRuntime } from '@/services/db';
-import type { FileFormat, StorageDiagnostics } from '@/types/domain';
+import type {
+  GcReport,
+  RustImportReport,
+  StorageDiagnostics,
+} from '@/types/domain';
 
 export const BOOKS_DIR = 'books';
 export const COVERS_DIR = 'covers';
 export const DB_FILENAME = 'library.db';
 
-export interface RustImportReport {
-  status: 'imported' | 'duplicate';
-  itemId: string;
-  filePath: string;
-  fileFormat: FileFormat;
-  fileSize: number;
-  fileHash: string;
-  originalFilename: string;
-}
+export type { RustImportReport };
 
 let appDataDirPromise: Promise<string> | null = null;
 
@@ -64,11 +65,11 @@ function joinValidatedStoragePathSync(root: string, relativePath: string): strin
  * Ensures /books and /covers subdirectories exist inside appDataDir via Rust and returns diagnostics.
  */
 export async function ensureStorageDirectories(): Promise<StorageDiagnostics> {
-  if (!isTauriRuntime()) {
-    throw new Error('El sistema de archivos local solo está disponible dentro de Tauri.');
-  }
+  return invokeCommand('ensure_storage_directories');
+}
 
-  return invoke<StorageDiagnostics>('ensure_storage_directories');
+export async function gcOrphanFiles(): Promise<GcReport> {
+  return invokeCommand('gc_orphan_files');
 }
 
 /**
@@ -130,7 +131,7 @@ export async function pickImportableFiles(): Promise<string[]> {
   if (!isTauriRuntime()) {
     return [];
   }
-  return invoke<string[]>('pick_importable_files');
+  return invokeCommand('pick_importable_files');
 }
 
 export async function subscribeToFileDrops(handlers: {
@@ -161,7 +162,7 @@ export async function copyExternalBookToLibrary(
   if (!isSafeItemId(itemId)) {
     throw new Error('Identificador de recurso inválido.');
   }
-  return invoke<RustImportReport>('import_book_file', {
+  return invokeCommand('import_book_file', {
     sourcePath,
     itemId,
     batchHashes,
@@ -172,7 +173,7 @@ export async function readStoredFileBytes(relativePath: string): Promise<Uint8Ar
   if (!isSafeStoredBookPath(relativePath)) {
     throw new Error('Ruta de libro local inválida.');
   }
-  const buffer = await invoke<ArrayBuffer>('read_book_file', { relativePath });
+  const buffer = await invokeBinaryRead('read_book_file', { relativePath });
   return new Uint8Array(buffer);
 }
 
@@ -183,8 +184,8 @@ export async function writeCoverWebp(
   if (!isSafeItemId(itemId)) {
     throw new Error('Identificador de portada inválido.');
   }
-  return invoke<string>('write_cover_webp', bytes, {
-    headers: { 'x-item-id': itemId },
+  return invokeBinaryWrite('write_cover_webp', bytes, {
+    'x-item-id': itemId,
   });
 }
 
@@ -195,7 +196,7 @@ export async function removeStoredFile(relativePath: string | null): Promise<voi
   }
 
   try {
-    await invoke<void>('remove_stored_file', { relativePath });
+    await invokeCommand('remove_stored_file', { relativePath });
   } catch {
     // Ignorar si el archivo ya fue eliminado manualmente del disco.
   }
@@ -205,14 +206,14 @@ export async function openStoredBook(relativePath: string): Promise<void> {
   if (!isSafeStoredBookPath(relativePath)) {
     throw new Error('La ruta del libro local no es válida para apertura externa.');
   }
-  await invoke<void>('open_stored_book', { relativePath });
+  await invokeCommand('open_stored_book', { relativePath });
 }
 
 export async function revealStoredBook(relativePath: string): Promise<void> {
   if (!isSafeStoredBookPath(relativePath)) {
     throw new Error('La ruta del libro local no es válida.');
   }
-  await invoke<void>('reveal_stored_book', { relativePath });
+  await invokeCommand('reveal_stored_book', { relativePath });
 }
 
 /**
@@ -223,7 +224,7 @@ export async function openExternalUrl(rawUrl: string): Promise<void> {
     return;
   }
   if (isTauriRuntime()) {
-    await invoke<void>('open_external_url', { url: rawUrl.trim() });
+    await invokeCommand('open_external_url', { url: rawUrl.trim() });
     return;
   }
   window.open(rawUrl.trim(), '_blank', 'noopener,noreferrer');

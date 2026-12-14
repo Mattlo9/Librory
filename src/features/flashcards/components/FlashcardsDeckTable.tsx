@@ -24,12 +24,10 @@ import {
   useSearchFlashcardsFts,
   useUpdateFlashcard,
 } from '@/features/flashcards/hooks/useFlashcards';
-import { formatIntervalShort } from '@/features/flashcards/lib/srs';
+import { formatIntervalShort } from '@/features/flashcards/lib/formatting';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import {
-  HIGHLIGHT_BORDER_CLASS,
-  isItemReadableLocally,
-} from '@/lib/highlights';
+import { HIGHLIGHT_BORDER_CLASS } from '@/lib/highlights';
+import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
 import type { FlashcardType, FlashcardWithItem } from '@/types/domain';
 
@@ -299,6 +297,9 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
   const [cardToDelete, setCardToDelete] = useState<FlashcardWithItem | null>(
     null,
   );
+  const [cardToReset, setCardToReset] = useState<FlashcardWithItem | null>(
+    null,
+  );
 
   const sourceList = isFtsActive ? (ftsQuery.data ?? []) : cards;
 
@@ -349,12 +350,9 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
     [updateFlashcard],
   );
 
-  const handleReset = useCallback(
-    (card: FlashcardWithItem) => {
-      void resetFlashcard.mutateAsync({ id: card.id, localDate });
-    },
-    [resetFlashcard, localDate],
-  );
+  const handleReset = useCallback((card: FlashcardWithItem) => {
+    setCardToReset(card);
+  }, []);
 
   if (isLoading) {
     return (
@@ -538,6 +536,23 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
           if (!cardToDelete) return;
           await deleteFlashcard.mutateAsync(cardToDelete.id);
           setCardToDelete(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(cardToReset)}
+        onOpenChange={(open) => {
+          if (!open && !resetFlashcard.isPending) {
+            setCardToReset(null);
+          }
+        }}
+        title="Reiniciar progreso SM-2"
+        description="La tarjeta volverá a estado Nueva con intervalo, repeticiones y facilidad reiniciados para hoy. Esta acción no se puede deshacer."
+        isPending={resetFlashcard.isPending}
+        onConfirm={async () => {
+          if (!cardToReset) return;
+          await resetFlashcard.mutateAsync({ id: cardToReset.id, localDate });
+          setCardToReset(null);
         }}
       />
     </div>

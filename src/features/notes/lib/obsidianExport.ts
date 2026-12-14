@@ -1,22 +1,18 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invokeCommand } from '@/ipc/client';
 import {
   escapeYamlString,
   sanitizeNoteFilename,
   sanitizeNoteFolder,
 } from '@/lib/validation';
-import type { Highlight, NoteWithItem } from '@/types/domain';
+import type { Highlight, NoteWithItem, VaultExportResult } from '@/types/domain';
 
 export { sanitizeNoteFilename };
+export type { VaultExportResult };
 
 interface VaultExportEntryPayload {
   filename: string;
   folder: string;
   content: string;
-}
-
-export interface VaultExportResult {
-  exportedCount: number;
-  rootDir: string;
 }
 
 /**
@@ -83,7 +79,7 @@ export async function exportSingleNoteToFile(
   note: NoteWithItem,
 ): Promise<string | null> {
   const content = buildObsidianMarkdown(note);
-  return invoke<string | null>('export_markdown_file', {
+  return invokeCommand('export_markdown_file', {
     suggestedFilename: sanitizeNoteFilename(note.title),
     content,
   });
@@ -105,7 +101,7 @@ export async function exportNotesVaultToFolder(
     content: buildObsidianMarkdown(note),
   }));
 
-  return invoke<VaultExportResult | null>('export_obsidian_vault', {
+  return invokeCommand('export_obsidian_vault', {
     entries,
   });
 }

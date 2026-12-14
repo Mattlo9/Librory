@@ -31,7 +31,7 @@ import {
   useSearchBookOptions,
 } from '@/features/search/hooks/useBookContentSearch';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { isItemReadableLocally } from '@/lib/highlights';
+import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_TYPE_SINGULAR } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import {
@@ -41,7 +41,7 @@ import {
   startAutoIndexing,
 } from '@/services/bookIndexingService';
 import { useIndexingStore } from '@/store/indexingStore';
-import { useUiStore } from '@/store/uiStore';
+import { useNavigationStore } from '@/store/navigationStore';
 import {
   ITEM_TYPES,
   type BookContentSearchHit,
@@ -273,10 +273,10 @@ export function BookSearchView({
   onOpenItem,
   onOpenInReader,
 }: BookSearchViewProps) {
-  const query = useUiStore((s) => s.contentSearchQuery);
-  const setQuery = useUiStore((s) => s.setContentSearchQuery);
-  const scopedItemId = useUiStore((s) => s.contentSearchItemId);
-  const setScopedItemId = useUiStore((s) => s.setContentSearchItemId);
+  const query = useNavigationStore((s) => s.contentSearchQuery);
+  const setQuery = useNavigationStore((s) => s.setContentSearchQuery);
+  const scopedItemId = useNavigationStore((s) => s.contentSearchItemId);
+  const setScopedItemId = useNavigationStore((s) => s.setContentSearchItemId);
 
   const [formatFilter, setFormatFilter] = useState<FileFormat | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<ItemType | 'all'>('all');

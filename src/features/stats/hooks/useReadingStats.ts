@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { libraryKeys } from '@/features/library/hooks/useLibraryData';
-import { isTauriRuntime } from '@/services/db';
+import { useLocalDateKey } from '@/hooks/useLocalDateKey';
+import { isTauriRuntime } from '@/ipc/client';
+import { queryKeys } from '@/query/keys';
 import { getActivityStats, getReadingStats } from '@/services/statsRepository';
 import type { ActivityRange } from '@/types/domain';
 
 export function useReadingStats(enabled: boolean) {
   const tauriActive = isTauriRuntime();
   return useQuery({
-    queryKey: libraryKeys.stats,
+    queryKey: queryKeys.readingStats,
     queryFn: getReadingStats,
     enabled: tauriActive && enabled,
   });
@@ -15,9 +16,10 @@ export function useReadingStats(enabled: boolean) {
 
 export function useActivityStats(range: ActivityRange, enabled: boolean) {
   const tauriActive = isTauriRuntime();
+  const localDate = useLocalDateKey();
   return useQuery({
-    queryKey: libraryKeys.activityStats(range),
-    queryFn: () => getActivityStats(range),
+    queryKey: queryKeys.activityStats(range, localDate),
+    queryFn: () => getActivityStats(range, localDate),
     enabled: tauriActive && enabled,
   });
 }

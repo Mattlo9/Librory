@@ -1,5 +1,12 @@
 import type { Update } from '@tauri-apps/plugin-updater';
 import { create } from 'zustand';
+import {
+  checkAppUpdate,
+  getAppVersionString,
+  isUpdaterDevMode,
+  isUpdaterSupportedRuntime,
+  relaunchAppProcess,
+} from '@/services/updaterService';
 
 export type UpdaterStatus =
   | 'idle'
@@ -37,20 +44,11 @@ export interface UpdaterRuntimeDeps {
 }
 
 const defaultUpdaterDeps: UpdaterRuntimeDeps = {
-  isTauri: () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window,
-  isDev: () => Boolean(import.meta.env.DEV),
-  getVersion: async () => {
-    const { getVersion } = await import('@tauri-apps/api/app');
-    return getVersion();
-  },
-  check: async () => {
-    const { check } = await import('@tauri-apps/plugin-updater');
-    return check();
-  },
-  relaunch: async () => {
-    const { relaunch } = await import('@tauri-apps/plugin-process');
-    await relaunch();
-  },
+  isTauri: isUpdaterSupportedRuntime,
+  isDev: isUpdaterDevMode,
+  getVersion: getAppVersionString,
+  check: checkAppUpdate,
+  relaunch: relaunchAppProcess,
 };
 
 let updaterDeps: UpdaterRuntimeDeps = defaultUpdaterDeps;

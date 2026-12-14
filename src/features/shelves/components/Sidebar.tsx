@@ -22,7 +22,15 @@ import {
   TextSearch,
   Trash2,
 } from 'lucide-react';
-import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
+import { SECTION_REGISTRY, type BuiltinSectionId } from '@/app/sections';
 import appIcon from '@/assets/app-icon.png';
 import {
   Collapsible,
@@ -60,24 +68,18 @@ import {
 } from '@/features/shelves/hooks/useShelvesAndTags';
 import { buildShelfTree, collectDescendantShelfIds } from '@/lib/shelfTree';
 import { cn } from '@/lib/utils';
-import { isSameNavigationSection, useUiStore } from '@/store/uiStore';
+import { isSameNavigationSection, useNavigationStore } from '@/store/navigationStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { useUpdaterStore } from '@/store/updaterStore';
 import type {
+  NavigationCounts,
   ShelfTreeNode,
   ShelfWithCount,
   TagWithCount,
 } from '@/types/domain';
 
 interface SidebarProps {
-  navCounts: {
-    inbox: number;
-    all: number;
-    favorites: number;
-    recent: number;
-    highlights: number;
-    notes: number;
-    due_flashcards: number;
-  };
+  navCounts: NavigationCounts;
   shelves: ShelfWithCount[];
   tags: TagWithCount[];
   onCreateShelf: (parentId?: string | null) => void;
@@ -87,15 +89,28 @@ interface SidebarProps {
   onPreloadCommandPalette?: () => void;
 }
 
-const INBOX_ICON = <Inbox className="size-4" />;
-const LIBRARY_ICON = <Library className="size-4" />;
-const FAVORITES_ICON = <Star className="size-4" />;
-const RECENT_ICON = <Clock className="size-4" />;
-const HIGHLIGHTS_ICON = <Highlighter className="size-4" />;
-const REVIEW_ICON = <Brain className="size-4" />;
-const SEARCH_TEXT_ICON = <TextSearch className="size-4" />;
-const NOTES_ICON = <NotebookPen className="size-4" />;
-const STATS_ICON = <BarChart3 className="size-4" />;
+interface MenuAnchorRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+type SidebarMenuTarget =
+  | { kind: 'shelf'; shelf: ShelfWithCount; rect: MenuAnchorRect }
+  | { kind: 'tag'; tag: TagWithCount; rect: MenuAnchorRect };
+
+const SECTION_ICONS: Record<BuiltinSectionId, ReactNode> = {
+  inbox: <Inbox className="size-4" />,
+  all: <Library className="size-4" />,
+  favorites: <Star className="size-4" />,
+  recent: <Clock className="size-4" />,
+  highlights: <Highlighter className="size-4" />,
+  review: <Brain className="size-4" />,
+  search: <TextSearch className="size-4" />,
+  notes: <NotebookPen className="size-4" />,
+  stats: <BarChart3 className="size-4" />,
+};
 
 interface PrimaryNavItemProps {
   icon: ReactNode;
@@ -143,10 +158,9 @@ const PrimaryNavItem = memo(function PrimaryNavItem({
 interface ShelfTreeItemProps {
   node: ShelfTreeNode;
   depth: number;
+  activeMenuShelfId: string | null;
   onSelect: (shelfId: string) => void;
-  onCreateChild: (parentId: string) => void;
-  onEdit: (shelf: ShelfWithCount) => void;
-  onRequestDelete: (shelf: ShelfWithCount) => void;
+  onOpenMenu: (shelf: ShelfWithCount, rect: MenuAnchorRect) => void;
 }
 
 const MAX_SHELF_RENDER_DEPTH = 32;
@@ -155,23 +169,34 @@ const MAX_SHELF_INDENT_DEPTH = 8;
 const ShelfTreeItem = memo(function ShelfTreeItem({
   node,
   depth,
+  activeMenuShelfId,
   onSelect,
-  onCreateChild,
-  onEdit,
-  onRequestDelete,
+  onOpenMenu,
 }: ShelfTreeItemProps) {
   const hasChildren = node.children.length > 0 && depth < MAX_SHELF_RENDER_DEPTH;
-  const isExpanded = useUiStore((s) => s.expandedShelfIds?.[node.id] ?? true);
-  const toggleShelfExpanded = useUiStore((s) => s.toggleShelfExpanded);
-  const isActive = useUiStore((s) =>
+  const isExpanded = usePreferencesStore((s) => s.expandedShelfIds[node.id] ?? true);
+  const toggleShelfExpanded = usePreferencesStore((s) => s.toggleShelfExpanded);
+  const isActive = useNavigationStore((s) =>
     isSameNavigationSection(s.activeSection, {
       kind: 'shelf',
       shelfId: node.id,
     }),
   );
+  const isMenuOpen = activeMenuShelfId === node.id;
 
   if (depth > MAX_SHELF_RENDER_DEPTH) {
     return null;
+  }
+
+  function handleMenuButtonClick(event: MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    const box = event.currentTarget.getBoundingClientRect();
+    onOpenMenu(node, {
+      left: box.left,
+      top: box.top,
+      width: box.width,
+      height: box.height,
+    });
   }
 
   return (
@@ -216,40 +241,26 @@ const ShelfTreeItem = memo(function ShelfTreeItem({
         </button>
 
         <div className="relative ml-1 flex w-7 shrink-0 items-center justify-end">
-          <span className="pr-1 font-mono text-[11px] tabular-nums text-muted-foreground transition-opacity group-hover/shelf-row:opacity-0 group-focus-within/shelf-row:opacity-0">
+          <span
+            className={cn(
+              'pr-1 font-mono text-[11px] tabular-nums text-muted-foreground transition-opacity group-hover/shelf-row:opacity-0 group-focus-within/shelf-row:opacity-0',
+              isMenuOpen && 'opacity-0',
+            )}
+          >
             {node.item_count}
           </span>
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={`Opciones de ${node.name}`}
-                onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 rounded p-0.5 text-muted-foreground opacity-0 outline-none transition-opacity hover:bg-background/60 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sidebar-ring group-hover/shelf-row:opacity-100 group-focus-within/shelf-row:opacity-100 data-[state=open]:opacity-100"
-              >
-                <MoreHorizontal className="size-3.5" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => onCreateChild(node.id)}>
-                <Plus className="size-3.5" />
-                Nueva sub-estantería
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => onEdit(node)}>
-                <Pencil className="size-3.5" />
-                Editar
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => onRequestDelete(node)}
-              >
-                <Trash2 className="size-3.5" />
-                Eliminar
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <button
+            type="button"
+            aria-label={`Opciones de ${node.name}`}
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
+            data-state={isMenuOpen ? 'open' : 'closed'}
+            onClick={handleMenuButtonClick}
+            className="absolute right-0 rounded p-0.5 text-muted-foreground opacity-0 outline-none transition-opacity hover:bg-background/60 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sidebar-ring group-hover/shelf-row:opacity-100 group-focus-within/shelf-row:opacity-100 data-[state=open]:opacity-100"
+          >
+            <MoreHorizontal className="size-3.5" />
+          </button>
         </div>
       </div>
 
@@ -260,10 +271,9 @@ const ShelfTreeItem = memo(function ShelfTreeItem({
               key={child.id}
               node={child}
               depth={depth + 1}
+              activeMenuShelfId={activeMenuShelfId}
               onSelect={onSelect}
-              onCreateChild={onCreateChild}
-              onEdit={onEdit}
-              onRequestDelete={onRequestDelete}
+              onOpenMenu={onOpenMenu}
             />
           ))}
         </ul>
@@ -274,23 +284,34 @@ const ShelfTreeItem = memo(function ShelfTreeItem({
 
 interface TagNavItemProps {
   tag: TagWithCount;
+  isMenuOpen: boolean;
   onSelect: (tagId: string) => void;
-  onEdit: (tag: TagWithCount) => void;
-  onRequestDelete: (tag: TagWithCount) => void;
+  onOpenMenu: (tag: TagWithCount, rect: MenuAnchorRect) => void;
 }
 
 const TagNavItem = memo(function TagNavItem({
   tag,
+  isMenuOpen,
   onSelect,
-  onEdit,
-  onRequestDelete,
+  onOpenMenu,
 }: TagNavItemProps) {
-  const isActive = useUiStore((s) =>
+  const isActive = useNavigationStore((s) =>
     isSameNavigationSection(s.activeSection, {
       kind: 'tag',
       tagId: tag.id,
     }),
   );
+
+  function handleMenuButtonClick(event: MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    const box = event.currentTarget.getBoundingClientRect();
+    onOpenMenu(tag, {
+      left: box.left,
+      top: box.top,
+      width: box.width,
+      height: box.height,
+    });
+  }
 
   return (
     <SidebarMenuItem className="group/menu-item">
@@ -317,34 +338,25 @@ const TagNavItem = memo(function TagNavItem({
         <span className="truncate">{tag.name}</span>
       </SidebarMenuButton>
 
-      <SidebarMenuBadge className="font-mono text-[11px] font-normal text-muted-foreground transition-opacity group-hover/menu-item:opacity-0 group-focus-within/menu-item:opacity-0">
+      <SidebarMenuBadge
+        className={cn(
+          'font-mono text-[11px] font-normal text-muted-foreground transition-opacity group-hover/menu-item:opacity-0 group-focus-within/menu-item:opacity-0',
+          isMenuOpen && 'opacity-0',
+        )}
+      >
         {tag.item_count}
       </SidebarMenuBadge>
 
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <SidebarMenuAction
-            showOnHover
-            aria-label={`Opciones de etiqueta ${tag.name}`}
-          >
-            <MoreHorizontal className="size-3.5" />
-          </SidebarMenuAction>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => onEdit(tag)}>
-            <Pencil className="size-3.5" />
-            Editar
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onSelect={() => onRequestDelete(tag)}
-          >
-            <Trash2 className="size-3.5" />
-            Eliminar
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <SidebarMenuAction
+        showOnHover
+        aria-label={`Opciones de etiqueta ${tag.name}`}
+        aria-haspopup="menu"
+        aria-expanded={isMenuOpen}
+        data-state={isMenuOpen ? 'open' : 'closed'}
+        onClick={handleMenuButtonClick}
+      >
+        <MoreHorizontal className="size-3.5" />
+      </SidebarMenuAction>
     </SidebarMenuItem>
   );
 });
@@ -359,15 +371,17 @@ export const Sidebar = memo(function Sidebar({
   onEditTag,
   onPreloadCommandPalette,
 }: SidebarProps) {
-  const activeSection = useUiStore((s) => s.activeSection);
-  const navigate = useUiStore((s) => s.navigate);
-  const tagsExpanded = useUiStore((s) => s.tagsExpanded);
-  const toggleTagsExpanded = useUiStore((s) => s.toggleTagsExpanded);
-  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const activeSection = useNavigationStore((s) => s.activeSection);
+  const navigate = useNavigationStore((s) => s.navigate);
+  const setCommandPaletteOpen = useNavigationStore((s) => s.setCommandPaletteOpen);
+
+  const tagsExpanded = usePreferencesStore((s) => s.tagsExpanded);
+  const toggleTagsExpanded = usePreferencesStore((s) => s.toggleTagsExpanded);
 
   const deleteShelf = useDeleteShelf();
   const deleteTag = useDeleteTag();
 
+  const [menuTarget, setMenuTarget] = useState<SidebarMenuTarget | null>(null);
   const [shelfToDelete, setShelfToDelete] = useState<ShelfWithCount | null>(null);
   const [shelfDeleteError, setShelfDeleteError] = useState<string | null>(null);
   const [tagToDelete, setTagToDelete] = useState<TagWithCount | null>(null);
@@ -375,21 +389,15 @@ export const Sidebar = memo(function Sidebar({
 
   const shelfTree = useMemo(() => buildShelfTree(shelves), [shelves]);
 
-  const handleSelectInbox = useCallback(() => navigate('inbox'), [navigate]);
+  const navActions = useMemo(
+    () =>
+      Object.fromEntries(
+        SECTION_REGISTRY.map((entry) => [entry.id, () => navigate(entry.id)]),
+      ) as Record<BuiltinSectionId, () => void>,
+    [navigate],
+  );
+
   const handleSelectAll = useCallback(() => navigate('all'), [navigate]);
-  const handleSelectFavorites = useCallback(
-    () => navigate('favorites'),
-    [navigate],
-  );
-  const handleSelectRecent = useCallback(() => navigate('recent'), [navigate]);
-  const handleSelectHighlights = useCallback(
-    () => navigate('highlights'),
-    [navigate],
-  );
-  const handleSelectReview = useCallback(() => navigate('review'), [navigate]);
-  const handleSelectSearch = useCallback(() => navigate('search'), [navigate]);
-  const handleSelectNotes = useCallback(() => navigate('notes'), [navigate]);
-  const handleSelectStats = useCallback(() => navigate('stats'), [navigate]);
   const handleSelectShelf = useCallback(
     (shelfId: string) => navigate({ kind: 'shelf', shelfId }),
     [navigate],
@@ -398,14 +406,22 @@ export const Sidebar = memo(function Sidebar({
     (tagId: string) => navigate({ kind: 'tag', tagId }),
     [navigate],
   );
-  const handleRequestDeleteShelf = useCallback((shelf: ShelfWithCount) => {
-    setShelfDeleteError(null);
-    setShelfToDelete(shelf);
-  }, []);
-  const handleRequestDeleteTag = useCallback((tag: TagWithCount) => {
-    setTagDeleteError(null);
-    setTagToDelete(tag);
-  }, []);
+  const handleOpenShelfMenu = useCallback(
+    (shelf: ShelfWithCount, rect: MenuAnchorRect) => {
+      setMenuTarget({ kind: 'shelf', shelf, rect });
+    },
+    [],
+  );
+  const handleOpenTagMenu = useCallback(
+    (tag: TagWithCount, rect: MenuAnchorRect) => {
+      setMenuTarget({ kind: 'tag', tag, rect });
+    },
+    [],
+  );
+
+  const activeMenuShelfId =
+    menuTarget?.kind === 'shelf' ? menuTarget.shelf.id : null;
+  const activeMenuTagId = menuTarget?.kind === 'tag' ? menuTarget.tag.id : null;
 
   return (
     <>
@@ -461,67 +477,20 @@ export const Sidebar = memo(function Sidebar({
             <nav aria-label="Navegación principal">
               <SidebarGroup className="py-1.5">
                 <SidebarMenu className="gap-0.5">
-                  <PrimaryNavItem
-                    icon={INBOX_ICON}
-                    label="Inbox"
-                    count={navCounts.inbox}
-                    active={activeSection === 'inbox'}
-                    onSelect={handleSelectInbox}
-                  />
-                  <PrimaryNavItem
-                    icon={LIBRARY_ICON}
-                    label="All Books"
-                    count={navCounts.all}
-                    active={activeSection === 'all'}
-                    onSelect={handleSelectAll}
-                  />
-                  <PrimaryNavItem
-                    icon={FAVORITES_ICON}
-                    label="Favoritos"
-                    count={navCounts.favorites}
-                    active={activeSection === 'favorites'}
-                    onSelect={handleSelectFavorites}
-                  />
-                  <PrimaryNavItem
-                    icon={RECENT_ICON}
-                    label="Recent"
-                    count={navCounts.recent}
-                    active={activeSection === 'recent'}
-                    onSelect={handleSelectRecent}
-                  />
-                  <PrimaryNavItem
-                    icon={HIGHLIGHTS_ICON}
-                    label="Highlights"
-                    count={navCounts.highlights}
-                    active={activeSection === 'highlights'}
-                    onSelect={handleSelectHighlights}
-                  />
-                  <PrimaryNavItem
-                    icon={REVIEW_ICON}
-                    label="Repaso"
-                    count={navCounts.due_flashcards}
-                    active={activeSection === 'review'}
-                    onSelect={handleSelectReview}
-                  />
-                  <PrimaryNavItem
-                    icon={SEARCH_TEXT_ICON}
-                    label="Buscar texto"
-                    active={activeSection === 'search'}
-                    onSelect={handleSelectSearch}
-                  />
-                  <PrimaryNavItem
-                    icon={NOTES_ICON}
-                    label="Notas"
-                    count={navCounts.notes}
-                    active={activeSection === 'notes'}
-                    onSelect={handleSelectNotes}
-                  />
-                  <PrimaryNavItem
-                    icon={STATS_ICON}
-                    label="Estadísticas"
-                    active={activeSection === 'stats'}
-                    onSelect={handleSelectStats}
-                  />
+                  {SECTION_REGISTRY.map((entry) => (
+                    <PrimaryNavItem
+                      key={entry.id}
+                      icon={SECTION_ICONS[entry.id]}
+                      label={entry.id === 'search' ? 'Buscar texto' : entry.label}
+                      count={
+                        entry.navCountKey
+                          ? navCounts[entry.navCountKey]
+                          : undefined
+                      }
+                      active={activeSection === entry.id}
+                      onSelect={navActions[entry.id]}
+                    />
+                  ))}
                 </SidebarMenu>
               </SidebarGroup>
 
@@ -561,9 +530,9 @@ export const Sidebar = memo(function Sidebar({
                             <TagNavItem
                               key={tag.id}
                               tag={tag}
+                              isMenuOpen={activeMenuTagId === tag.id}
                               onSelect={handleSelectTag}
-                              onEdit={onEditTag}
-                              onRequestDelete={handleRequestDeleteTag}
+                              onOpenMenu={handleOpenTagMenu}
                             />
                           ))}
                         </SidebarMenu>
@@ -597,10 +566,9 @@ export const Sidebar = memo(function Sidebar({
                           key={node.id}
                           node={node}
                           depth={0}
+                          activeMenuShelfId={activeMenuShelfId}
                           onSelect={handleSelectShelf}
-                          onCreateChild={onCreateShelf}
-                          onEdit={onEditShelf}
-                          onRequestDelete={handleRequestDeleteShelf}
+                          onOpenMenu={handleOpenShelfMenu}
                         />
                       ))}
                     </SidebarMenu>
@@ -615,6 +583,95 @@ export const Sidebar = memo(function Sidebar({
           <SidebarUpdateStatus />
         </SidebarFooter>
       </ShadcnSidebar>
+
+      {menuTarget ? (
+        <DropdownMenu
+          open
+          onOpenChange={(open) => {
+            if (!open) setMenuTarget(null);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-hidden="true"
+              className="pointer-events-none fixed opacity-0"
+              style={{
+                left: menuTarget.rect.left,
+                top: menuTarget.rect.top,
+                width: menuTarget.rect.width,
+                height: menuTarget.rect.height,
+              }}
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {menuTarget.kind === 'shelf' ? (
+              <>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    const targetShelf = menuTarget.shelf;
+                    setMenuTarget(null);
+                    onCreateShelf(targetShelf.id);
+                  }}
+                >
+                  <Plus className="size-3.5" />
+                  Nueva sub-estantería
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    const targetShelf = menuTarget.shelf;
+                    setMenuTarget(null);
+                    onEditShelf(targetShelf);
+                  }}
+                >
+                  <Pencil className="size-3.5" />
+                  Editar
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => {
+                    const targetShelf = menuTarget.shelf;
+                    setMenuTarget(null);
+                    setShelfDeleteError(null);
+                    setShelfToDelete(targetShelf);
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                  Eliminar
+                </DropdownMenuItem>
+              </>
+            ) : (
+              <>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    const targetTag = menuTarget.tag;
+                    setMenuTarget(null);
+                    onEditTag(targetTag);
+                  }}
+                >
+                  <Pencil className="size-3.5" />
+                  Editar
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => {
+                    const targetTag = menuTarget.tag;
+                    setMenuTarget(null);
+                    setTagDeleteError(null);
+                    setTagToDelete(targetTag);
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                  Eliminar
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
 
       <ConfirmDialog
         open={Boolean(shelfToDelete)}
@@ -640,7 +697,7 @@ export const Sidebar = memo(function Sidebar({
           try {
             await deleteShelf.mutateAsync(deletedId);
             setShelfToDelete(null);
-            const currentSection = useUiStore.getState().activeSection;
+            const currentSection = useNavigationStore.getState().activeSection;
             if (
               typeof currentSection === 'object' &&
               currentSection.kind === 'shelf' &&
@@ -677,7 +734,7 @@ export const Sidebar = memo(function Sidebar({
           try {
             await deleteTag.mutateAsync(deletedId);
             setTagToDelete(null);
-            const currentSection = useUiStore.getState().activeSection;
+            const currentSection = useNavigationStore.getState().activeSection;
             if (
               typeof currentSection === 'object' &&
               currentSection.kind === 'tag' &&
