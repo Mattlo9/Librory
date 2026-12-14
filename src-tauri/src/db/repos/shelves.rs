@@ -89,9 +89,11 @@ pub fn aggregate_shelf_counts(
         .collect()
 }
 
+pub type ItemShelfLink = (String, String);
+
 pub fn list_shelves_raw(
     tx: &Transaction<'_>,
-) -> Result<(Vec<Shelf>, Vec<(String, String)>), AppError> {
+) -> Result<(Vec<Shelf>, Vec<ItemShelfLink>), AppError> {
     let shelves_sql = format!(
         "SELECT {SHELF_COLUMNS} FROM shelves ORDER BY sort_order ASC, name COLLATE NOCASE ASC"
     );

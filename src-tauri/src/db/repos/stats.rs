@@ -14,46 +14,29 @@ use std::collections::{HashMap, HashSet};
 const ITEM_STATUSES: &[&str] = &["inbox", "to_read", "reading", "reference", "finished"];
 const ITEM_TYPES: &[&str] = &["book", "summary", "article", "paper", "course", "unsorted"];
 
+struct ReadingStatsAgg {
+    total_items: i64,
+    finished_count: i64,
+    reading_count: i64,
+    to_read_count: i64,
+    inbox_count: i64,
+    reference_count: i64,
+    book_count: i64,
+    summary_count: i64,
+    article_count: i64,
+    paper_count: i64,
+    course_count: i64,
+    unsorted_count: i64,
+    pdf_count: i64,
+    epub_count: i64,
+    total_pages_read: i64,
+    total_library_pages: i64,
+    avg_progress_raw: Option<f64>,
+    total_highlights: i64,
+}
+
 pub fn get_reading_stats(tx: &Transaction<'_>) -> Result<ReadingStatsSnapshot, AppError> {
-    let (
-        total_items,
-        finished_count,
-        reading_count,
-        to_read_count,
-        inbox_count,
-        reference_count,
-        book_count,
-        summary_count,
-        article_count,
-        paper_count,
-        course_count,
-        unsorted_count,
-        pdf_count,
-        epub_count,
-        total_pages_read,
-        total_library_pages,
-        avg_progress_raw,
-        total_highlights,
-    ): (
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        Option<f64>,
-        i64,
-    ) = tx
+    let agg = tx
         .prepare_cached(
             "SELECT
                 COUNT(*),
@@ -90,35 +73,35 @@ pub fn get_reading_stats(tx: &Transaction<'_>) -> Result<ReadingStatsSnapshot, A
         )
         .map_err(|err| AppError::from_sqlite("Error preparando estadísticas de lectura", err))?
         .query_row([], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-                r.get(7)?,
-                r.get(8)?,
-                r.get(9)?,
-                r.get(10)?,
-                r.get(11)?,
-                r.get(12)?,
-                r.get(13)?,
-                r.get(14)?,
-                r.get(15)?,
-                r.get(16)?,
-                r.get(17)?,
-            ))
+            Ok(ReadingStatsAgg {
+                total_items: r.get(0)?,
+                finished_count: r.get(1)?,
+                reading_count: r.get(2)?,
+                to_read_count: r.get(3)?,
+                inbox_count: r.get(4)?,
+                reference_count: r.get(5)?,
+                book_count: r.get(6)?,
+                summary_count: r.get(7)?,
+                article_count: r.get(8)?,
+                paper_count: r.get(9)?,
+                course_count: r.get(10)?,
+                unsorted_count: r.get(11)?,
+                pdf_count: r.get(12)?,
+                epub_count: r.get(13)?,
+                total_pages_read: r.get(14)?,
+                total_library_pages: r.get(15)?,
+                avg_progress_raw: r.get(16)?,
+                total_highlights: r.get(17)?,
+            })
         })
         .map_err(|err| AppError::from_sqlite("Error consultando estadísticas de lectura", err))?;
 
-    let completion_rate = if total_items > 0 {
-        ((finished_count as f64 / total_items as f64) * 100.0).round() as i64
+    let completion_rate = if agg.total_items > 0 {
+        ((agg.finished_count as f64 / agg.total_items as f64) * 100.0).round() as i64
     } else {
         0
     };
-    let average_active_progress = avg_progress_raw.map(|v| v.round() as i64).unwrap_or(0);
+    let average_active_progress = agg.avg_progress_raw.map(|v| v.round() as i64).unwrap_or(0);
 
     let in_progress_items: Vec<LibraryItem> = {
         let sql = format!(
@@ -184,11 +167,11 @@ pub fn get_reading_stats(tx: &Transaction<'_>) -> Result<ReadingStatsSnapshot, A
     };
 
     let status_counts = [
-        inbox_count,
-        to_read_count,
-        reading_count,
-        reference_count,
-        finished_count,
+        agg.inbox_count,
+        agg.to_read_count,
+        agg.reading_count,
+        agg.reference_count,
+        agg.finished_count,
     ];
     let by_status = ITEM_STATUSES
         .iter()
@@ -200,12 +183,12 @@ pub fn get_reading_stats(tx: &Transaction<'_>) -> Result<ReadingStatsSnapshot, A
         .collect();
 
     let type_counts = [
-        book_count,
-        summary_count,
-        article_count,
-        paper_count,
-        course_count,
-        unsorted_count,
+        agg.book_count,
+        agg.summary_count,
+        agg.article_count,
+        agg.paper_count,
+        agg.course_count,
+        agg.unsorted_count,
     ];
     let by_type = ITEM_TYPES
         .iter()
@@ -218,19 +201,19 @@ pub fn get_reading_stats(tx: &Transaction<'_>) -> Result<ReadingStatsSnapshot, A
 
     Ok(ReadingStatsSnapshot {
         totals: ReadingStatsTotals {
-            total_items,
-            finished_count,
-            reading_count,
-            to_read_count,
-            inbox_count,
-            reference_count,
-            total_pages_read,
-            total_library_pages,
+            total_items: agg.total_items,
+            finished_count: agg.finished_count,
+            reading_count: agg.reading_count,
+            to_read_count: agg.to_read_count,
+            inbox_count: agg.inbox_count,
+            reference_count: agg.reference_count,
+            total_pages_read: agg.total_pages_read,
+            total_library_pages: agg.total_library_pages,
             completion_rate,
             average_active_progress,
-            total_highlights,
-            pdf_count,
-            epub_count,
+            total_highlights: agg.total_highlights,
+            pdf_count: agg.pdf_count,
+            epub_count: agg.epub_count,
         },
         by_status,
         by_type,
@@ -687,19 +670,21 @@ pub fn get_study_evolution_stats(
         .unwrap_or(today_year);
 
     // 1. Unified summary totals (all metrics gated by `local_date <= today_local_date`).
-    let (
-        today_sec,
-        today_ses,
-        yest_sec,
-        this_w_sec,
-        this_w_ses,
-        prev_w_sec,
-        this_m_sec,
-        this_m_ses,
-        prev_m_sec,
-        all_time_seconds,
-        all_time_sessions,
-    ): (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) = tx
+    struct EvolutionSummaryAgg {
+        today_sec: i64,
+        today_ses: i64,
+        yest_sec: i64,
+        this_w_sec: i64,
+        this_w_ses: i64,
+        prev_w_sec: i64,
+        this_m_sec: i64,
+        this_m_ses: i64,
+        prev_m_sec: i64,
+        all_time_seconds: i64,
+        all_time_sessions: i64,
+    }
+
+    let summary_agg = tx
         .prepare_cached(
             "SELECT
                 COALESCE(SUM(CASE WHEN local_date = ?1 THEN MAX(0, duration_seconds) ELSE 0 END), 0),
@@ -729,44 +714,44 @@ pub fn get_study_evolution_stats(
                 prev_month_end,
             ],
             |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                    r.get(8)?,
-                    r.get(9)?,
-                    r.get(10)?,
-                ))
+                Ok(EvolutionSummaryAgg {
+                    today_sec: r.get(0)?,
+                    today_ses: r.get(1)?,
+                    yest_sec: r.get(2)?,
+                    this_w_sec: r.get(3)?,
+                    this_w_ses: r.get(4)?,
+                    prev_w_sec: r.get(5)?,
+                    this_m_sec: r.get(6)?,
+                    this_m_ses: r.get(7)?,
+                    prev_m_sec: r.get(8)?,
+                    all_time_seconds: r.get(9)?,
+                    all_time_sessions: r.get(10)?,
+                })
             },
         )
         .map_err(|err| AppError::from_sqlite("Error consultando resumen de evolución", err))?;
 
     let summaries = StudyEvolutionSummary {
         today: StudyPeriodComparison {
-            current_seconds: today_sec,
-            previous_seconds: yest_sec,
-            current_sessions: today_ses,
-            delta_percent: compute_delta_percent(today_sec, yest_sec),
+            current_seconds: summary_agg.today_sec,
+            previous_seconds: summary_agg.yest_sec,
+            current_sessions: summary_agg.today_ses,
+            delta_percent: compute_delta_percent(summary_agg.today_sec, summary_agg.yest_sec),
         },
         this_week: StudyPeriodComparison {
-            current_seconds: this_w_sec,
-            previous_seconds: prev_w_sec,
-            current_sessions: this_w_ses,
-            delta_percent: compute_delta_percent(this_w_sec, prev_w_sec),
+            current_seconds: summary_agg.this_w_sec,
+            previous_seconds: summary_agg.prev_w_sec,
+            current_sessions: summary_agg.this_w_ses,
+            delta_percent: compute_delta_percent(summary_agg.this_w_sec, summary_agg.prev_w_sec),
         },
         this_month: StudyPeriodComparison {
-            current_seconds: this_m_sec,
-            previous_seconds: prev_m_sec,
-            current_sessions: this_m_ses,
-            delta_percent: compute_delta_percent(this_m_sec, prev_m_sec),
+            current_seconds: summary_agg.this_m_sec,
+            previous_seconds: summary_agg.prev_m_sec,
+            current_sessions: summary_agg.this_m_ses,
+            delta_percent: compute_delta_percent(summary_agg.this_m_sec, summary_agg.prev_m_sec),
         },
-        all_time_seconds,
-        all_time_sessions,
+        all_time_seconds: summary_agg.all_time_seconds,
+        all_time_sessions: summary_agg.all_time_sessions,
     };
 
     // 2. Determine ordered bucket keys and period bounds.

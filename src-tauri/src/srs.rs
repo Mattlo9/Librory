@@ -80,7 +80,7 @@ fn apply_deterministic_fuzz(interval: i64, min_allowed: i64, max_allowed: i64, s
     let bounded_min = min_allowed.clamp(0, bounded_max);
     let clamped = interval.clamp(bounded_min, bounded_max);
 
-    if clamped < 7 || clamped >= MAX_INTERVAL_DAYS || bounded_min >= bounded_max {
+    if !(7..MAX_INTERVAL_DAYS).contains(&clamped) || bounded_min >= bounded_max {
         return clamped;
     }
 

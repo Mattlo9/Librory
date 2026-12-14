@@ -3,7 +3,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MIN_CALENDAR_YEAR: i64 = 1970;
 pub const MAX_CALENDAR_YEAR: i64 = 2200;
-const DAYS_1970_TO_2200_MAX: i64 = 84_370; // 2200-12-31 is 84370 days since 1970-01-01
 const DAYS_1900_MIN: i64 = -25_567; // 1900-01-01
 const DAYS_2300_MAX: i64 = 120_895; // 2300-12-31
 
@@ -130,17 +129,12 @@ pub fn add_days_to_iso_date(iso_date: &str, delta_days: i64) -> Result<String, A
     let target_days = base_days
         .checked_add(delta_days)
         .ok_or_else(|| AppError::validation("Desbordamiento calculando fecha."))?;
-    if target_days > DAYS_2300_MAX || target_days < DAYS_1900_MIN {
+    if !(DAYS_1900_MIN..=DAYS_2300_MAX).contains(&target_days) {
         return Err(AppError::validation(
             "La fecha calculada excede los límites admitidos.",
         ));
     }
     days_to_iso_date(target_days)
-}
-
-/// Validates that an ISO date key strictly falls in `1970-01-01..=2200-12-31`.
-pub fn is_days_in_strict_range(days: i64) -> bool {
-    (0..=DAYS_1970_TO_2200_MAX).contains(&days)
 }
 
 /// Returns Monday-first day of week (`0 = Monday, ..., 6 = Sunday`) for days since `1970-01-01`.

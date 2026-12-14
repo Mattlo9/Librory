@@ -46,15 +46,18 @@ pub fn restrict_file_permissions(path: &Path) {
 #[cfg(not(unix))]
 pub fn restrict_file_permissions(_path: &Path) {}
 
-fn is_transient_fs_lock(err: &std::io::Error) -> bool {
-    if err.kind() == ErrorKind::PermissionDenied {
-        return true;
-    }
-    #[cfg(windows)]
-    if matches!(err.raw_os_error(), Some(5 | 32 | 33)) {
-        return true;
-    }
+#[cfg(windows)]
+fn is_windows_sharing_violation(err: &std::io::Error) -> bool {
+    matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}
+
+#[cfg(not(windows))]
+fn is_windows_sharing_violation(_err: &std::io::Error) -> bool {
     false
+}
+
+fn is_transient_fs_lock(err: &std::io::Error) -> bool {
+    err.kind() == ErrorKind::PermissionDenied || is_windows_sharing_violation(err)
 }
 
 /// Retries transient Windows sharing-violation / AV file locks with bounded backoff (`20..160 ms`).
