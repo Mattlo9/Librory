@@ -88,7 +88,7 @@ fn sha256_raw(sql: &str) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
-pub fn install_security_authorizer(conn: &Connection) -> Result<(), AppError> {
+pub fn install_security_authorizer(conn: &mut Connection) -> Result<(), AppError> {
     conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
         AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,
         _ => Authorization::Allow,
@@ -96,7 +96,7 @@ pub fn install_security_authorizer(conn: &Connection) -> Result<(), AppError> {
     .map_err(|err| AppError::from_sqlite("Error configurando autorizador SQLite", err))
 }
 
-pub fn configure_readonly_connection(conn: &Connection) -> Result<(), AppError> {
+pub fn configure_readonly_connection(conn: &mut Connection) -> Result<(), AppError> {
     conn.execute_batch(
         "PRAGMA busy_timeout = 5000;
          PRAGMA query_only = ON;

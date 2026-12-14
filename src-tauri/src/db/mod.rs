@@ -24,9 +24,9 @@ impl ReaderPool {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_URI;
         for _ in 0..size {
-            let conn = Connection::open_with_flags(db_path, flags)
+            let mut conn = Connection::open_with_flags(db_path, flags)
                 .map_err(|err| AppError::from_sqlite("Error abriendo lector WAL", err))?;
-            migrations::configure_readonly_connection(&conn)?;
+            migrations::configure_readonly_connection(&mut conn)?;
             conns.push(conn);
         }
         Ok(Self {
@@ -168,7 +168,7 @@ impl DbPool {
         f: impl FnOnce(&Connection) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         if let Some(reader_conn) = self.readers.acquire()? {
-            let mut guard = ReaderGuard::new(&self.readers, reader_conn);
+            let guard = ReaderGuard::new(&self.readers, reader_conn);
             let conn_ref = guard
                 .conn
                 .as_ref()

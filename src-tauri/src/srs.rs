@@ -55,8 +55,6 @@ pub struct SrsScheduleOutcome {
     pub next_due_date: String,
 }
 
-pub use crate::time::{add_days_to_iso_date, days_to_iso_date, parse_iso_date_to_days};
-
 fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
