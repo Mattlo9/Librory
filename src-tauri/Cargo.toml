@@ -1,6 +1,6 @@
 [package]
 name = "librory"
-version = "0.4.3"
+version = "0.4.4"
 description = "Biblioteca personal local-first para libros, papers, articulos y material de estudio"
 authors = ["Librory"]
 edition = "2021"
