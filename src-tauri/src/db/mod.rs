@@ -1,0 +1,625 @@
+pub mod dto;
+pub mod migrations;
+pub mod repos;
+
+use crate::error::AppError;
+use crate::services::storage::restrict_file_permissions;
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex};
+use tauri::Manager;
+
+pub const DEFAULT_READ_POOL_SIZE: usize = 3;
+
+struct ReaderPool {
+    available: Mutex<Vec<Connection>>,
+    condvar: Condvar,
+    has_readers: bool,
+}
+
+impl ReaderPool {
+    fn open(db_path: &Path, size: usize) -> Result<Self, AppError> {
+        let mut conns = Vec::with_capacity(size);
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_URI;
+        for _ in 0..size {
+            let conn = Connection::open_with_flags(db_path, flags)
+                .map_err(|err| AppError::from_sqlite("Error abriendo lector WAL", err))?;
+            migrations::configure_readonly_connection(&conn)?;
+            conns.push(conn);
+        }
+        Ok(Self {
+            available: Mutex::new(conns),
+            condvar: Condvar::new(),
+            has_readers: size > 0,
+        })
+    }
+
+    fn in_memory() -> Self {
+        Self {
+            available: Mutex::new(Vec::new()),
+            condvar: Condvar::new(),
+            has_readers: false,
+        }
+    }
+
+    fn acquire(&self) -> Result<Option<Connection>, AppError> {
+        if !self.has_readers {
+            return Ok(None);
+        }
+        let mut guard = self
+            .available
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while guard.is_empty() {
+            if !self.has_readers {
+                return Ok(None);
+            }
+            guard = self
+                .condvar
+                .wait(guard)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        Ok(guard.pop())
+    }
+
+    fn release(&self, conn: Connection) {
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK;");
+        }
+        let mut guard = self
+            .available
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.push(conn);
+        self.condvar.notify_one();
+    }
+
+    fn drain(&self) {
+        let mut guard = self
+            .available
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.clear();
+        self.condvar.notify_all();
+    }
+}
+
+struct ReaderGuard<'a> {
+    pool: &'a ReaderPool,
+    conn: Option<Connection>,
+}
+
+impl<'a> ReaderGuard<'a> {
+    fn new(pool: &'a ReaderPool, conn: Connection) -> Self {
+        Self {
+            pool,
+            conn: Some(conn),
+        }
+    }
+}
+
+impl Drop for ReaderGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            self.pool.release(conn);
+        }
+    }
+}
+
+/// Real WAL SQLite pool: 1 mutex-guarded writer + up to 3 read-only WAL connections.
+#[derive(Clone)]
+pub struct DbPool {
+    writer: Arc<Mutex<Connection>>,
+    readers: Arc<ReaderPool>,
+}
+
+pub type DbState = DbPool;
+
+impl DbPool {
+    /// Creates a file-backed WAL `DbPool` (intended for app startup and multi-connection tests).
+    pub fn open_file(db_path: &Path, read_pool_size: usize) -> Result<Self, AppError> {
+        let mut writer_conn = Connection::open(db_path)
+            .map_err(|err| AppError::from_sqlite("Error abriendo base de datos", err))?;
+        restrict_file_permissions(db_path);
+        migrations::configure_and_migrate_connection(&mut writer_conn)?;
+        restrict_wal_sidecar_permissions(db_path);
+
+        let readers = if read_pool_size > 0 {
+            ReaderPool::open(db_path, read_pool_size)?
+        } else {
+            ReaderPool::in_memory()
+        };
+
+        Ok(Self {
+            writer: Arc::new(Mutex::new(writer_conn)),
+            readers: Arc::new(readers),
+        })
+    }
+
+    /// Creates an in-memory `DbPool` where reads cleanly reuse the single writer connection.
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self, AppError> {
+        let mut writer_conn = Connection::open_in_memory()
+            .map_err(|err| AppError::from_sqlite("Error abriendo base de datos en memoria", err))?;
+        migrations::configure_and_migrate_connection(&mut writer_conn)?;
+        Ok(Self {
+            writer: Arc::new(Mutex::new(writer_conn)),
+            readers: Arc::new(ReaderPool::in_memory()),
+        })
+    }
+
+    fn lock_writer_recovered(&self) -> std::sync::MutexGuard<'_, Connection> {
+        let guard = self
+            .writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !guard.is_autocommit() {
+            let _ = guard.execute_batch("ROLLBACK;");
+        }
+        guard
+    }
+
+    /// Executes a single-statement read on a pooled read-only WAL connection when available,
+    /// falling back to the writer connection for in-memory pools.
+    pub fn with_read<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        if let Some(reader_conn) = self.readers.acquire()? {
+            let mut guard = ReaderGuard::new(&self.readers, reader_conn);
+            let conn_ref = guard
+                .conn
+                .as_ref()
+                .ok_or_else(|| AppError::internal("Conexión de lectura no disponible."))?;
+            return f(conn_ref);
+        }
+        let writer = self.lock_writer_recovered();
+        f(&writer)
+    }
+
+    /// Executes multi-SELECT reads inside a `BEGIN DEFERRED` snapshot transaction on a WAL reader.
+    pub fn with_read_tx<T>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        if let Some(reader_conn) = self.readers.acquire()? {
+            let mut guard = ReaderGuard::new(&self.readers, reader_conn);
+            let conn = guard
+                .conn
+                .as_mut()
+                .ok_or_else(|| AppError::internal("Conexión de lectura no disponible."))?;
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Deferred)
+                .map_err(|err| AppError::from_sqlite("Error iniciando lectura consistente", err))?;
+            return f(&tx);
+        }
+        let mut writer = self.lock_writer_recovered();
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|err| AppError::from_sqlite("Error iniciando lectura consistente", err))?;
+        f(&tx)
+    }
+
+    /// Executes a write operation sequentially under the single writer mutex.
+    pub fn with_write<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let mut writer = self.lock_writer_recovered();
+        f(&mut writer)
+    }
+
+    /// Executes a write operation inside a `BEGIN IMMEDIATE` transaction.
+    pub fn with_write_tx<T>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let mut writer = self.lock_writer_recovered();
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| AppError::from_sqlite("Error iniciando transacción", err))?;
+        let result = f(&tx)?;
+        tx.commit()
+            .map_err(|err| AppError::from_sqlite("Error confirmando transacción", err))?;
+        Ok(result)
+    }
+
+    pub async fn run_read<T, F>(&self, f: F) -> Result<T, AppError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, AppError> + Send + 'static,
+    {
+        let pool = self.clone();
+        tauri::async_runtime::spawn_blocking(move || pool.with_read(f))
+            .await
+            .map_err(|_| AppError::internal("Error interno ejecutando lectura de base de datos."))?
+    }
+
+    pub async fn run_read_tx<T, F>(&self, f: F) -> Result<T, AppError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<T, AppError> + Send + 'static,
+    {
+        let pool = self.clone();
+        tauri::async_runtime::spawn_blocking(move || pool.with_read_tx(f))
+            .await
+            .map_err(|_| AppError::internal("Error interno ejecutando lectura de base de datos."))?
+    }
+
+    pub async fn run_write<T, F>(&self, f: F) -> Result<T, AppError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T, AppError> + Send + 'static,
+    {
+        let pool = self.clone();
+        tauri::async_runtime::spawn_blocking(move || pool.with_write(f))
+            .await
+            .map_err(|_| {
+                AppError::internal("Error interno ejecutando escritura de base de datos.")
+            })?
+    }
+
+    pub async fn run_write_tx<T, F>(&self, f: F) -> Result<T, AppError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<T, AppError> + Send + 'static,
+    {
+        let pool = self.clone();
+        tauri::async_runtime::spawn_blocking(move || pool.with_write_tx(f))
+            .await
+            .map_err(|_| AppError::internal("Error interno ejecutando transacción."))?
+    }
+
+    /// Releases pooled WAL readers and executes incremental vacuum, `PRAGMA optimize`,
+    /// and `PRAGMA wal_checkpoint(TRUNCATE)` cleanly on shutdown.
+    pub fn shutdown_maintenance(&self) {
+        self.readers.drain();
+        let writer = self.lock_writer_recovered();
+        let _ = writer.execute_batch(
+            "PRAGMA incremental_vacuum(64);
+             PRAGMA optimize;
+             PRAGMA wal_checkpoint(TRUNCATE);",
+        );
+    }
+}
+
+fn restrict_wal_sidecar_permissions(db_path: &Path) {
+    let base = db_path.to_string_lossy();
+    let wal_path = Path::new(&format!("{base}-wal")).to_path_buf();
+    let shm_path = Path::new(&format!("{base}-shm")).to_path_buf();
+    if wal_path.exists() {
+        restrict_file_permissions(&wal_path);
+    }
+    if shm_path.exists() {
+        restrict_file_permissions(&shm_path);
+    }
+}
+
+pub fn init_db(app: &tauri::AppHandle) -> Result<DbState, Box<dyn std::error::Error>> {
+    let config_dir = app.path().app_config_dir()?;
+    std::fs::create_dir_all(&config_dir)?;
+    let db_path = config_dir.join("library.db");
+    let pool = DbPool::open_file(&db_path, DEFAULT_READ_POOL_SIZE)
+        .map_err(|err| std::io::Error::other(err.message))?;
+    Ok(pool)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct TempDbDir(PathBuf);
+
+    impl TempDbDir {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "librory_dbpool_test_{}_{}",
+                label,
+                uuid::Uuid::new_v4()
+            ));
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDbDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn runs_all_nine_migrations_and_verifies_pragmas_and_indexes() {
+        let pool = DbPool::open_in_memory().unwrap();
+        pool.with_read(|conn| {
+            let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+            let rt: i64 = conn
+                .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
+                .unwrap();
+            let temp_store: i64 = conn.query_row("PRAGMA temp_store", [], |r| r.get(0)).unwrap();
+            let auto_vac: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)).unwrap();
+            assert_eq!(fk, 1);
+            assert_eq!(rt, 1);
+            assert_eq!(temp_store, 2);
+            assert_eq!(auto_vac, 2); // INCREMENTAL
+
+            let applied: Vec<i64> = conn
+                .prepare("SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+            // Redundant indexes dropped in 009 must be gone
+            let dropped_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_book_content_sections_item', 'idx_study_sessions_phase_date')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(dropped_count, 0);
+
+            // finished_at column and partial indexes added in 009 must exist
+            let has_finished_at: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'finished_at')",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+                != 0;
+            assert!(has_finished_at);
+
+            let res = conn.execute("ATTACH DATABASE ':memory:' AS evil", []);
+            assert!(res.is_err(), "ATTACH DATABASE must stay denied");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn wal_pool_supports_concurrent_reads_and_shutdown_maintenance() {
+        let dir = TempDbDir::new("wal");
+        let db_path = dir.0.join("library.db");
+        let pool = DbPool::open_file(&db_path, 3).unwrap();
+
+        pool.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO items (id, title, author, status, file_path, file_format, finished_at)
+                 VALUES ('i1', 'Libro WAL', 'Autor', 'finished', 'books/i1.pdf', 'pdf', '2026-12-10T10:00:00Z')",
+                [],
+            )
+            .map_err(|e| AppError::from_sqlite("insert", e))?;
+            Ok(())
+        })
+        .unwrap();
+
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for _ in 0..6 {
+                let p = pool.clone();
+                handles.push(scope.spawn(move || {
+                    p.with_read_tx(|tx| {
+                        let count: i64 = tx
+                            .query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0))
+                            .unwrap();
+                        assert_eq!(count, 1);
+                        Ok(())
+                    })
+                    .unwrap();
+                }));
+            }
+            for h in handles {
+                h.join().unwrap();
+            }
+        });
+
+        // Read-only connection must refuse writes
+        let write_err = pool.with_read(|conn| {
+            conn.execute("DELETE FROM items WHERE id = 'i1'", [])
+                .map_err(|e| AppError::from_sqlite("write on ro", e))
+        });
+        assert!(write_err.is_err());
+
+        pool.shutdown_maintenance();
+    }
+
+    #[test]
+    fn schema_triggers_external_content_fts_and_009_bounds_enforce_integrity() {
+        let pool = DbPool::open_in_memory().unwrap();
+        pool.with_write(|conn| {
+            assert!(conn
+                .execute(
+                    "INSERT INTO items (id, title, file_path, file_format) VALUES ('id1', 'Bad', 'books/../library.db', 'pdf')",
+                    [],
+                )
+                .is_err());
+            assert!(conn
+                .execute(
+                    "INSERT INTO items (id, title, file_path, cover_path, file_format) VALUES ('id2', 'Bad', 'books/id2.pdf', 'covers/../evil.webp', 'pdf')",
+                    [],
+                )
+                .is_err());
+            assert!(conn
+                .execute(
+                    "INSERT INTO tags (id, name, color) VALUES ('t1', 'bad', 'red;url(evil)')",
+                    [],
+                )
+                .is_err());
+            conn.execute(
+                "INSERT INTO items (id, title, author, file_path, file_format)
+                 VALUES ('i1', 'Filosofía Política', 'Autor', 'books/i1.pdf', 'pdf')",
+                [],
+            )
+            .unwrap();
+            assert!(conn
+                .execute("UPDATE items SET current_page = -5 WHERE id = 'i1'", [])
+                .is_err());
+
+            // 009 trigger bounds: interval > 3650 or ease > 3.5 must fail
+            assert!(conn
+                .execute(
+                    "INSERT INTO flashcards (id, item_id, front_markdown, due_date, interval_days)
+                     VALUES ('fc_bad1', 'i1', 'Q', '2026-12-14', 4000)",
+                    [],
+                )
+                .is_err());
+            assert!(conn
+                .execute(
+                    "INSERT INTO flashcards (id, item_id, front_markdown, due_date, ease_factor)
+                     VALUES ('fc_bad2', 'i1', 'Q', '2026-12-14', 4.2)",
+                    [],
+                )
+                .is_err());
+
+            conn.execute(
+                "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color)
+                 VALUES ('h1', 'i1', 'Cita epistemológica', 'Nota propia', 3, 'amber')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
+                 VALUES ('i1', 1, 'Cap 1', 'Epistemología aplicada')",
+                [],
+            )
+            .unwrap();
+
+            // Cascade delete + FTS integrity check
+            conn.execute("DELETE FROM items WHERE id = 'i1'", []).unwrap();
+            conn.execute(
+                "INSERT INTO items_fts(items_fts) VALUES('integrity-check')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO highlights_fts(highlights_fts) VALUES('integrity-check')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO book_content_fts(book_content_fts) VALUES('integrity-check')",
+                [],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn fts5_filters_push_down_before_limit_across_domains() {
+        let pool = DbPool::open_in_memory().unwrap();
+        pool.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO items (id, title, author, status, file_path, file_format, updated_at)
+                 VALUES ('book-target', 'Libro Objetivo', 'Autor', 'reading', 'books/book-target.pdf', 'pdf', '2026-12-13T12:00:00Z')",
+                [],
+            )
+            .unwrap();
+            for idx in 0..109 {
+                let book_id = format!("book-extra-{idx:03}");
+                conn.execute(
+                    "INSERT INTO items (id, title, author, status, file_path, file_format, updated_at)
+                     VALUES (?1, ?2, 'Autor', 'to_read', ?3, 'pdf', '2026-12-13T11:00:00Z')",
+                    rusqlite::params![book_id, format!("Extra {idx:03}"), format!("books/{book_id}.pdf")],
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color, created_at, updated_at)
+                 VALUES ('hl-target', 'book-target', 'epistemologia objetivo precisa', '', 12, 'sage', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
+                 VALUES ('note-folder', 'Nota Carpeta', 'epistemologia en carpeta', 'Proyectos', '[]', 'book-target', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                        ('note-root-none', 'Nota Raiz Libre', 'epistemologia libre raiz', '', '[]', NULL, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO flashcards (id, highlight_id, item_id, card_type, front_markdown, back_markdown, source_quote, page_number, state, due_date, interval_days, ease_factor, repetitions, lapses, is_suspended, created_at, updated_at)
+                 VALUES ('fc-mature-due', NULL, 'book-target', 'cloze', 'La {{c1::epistemologia}} estudia el saber', '', 'epistemologia', 5, 'review', '2026-12-10', 30, 2.5, 4, 0, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                        ('fc-suspended', NULL, 'book-target', 'recall', 'Cita epistemologia suspendida', '', 'epistemologia', 7, 'new', '2026-12-20', 0, 2.5, 0, 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+
+            for idx in 0..60 {
+                let ts = format!("2026-12-13T10:{:02}:00Z", idx % 60);
+                conn.execute(
+                    "INSERT INTO highlights (id, item_id, quote_text, note_markdown, page_number, color, created_at, updated_at)
+                     VALUES (?1, 'book-extra-000', 'epistemologia distractor comun', '', 1, 'amber', ?2, ?2)",
+                    rusqlite::params![format!("hl-noise-{idx:02}"), ts],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
+                     VALUES (?1, ?2, 'epistemologia distractor comun', 'Archivo', '[]', 'book-extra-000', 0, ?3, ?3)",
+                    rusqlite::params![format!("note-noise-{idx:02}"), format!("Noise {idx}"), ts],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO flashcards (id, highlight_id, item_id, card_type, front_markdown, back_markdown, source_quote, page_number, state, due_date, interval_days, ease_factor, repetitions, lapses, is_suspended, created_at, updated_at)
+                     VALUES (?1, NULL, 'book-extra-000', 'qa', 'Pregunta epistemologia distractor', 'Respuesta', '', 1, 'learning', '2026-12-30', 1, 2.5, 1, 0, 0, ?2, ?2)",
+                    rusqlite::params![format!("fc-noise-{idx:02}"), ts],
+                )
+                .unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_read(|conn| {
+            let book_options = repos::study::list_pomodoro_book_options(conn)?;
+            assert_eq!(book_options.len(), 110);
+            assert_eq!(book_options[0].id, "book-target");
+
+            let hl_hits = repos::highlights::search_highlights_fts(
+                conn,
+                "epistemologia",
+                Some("sage"),
+                Some("book-target"),
+                Some(50),
+            )?;
+            assert_eq!(hl_hits.len(), 1);
+            assert_eq!(hl_hits[0].highlight.id, "hl-target");
+
+            // Also verify case-insensitive folder filter on notes
+            let note_folder_hits = repos::notes::search_notes_fts(
+                conn,
+                "epistemologia",
+                Some("proyectos"),
+                Some("book-target"),
+                false,
+                Some(50),
+            )?;
+            assert_eq!(note_folder_hits.len(), 1);
+            assert_eq!(note_folder_hits[0].id, "note-folder");
+
+            let fc_mature = repos::flashcards::search_flashcards_fts(
+                conn,
+                "epistemologia",
+                repos::flashcards::FlashcardFtsFilters {
+                    item_id: Some("book-target"),
+                    card_type: Some("cloze"),
+                    status: Some("mature"),
+                    local_date: None,
+                },
+                Some(50),
+            )?;
+            assert_eq!(fc_mature.len(), 1);
+            assert_eq!(fc_mature[0].card.id, "fc-mature-due");
+            Ok(())
+        })
+        .unwrap();
+    }
+}

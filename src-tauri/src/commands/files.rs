@@ -1,0 +1,192 @@
+use crate::db::dto::GcReport;
+use crate::db::DbState;
+use crate::error::AppError;
+use crate::services::export::{
+    export_anki_tsv_service, export_markdown_file_service, export_obsidian_vault_service,
+    VaultExportEntry, VaultExportReport,
+};
+use crate::services::import::{
+    import_book_file_service, pick_importable_files_service, ApprovedImportPaths,
+    ImportedFileReport,
+};
+use crate::services::items_lifecycle;
+use crate::services::storage::{
+    self, get_storage_diagnostics, open_external_url_sync, open_stored_book_sync,
+    read_book_file_from_dir, reveal_stored_book_sync, write_cover_webp_in_dir, StorageDiagnostics,
+};
+use tauri::Manager;
+
+#[tauri::command]
+pub async fn ensure_storage_directories(
+    app: tauri::AppHandle,
+) -> Result<StorageDiagnostics, String> {
+    tauri::async_runtime::spawn_blocking(move || get_storage_diagnostics(&app))
+        .await
+        .map_err(|_| "Error interno al verificar almacenamiento local.".to_string())?
+}
+
+#[tauri::command]
+pub async fn read_book_file(
+    app: tauri::AppHandle,
+    relative_path: String,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| "No se pudo resolver el directorio local.".to_string())?;
+        let books_dir = app_data.join("books");
+        let bytes = read_book_file_from_dir(&books_dir, &relative_path)?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|_| "Error interno al leer el libro local.".to_string())?
+}
+
+#[tauri::command]
+pub async fn write_cover_webp(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
+    let item_id = request
+        .headers()
+        .get("x-item-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .ok_or_else(|| "Falta el identificador de portada (x-item-id).".to_string())?
+        .to_string();
+
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            storage::validate_cover_payload(&item_id, raw)?;
+            raw.clone()
+        }
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("La portada debe enviarse como bytes WebP sin codificar.".to_string());
+        }
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| "No se pudo resolver el directorio local.".to_string())?;
+        let covers_dir = app_data.join("covers");
+        write_cover_webp_in_dir(&covers_dir, &item_id, &bytes)
+    })
+    .await
+    .map_err(|_| "Error interno al guardar la portada.".to_string())?
+}
+
+#[tauri::command]
+pub async fn remove_stored_file(
+    app: tauri::AppHandle,
+    relative_path: String,
+) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| AppError::io("No se pudo resolver el directorio local."))?;
+        let _ = storage::remove_stored_file_checked(&app_data, &relative_path)?;
+        Ok(())
+    })
+    .await
+    .map_err(|_| AppError::internal("Error interno al eliminar el archivo local."))?
+}
+
+#[tauri::command]
+pub async fn gc_orphan_files(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DbState>,
+) -> Result<GcReport, AppError> {
+    let pool = state.inner().clone();
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| AppError::io("No se pudo resolver el directorio local."))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        items_lifecycle::run_orphan_gc(&pool, &app_data, 300)
+    })
+    .await
+    .map_err(|_| AppError::internal("Error interno ejecutando limpieza de archivos huérfanos."))?
+}
+
+#[tauri::command]
+pub async fn open_stored_book(app: tauri::AppHandle, relative_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_stored_book_sync(&app, &relative_path))
+        .await
+        .map_err(|_| "Error interno al abrir el libro externamente.".to_string())?
+}
+
+#[tauri::command]
+pub async fn reveal_stored_book(
+    app: tauri::AppHandle,
+    relative_path: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || reveal_stored_book_sync(&app, &relative_path))
+        .await
+        .map_err(|_| "Error interno al revelar el archivo.".to_string())?
+}
+
+#[tauri::command]
+pub async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let url_clone = url;
+    tauri::async_runtime::spawn_blocking(move || open_external_url_sync(&app, &url_clone))
+        .await
+        .map_err(|_| "Error interno al abrir el enlace en el navegador.".to_string())?
+}
+
+#[tauri::command]
+pub async fn pick_importable_files(
+    app: tauri::AppHandle,
+    approved: tauri::State<'_, ApprovedImportPaths>,
+) -> Result<Vec<String>, String> {
+    pick_importable_files_service(app, approved.inner()).await
+}
+
+#[tauri::command]
+pub async fn import_book_file(
+    app: tauri::AppHandle,
+    approved: tauri::State<'_, ApprovedImportPaths>,
+    db: tauri::State<'_, DbState>,
+    source_path: String,
+    item_id: String,
+    batch_hashes: Option<Vec<String>>,
+) -> Result<ImportedFileReport, String> {
+    import_book_file_service(
+        app,
+        approved.inner().clone(),
+        db.inner().clone(),
+        source_path,
+        item_id,
+        batch_hashes,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn export_markdown_file(
+    app: tauri::AppHandle,
+    suggested_filename: String,
+    content: String,
+) -> Result<Option<String>, String> {
+    export_markdown_file_service(app, suggested_filename, content).await
+}
+
+#[tauri::command]
+pub async fn export_obsidian_vault(
+    app: tauri::AppHandle,
+    entries: Vec<VaultExportEntry>,
+) -> Result<Option<VaultExportReport>, String> {
+    export_obsidian_vault_service(app, entries).await
+}
+
+#[tauri::command]
+pub async fn export_anki_tsv(
+    app: tauri::AppHandle,
+    suggested_filename: String,
+    content: String,
+) -> Result<Option<String>, String> {
+    export_anki_tsv_service(app, suggested_filename, content).await
+}

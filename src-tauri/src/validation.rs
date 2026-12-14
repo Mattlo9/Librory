@@ -233,46 +233,9 @@ pub fn validate_webp_magic(bytes: &[u8]) -> bool {
 }
 
 pub fn validate_iso_date_key(date: &str) -> Result<(), String> {
-    let bytes = date.as_bytes();
-    if bytes.len() != 10
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || !(0..4)
-            .chain(5..7)
-            .chain(8..10)
-            .all(|idx| bytes[idx].is_ascii_digit())
-    {
-        return Err("Formato de fecha inválido (esperado YYYY-MM-DD).".to_string());
-    }
-    let year: u32 = date[0..4]
-        .parse()
-        .map_err(|_| "Año de fecha inválido.".to_string())?;
-    let month: u32 = date[5..7]
-        .parse()
-        .map_err(|_| "Mes de fecha inválido.".to_string())?;
-    let day: u32 = date[8..10]
-        .parse()
-        .map_err(|_| "Día de fecha inválido.".to_string())?;
-    if !(1970..=2200).contains(&year) || !(1..=12).contains(&month) {
-        return Err("Fecha fuera de rango válido.".to_string());
-    }
-    let is_leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
-    let max_day = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    };
-    if !(1..=max_day).contains(&day) {
-        return Err("Fecha fuera de rango válido.".to_string());
-    }
-    Ok(())
+    crate::time::parse_iso_date_to_days(date)
+        .map(|_| ())
+        .map_err(String::from)
 }
 
 pub fn validate_hex_color(color: &str) -> Result<(), String> {
@@ -547,7 +510,7 @@ mod tests {
             "Notas 2026/a b c/_CON"
         );
         assert_eq!(
-            crate::export::sanitize_folder_segments("Notas: 2026/a<b*c/CON"),
+            crate::services::export::sanitize_folder_segments("Notas: 2026/a<b*c/CON"),
             vec!["Notas 2026", "a b c", "_CON"]
         );
     }

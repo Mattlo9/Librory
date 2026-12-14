@@ -1,0 +1,965 @@
+use crate::db::dto::{
+    CreateItemInput, FtsSearchResult, ItemFilePathsRow, ItemFilter, LibraryItem,
+    LibraryItemWithRelations, NavigationCounts, SaveReadingProgressInput, UpdateItemInput,
+};
+use crate::db::repos::{
+    clean_bounded_text, dedup_bulk_ids, map_library_item, validate_file_format,
+    validate_item_status, validate_item_type, ITEMS_COLUMNS, ITEMS_COLUMNS_ALIASED, MAX_AUTHOR_LEN,
+    MAX_BULK_IDS, MAX_TEXT_FIELD_LEN, MAX_TITLE_LEN,
+};
+use crate::error::AppError;
+use crate::time;
+use crate::validation::{
+    clamp_limit, sanitize_fts_query, validate_cover_relative_path, validate_iso_date_key,
+    validate_item_file_path, validate_item_id,
+};
+use rusqlite::{
+    params, params_from_iter, types::Value, Connection, OptionalExtension, Transaction,
+};
+use std::collections::{HashMap, HashSet};
+
+fn resolve_order_clause(sort_by: Option<&str>, recent_only: bool) -> &'static str {
+    if recent_only {
+        return "ORDER BY i.last_opened_at DESC";
+    }
+    match sort_by {
+        Some("title_asc") => "ORDER BY i.title COLLATE NOCASE ASC",
+        Some("author_asc") => {
+            "ORDER BY CASE WHEN i.author = '' THEN 1 ELSE 0 END, i.author COLLATE NOCASE ASC, i.title COLLATE NOCASE ASC"
+        }
+        _ => "ORDER BY i.created_at DESC",
+    }
+}
+
+pub struct FilterSql {
+    pub empty_result: bool,
+    pub where_sql: String,
+    pub params: Vec<Value>,
+}
+
+pub fn build_filter_sql(filter: &ItemFilter) -> Result<FilterSql, AppError> {
+    let mut clauses = Vec::new();
+    let mut values: Vec<Value> = Vec::new();
+
+    if let Some(ref shelf_ids) = filter.shelf_ids {
+        if shelf_ids.is_empty() {
+            return Ok(FilterSql {
+                empty_result: true,
+                where_sql: String::new(),
+                params: Vec::new(),
+            });
+        }
+        if shelf_ids.len() > MAX_BULK_IDS {
+            return Err(AppError::validation("Demasiadas estanterías en el filtro."));
+        }
+        let mut seen = HashSet::with_capacity(shelf_ids.len());
+        let unique: Vec<&str> = shelf_ids
+            .iter()
+            .filter(|id| !id.is_empty() && seen.insert(id.as_str()))
+            .map(String::as_str)
+            .collect();
+        if unique.is_empty() {
+            return Ok(FilterSql {
+                empty_result: true,
+                where_sql: String::new(),
+                params: Vec::new(),
+            });
+        }
+        if unique.len() == 1 {
+            values.push(Value::Text(unique[0].to_string()));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM item_shelves ishf WHERE ishf.item_id = i.id AND ishf.shelf_id = ?{})",
+                values.len()
+            ));
+        } else {
+            let ids_json = serde_json::to_string(&unique)
+                .map_err(|_| AppError::internal("Error serializando filtro de estanterías."))?;
+            values.push(Value::Text(ids_json));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM item_shelves ishf WHERE ishf.item_id = i.id AND ishf.shelf_id IN (SELECT value FROM json_each(?{})))",
+                values.len()
+            ));
+        }
+    } else if let Some(ref shelf_id) = filter.shelf_id {
+        if !shelf_id.is_empty() {
+            values.push(Value::Text(shelf_id.clone()));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM item_shelves ishf WHERE ishf.item_id = i.id AND ishf.shelf_id = ?{})",
+                values.len()
+            ));
+        }
+    }
+
+    if let Some(ref tag_id) = filter.tag_id {
+        if !tag_id.is_empty() {
+            values.push(Value::Text(tag_id.clone()));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM item_tags itag WHERE itag.item_id = i.id AND itag.tag_id = ?{})",
+                values.len()
+            ));
+        }
+    }
+
+    if let Some(ref status) = filter.status {
+        validate_item_status(status)?;
+        values.push(Value::Text(status.clone()));
+        clauses.push(format!("i.status = ?{}", values.len()));
+    }
+
+    if let Some(ref item_type) = filter.item_type {
+        validate_item_type(item_type)?;
+        values.push(Value::Text(item_type.clone()));
+        clauses.push(format!("i.type = ?{}", values.len()));
+    }
+
+    if filter.favorite_only.unwrap_or(false) {
+        clauses.push("i.is_favorite = 1".to_string());
+    }
+
+    if filter.recent_only.unwrap_or(false) {
+        clauses.push("i.last_opened_at IS NOT NULL".to_string());
+    }
+
+    Ok(FilterSql {
+        empty_result: false,
+        where_sql: if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", clauses.join(" AND "))
+        },
+        params: values,
+    })
+}
+
+pub fn query_item_by_id_internal(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<LibraryItem>, AppError> {
+    let sql = format!("SELECT {ITEMS_COLUMNS} FROM items WHERE id = ?1 LIMIT 1");
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|err| AppError::from_sqlite("Error preparando consulta de libro", err))?;
+    stmt.query_row(params![id], map_library_item)
+        .optional()
+        .map_err(|err| AppError::from_sqlite("Error consultando libro", err))
+}
+
+pub fn query_list_items_with_parts(
+    conn: &Connection,
+    mut parts: FilterSql,
+    sort_by: Option<&str>,
+    recent_only: bool,
+    limit: Option<i64>,
+) -> Result<Vec<LibraryItem>, AppError> {
+    if parts.empty_result {
+        return Ok(Vec::new());
+    }
+
+    let order_sql = resolve_order_clause(sort_by, recent_only);
+    let mut limit_sql = String::new();
+    if let Some(limit_val) = limit {
+        if limit_val > 0 {
+            let safe_limit = limit_val.min(10_000);
+            parts.params.push(Value::Integer(safe_limit));
+            limit_sql = format!("LIMIT ?{}", parts.params.len());
+        }
+    }
+
+    let sql = format!(
+        "SELECT {ITEMS_COLUMNS_ALIASED} FROM items i {} {} {}",
+        parts.where_sql, order_sql, limit_sql
+    );
+    // Dynamic filter + sort uses `prepare()` to avoid thrashing the 96-entry statement cache.
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|err| AppError::from_sqlite("Error preparando consulta de libros", err))?;
+    let rows = stmt
+        .query_map(params_from_iter(parts.params.iter()), map_library_item)
+        .map_err(|err| AppError::from_sqlite("Error ejecutando consulta de libros", err))?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| AppError::from_sqlite("Error leyendo libro", err))?);
+    }
+    Ok(out)
+}
+
+pub fn list_items_with_relations(
+    tx: &Transaction<'_>,
+    parts: FilterSql,
+    sort_by: Option<&str>,
+    recent_only: bool,
+    limit: Option<i64>,
+) -> Result<Vec<LibraryItemWithRelations>, AppError> {
+    let items = query_list_items_with_parts(tx, parts, sort_by, recent_only, limit)?;
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let item_ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+    let ids_json = serde_json::to_string(&item_ids)
+        .map_err(|_| AppError::internal("Error serializando IDs de recursos."))?;
+
+    let mut shelves_by_item: HashMap<String, Vec<String>> = HashMap::new();
+    let mut tags_by_item: HashMap<String, Vec<String>> = HashMap::new();
+
+    {
+        let mut stmt_s = tx
+            .prepare_cached(
+                "SELECT item_id, shelf_id
+                 FROM item_shelves
+                 WHERE item_id IN (SELECT value FROM json_each(?1))",
+            )
+            .map_err(|err| AppError::from_sqlite("Error consultando estanterías de libros", err))?;
+        let shelf_rows = stmt_s
+            .query_map(params![&ids_json], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|err| AppError::from_sqlite("Error consultando estanterías de libros", err))?;
+        for pair in shelf_rows {
+            let (item_id, shelf_id) = pair
+                .map_err(|err| AppError::from_sqlite("Error leyendo estantería de libro", err))?;
+            shelves_by_item.entry(item_id).or_default().push(shelf_id);
+        }
+    }
+
+    {
+        let mut stmt_t = tx
+            .prepare_cached(
+                "SELECT item_id, tag_id
+                 FROM item_tags
+                 WHERE item_id IN (SELECT value FROM json_each(?1))",
+            )
+            .map_err(|err| AppError::from_sqlite("Error consultando etiquetas de libros", err))?;
+        let tag_rows = stmt_t
+            .query_map(params![&ids_json], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|err| AppError::from_sqlite("Error consultando etiquetas de libros", err))?;
+        for pair in tag_rows {
+            let (item_id, tag_id) =
+                pair.map_err(|err| AppError::from_sqlite("Error leyendo etiqueta de libro", err))?;
+            tags_by_item.entry(item_id).or_default().push(tag_id);
+        }
+    }
+
+    Ok(items
+        .into_iter()
+        .map(|item| {
+            let shelf_ids = shelves_by_item.remove(&item.id).unwrap_or_default();
+            let tag_ids = tags_by_item.remove(&item.id).unwrap_or_default();
+            LibraryItemWithRelations {
+                item,
+                shelf_ids,
+                tag_ids,
+            }
+        })
+        .collect())
+}
+
+pub fn get_item_with_relations_by_id(
+    tx: &Transaction<'_>,
+    id: &str,
+) -> Result<Option<LibraryItemWithRelations>, AppError> {
+    let Some(item) = query_item_by_id_internal(tx, id)? else {
+        return Ok(None);
+    };
+
+    let shelf_ids: Vec<String> = {
+        let mut stmt_s = tx
+            .prepare_cached("SELECT shelf_id FROM item_shelves WHERE item_id = ?1")
+            .map_err(|err| AppError::from_sqlite("Error consultando estanterías del libro", err))?;
+        let rows = stmt_s
+            .query_map(params![id], |r| r.get::<_, String>(0))
+            .map_err(|err| AppError::from_sqlite("Error consultando estanterías del libro", err))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|err| AppError::from_sqlite("Error leyendo estanterías del libro", err))?
+    };
+
+    let tag_ids: Vec<String> = {
+        let mut stmt_t = tx
+            .prepare_cached("SELECT tag_id FROM item_tags WHERE item_id = ?1")
+            .map_err(|err| AppError::from_sqlite("Error consultando etiquetas del libro", err))?;
+        let rows = stmt_t
+            .query_map(params![id], |r| r.get::<_, String>(0))
+            .map_err(|err| AppError::from_sqlite("Error consultando etiquetas del libro", err))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|err| AppError::from_sqlite("Error leyendo etiquetas del libro", err))?
+    };
+
+    Ok(Some(LibraryItemWithRelations {
+        item,
+        shelf_ids,
+        tag_ids,
+    }))
+}
+
+pub struct PreparedCreateItem {
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub item_type: String,
+    pub status: String,
+    pub file_path: String,
+    pub cover_path: Option<String>,
+    pub file_format: String,
+    pub file_hash: Option<String>,
+    pub file_size: i64,
+    pub page_count: i64,
+    pub current_page: i64,
+    pub is_favorite: i64,
+    pub notes: String,
+    pub finished_at: Option<String>,
+    pub now: String,
+}
+
+pub fn prepare_create_item(input: CreateItemInput) -> Result<PreparedCreateItem, AppError> {
+    let id = match input.id {
+        Some(raw) => {
+            validate_item_id(&raw).map_err(AppError::validation)?;
+            raw
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    };
+    let title = clean_bounded_text(input.title.trim(), MAX_TITLE_LEN);
+    if title.is_empty() {
+        return Err(AppError::validation(
+            "El título del recurso no puede estar vacío.",
+        ));
+    }
+    let author = clean_bounded_text(input.author.as_deref().unwrap_or("").trim(), MAX_AUTHOR_LEN);
+    let item_type =
+        validate_item_type(input.item_type.as_deref().unwrap_or("unsorted"))?.to_string();
+    let status = validate_item_status(input.status.as_deref().unwrap_or("inbox"))?.to_string();
+    let file_format = validate_file_format(&input.file_format)?.to_string();
+    validate_item_file_path(&input.file_path).map_err(AppError::validation)?;
+    if let Some(ref cover) = input.cover_path {
+        validate_cover_relative_path(cover).map_err(AppError::validation)?;
+    }
+    let now = time::utc_now_iso();
+    let finished_at = if status == "finished" {
+        Some(now.clone())
+    } else {
+        None
+    };
+
+    Ok(PreparedCreateItem {
+        id,
+        title,
+        author,
+        item_type,
+        status,
+        file_path: input.file_path,
+        cover_path: input.cover_path,
+        file_format,
+        file_hash: input.file_hash,
+        file_size: input.file_size.unwrap_or(0).max(0),
+        page_count: input.page_count.unwrap_or(0).max(0),
+        current_page: input.current_page.unwrap_or(0).max(0),
+        is_favorite: if input.is_favorite.unwrap_or(0) == 1 {
+            1
+        } else {
+            0
+        },
+        notes: clean_bounded_text(input.notes.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN),
+        finished_at,
+        now,
+    })
+}
+
+pub fn create_item(
+    conn: &Connection,
+    prepared: PreparedCreateItem,
+) -> Result<LibraryItem, AppError> {
+    let sql = format!(
+        "INSERT INTO items (
+            id, title, author, type, status, file_path, cover_path,
+            file_format, file_hash, file_size, page_count, current_page,
+            is_favorite, notes, finished_at, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
+         RETURNING {ITEMS_COLUMNS}"
+    );
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|err| AppError::from_sqlite("No se pudo preparar la creación del recurso", err))?;
+    stmt.query_row(
+        params![
+            prepared.id,
+            prepared.title,
+            prepared.author,
+            prepared.item_type,
+            prepared.status,
+            prepared.file_path,
+            prepared.cover_path,
+            prepared.file_format,
+            prepared.file_hash,
+            prepared.file_size,
+            prepared.page_count,
+            prepared.current_page,
+            prepared.is_favorite,
+            prepared.notes,
+            prepared.finished_at,
+            prepared.now,
+        ],
+        map_library_item,
+    )
+    .map_err(|err| AppError::from_sqlite("No se pudo guardar el recurso", err))
+}
+
+pub fn update_item(
+    conn: &Connection,
+    id: &str,
+    patch: UpdateItemInput,
+) -> Result<Option<LibraryItem>, AppError> {
+    let mut assignments: Vec<String> = Vec::new();
+    let mut values: Vec<Value> = Vec::new();
+    let now = time::utc_now_iso();
+
+    if let Some(title) = patch.title {
+        let cleaned = clean_bounded_text(title.trim(), MAX_TITLE_LEN);
+        if cleaned.is_empty() {
+            return Err(AppError::validation("El título no puede estar vacío."));
+        }
+        values.push(Value::Text(cleaned));
+        assignments.push(format!("title = ?{}", values.len()));
+    }
+    if let Some(author) = patch.author {
+        values.push(Value::Text(clean_bounded_text(
+            author.trim(),
+            MAX_AUTHOR_LEN,
+        )));
+        assignments.push(format!("author = ?{}", values.len()));
+    }
+    if let Some(item_type) = patch.item_type {
+        validate_item_type(&item_type)?;
+        values.push(Value::Text(item_type));
+        assignments.push(format!("type = ?{}", values.len()));
+    }
+    if let Some(status) = patch.status {
+        validate_item_status(&status)?;
+        values.push(Value::Text(status.clone()));
+        assignments.push(format!("status = ?{}", values.len()));
+        if status == "finished" {
+            values.push(Value::Text(now.clone()));
+            assignments.push(format!(
+                "finished_at = COALESCE(finished_at, ?{})",
+                values.len()
+            ));
+        } else {
+            assignments.push("finished_at = NULL".to_string());
+        }
+    }
+    if let Some(cover_opt) = patch.cover_path {
+        if let Some(ref cover) = cover_opt {
+            validate_cover_relative_path(cover).map_err(AppError::validation)?;
+            values.push(Value::Text(cover.clone()));
+        } else {
+            values.push(Value::Null);
+        }
+        assignments.push(format!("cover_path = ?{}", values.len()));
+    }
+    if let Some(page_count) = patch.page_count {
+        if page_count < 0 {
+            return Err(AppError::validation(
+                "El conteo de páginas no puede ser negativo.",
+            ));
+        }
+        values.push(Value::Integer(page_count));
+        assignments.push(format!("page_count = ?{}", values.len()));
+    }
+    if let Some(current_page) = patch.current_page {
+        if current_page < 0 {
+            return Err(AppError::validation(
+                "La página actual no puede ser negativa.",
+            ));
+        }
+        values.push(Value::Integer(current_page));
+        assignments.push(format!("current_page = ?{}", values.len()));
+    }
+    if let Some(is_favorite) = patch.is_favorite {
+        if is_favorite != 0 && is_favorite != 1 {
+            return Err(AppError::validation("Valor de favorito inválido."));
+        }
+        values.push(Value::Integer(is_favorite));
+        assignments.push(format!("is_favorite = ?{}", values.len()));
+    }
+    if let Some(notes) = patch.notes {
+        values.push(Value::Text(clean_bounded_text(&notes, MAX_TEXT_FIELD_LEN)));
+        assignments.push(format!("notes = ?{}", values.len()));
+    }
+    if let Some(last_opened_opt) = patch.last_opened_at {
+        match last_opened_opt {
+            Some(ts) => values.push(Value::Text(clean_bounded_text(&ts, 64))),
+            None => values.push(Value::Null),
+        }
+        assignments.push(format!("last_opened_at = ?{}", values.len()));
+    }
+
+    if assignments.is_empty() {
+        return query_item_by_id_internal(conn, id);
+    }
+
+    values.push(Value::Text(now));
+    assignments.push(format!("updated_at = ?{}", values.len()));
+    values.push(Value::Text(id.to_string()));
+
+    let sql = format!(
+        "UPDATE items SET {} WHERE id = ?{} RETURNING {ITEMS_COLUMNS}",
+        assignments.join(", "),
+        values.len()
+    );
+    // Dynamic SET combinations use `prepare()` so they never evict hot static queries.
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|err| AppError::from_sqlite("Error preparando actualización de recurso", err))?;
+    stmt.query_row(params_from_iter(values.iter()), map_library_item)
+        .optional()
+        .map_err(|err| AppError::from_sqlite("Error actualizando recurso", err))
+}
+
+pub fn bulk_update_items_status(
+    tx: &Transaction<'_>,
+    ids: Vec<String>,
+    status: &str,
+) -> Result<(), AppError> {
+    validate_item_status(status)?;
+    let unique = dedup_bulk_ids(ids)?;
+    if unique.is_empty() {
+        return Ok(());
+    }
+    let ids_json = serde_json::to_string(&unique)
+        .map_err(|_| AppError::internal("Error serializando IDs en lote."))?;
+    let now = time::utc_now_iso();
+
+    if status == "finished" {
+        let mut stmt = tx
+            .prepare_cached(
+                "UPDATE items
+                 SET status = ?1, finished_at = COALESCE(finished_at, ?2), updated_at = ?2
+                 WHERE id IN (SELECT value FROM json_each(?3))",
+            )
+            .map_err(|err| AppError::from_sqlite("Error preparando actualización en lote", err))?;
+        stmt.execute(params![status, now, ids_json])
+            .map_err(|err| AppError::from_sqlite("Error actualizando estados en lote", err))?;
+    } else {
+        let mut stmt = tx
+            .prepare_cached(
+                "UPDATE items
+                 SET status = ?1, finished_at = NULL, updated_at = ?2
+                 WHERE id IN (SELECT value FROM json_each(?3))",
+            )
+            .map_err(|err| AppError::from_sqlite("Error preparando actualización en lote", err))?;
+        stmt.execute(params![status, now, ids_json])
+            .map_err(|err| AppError::from_sqlite("Error actualizando estados en lote", err))?;
+    }
+    Ok(())
+}
+
+pub fn bulk_delete_items(
+    tx: &Transaction<'_>,
+    ids: Vec<String>,
+) -> Result<Vec<ItemFilePathsRow>, AppError> {
+    let unique = dedup_bulk_ids(ids)?;
+    if unique.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids_json = serde_json::to_string(&unique)
+        .map_err(|_| AppError::internal("Error serializando IDs para eliminación."))?;
+
+    let mut stmt = tx
+        .prepare_cached(
+            "DELETE FROM items
+             WHERE id IN (SELECT value FROM json_each(?1))
+             RETURNING id, file_path, cover_path",
+        )
+        .map_err(|err| AppError::from_sqlite("Error preparando eliminación en lote", err))?;
+    let mapped = stmt
+        .query_map(params![ids_json], |r| {
+            Ok(ItemFilePathsRow {
+                id: r.get(0)?,
+                file_path: r.get(1)?,
+                cover_path: r.get(2)?,
+            })
+        })
+        .map_err(|err| AppError::from_sqlite("Error ejecutando eliminación en lote", err))?;
+    mapped
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| AppError::from_sqlite("Error leyendo rutas eliminadas", err))
+}
+
+pub fn save_reading_progress(
+    tx: &Transaction<'_>,
+    input: SaveReadingProgressInput,
+) -> Result<Option<LibraryItem>, AppError> {
+    if !input.current_page.is_finite() {
+        return Err(AppError::validation(
+            "La página actual no es un número válido.",
+        ));
+    }
+    let input_page_count = match input.page_count {
+        Some(v) if v.is_finite() && v > 0.0 => Some(v.floor() as i64),
+        Some(v) if !v.is_finite() => {
+            return Err(AppError::validation(
+                "El total de páginas no es un número válido.",
+            ))
+        }
+        _ => None,
+    };
+
+    let existing: Option<(i64, String, Option<String>)> = {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT page_count, status, finished_at FROM items WHERE id = ?1 LIMIT 1",
+            )
+            .map_err(|err| AppError::from_sqlite("Error consultando progreso actual", err))?;
+        stmt.query_row(params![&input.item_id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .optional()
+        .map_err(|err| AppError::from_sqlite("Error leyendo progreso actual", err))?
+    };
+
+    let Some((existing_page_count, existing_status, existing_finished_at)) = existing else {
+        return Ok(None);
+    };
+
+    let resolved_page_count = input_page_count.unwrap_or(existing_page_count).max(0);
+    let floored_page = (input.current_page.floor() as i64).max(1);
+    let clamped_page = if resolved_page_count > 0 {
+        floored_page.min(resolved_page_count)
+    } else {
+        floored_page
+    };
+
+    let next_status = match input.mark_finished {
+        Some(true) => "finished",
+        Some(false) if existing_status == "finished" => "reading",
+        None if existing_status == "inbox" || existing_status == "to_read" => "reading",
+        _ => existing_status.as_str(),
+    };
+
+    let now = time::utc_now_iso();
+    let next_finished_at = if next_status == "finished" {
+        existing_finished_at.or_else(|| Some(now.clone()))
+    } else {
+        None
+    };
+
+    let update_sql = format!(
+        "UPDATE items
+         SET current_page = ?1,
+             page_count = ?2,
+             status = ?3,
+             finished_at = ?4,
+             last_opened_at = ?5,
+             updated_at = ?5
+         WHERE id = ?6
+         RETURNING {ITEMS_COLUMNS}"
+    );
+    let mut stmt = tx
+        .prepare_cached(&update_sql)
+        .map_err(|err| AppError::from_sqlite("Error preparando progreso de lectura", err))?;
+    stmt.query_row(
+        params![
+            clamped_page,
+            resolved_page_count,
+            next_status,
+            next_finished_at,
+            now,
+            input.item_id
+        ],
+        map_library_item,
+    )
+    .optional()
+    .map_err(|err| AppError::from_sqlite("Error guardando progreso de lectura", err))
+}
+
+pub fn search_items_fts(
+    conn: &Connection,
+    query: &str,
+    limit: Option<i64>,
+) -> Result<Vec<FtsSearchResult>, AppError> {
+    let match_expr = sanitize_fts_query(query);
+    if match_expr.is_empty() {
+        return Ok(Vec::new());
+    }
+    let safe_limit = clamp_limit(limit, 40, 200);
+    let sql = format!(
+        "SELECT {ITEMS_COLUMNS_ALIASED}, bm25(items_fts) AS fts_rank
+         FROM items_fts
+         INNER JOIN items i ON i.rowid = items_fts.rowid
+         WHERE items_fts MATCH ?1
+         ORDER BY fts_rank ASC
+         LIMIT ?2"
+    );
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|err| AppError::from_sqlite("Error preparando búsqueda FTS5", err))?;
+    let rows = stmt
+        .query_map(params![match_expr, safe_limit], |r| {
+            let item = map_library_item(r)?;
+            let rank: f64 = r.get(18)?;
+            Ok(FtsSearchResult { item, rank })
+        })
+        .map_err(|err| AppError::from_sqlite("Error ejecutando búsqueda FTS5", err))?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| AppError::from_sqlite("Error leyendo resultado FTS5", err))?);
+    }
+    Ok(out)
+}
+
+pub fn get_item_counts_by_type(
+    conn: &Connection,
+    filter: ItemFilter,
+) -> Result<HashMap<String, i64>, AppError> {
+    let mut f = filter;
+    f.item_type = None;
+    let parts = build_filter_sql(&f)?;
+
+    let mut counts: HashMap<String, i64> = [
+        "all", "book", "summary", "article", "paper", "course", "unsorted",
+    ]
+    .into_iter()
+    .map(|k| (k.to_string(), 0))
+    .collect();
+
+    if parts.empty_result {
+        return Ok(counts);
+    }
+
+    let sql = format!(
+        "SELECT i.type, COUNT(*) AS count FROM items i {} GROUP BY i.type",
+        parts.where_sql
+    );
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|err| AppError::from_sqlite("Error contando recursos por tipo", err))?;
+    let rows = stmt
+        .query_map(params_from_iter(parts.params.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })
+        .map_err(|err| AppError::from_sqlite("Error contando recursos por tipo", err))?;
+
+    let mut total = 0i64;
+    for row in rows {
+        let (k, c) = row.map_err(|err| AppError::from_sqlite("Error leyendo conteo", err))?;
+        counts.insert(k, c);
+        total += c;
+    }
+    counts.insert("all".to_string(), total);
+    Ok(counts)
+}
+
+pub fn get_item_counts_by_status(
+    conn: &Connection,
+    filter: ItemFilter,
+) -> Result<HashMap<String, i64>, AppError> {
+    let mut f = filter;
+    f.status = None;
+    let parts = build_filter_sql(&f)?;
+
+    let mut counts: HashMap<String, i64> = [
+        "all",
+        "inbox",
+        "to_read",
+        "reading",
+        "reference",
+        "finished",
+    ]
+    .into_iter()
+    .map(|k| (k.to_string(), 0))
+    .collect();
+
+    if parts.empty_result {
+        return Ok(counts);
+    }
+
+    let sql = format!(
+        "SELECT i.status, COUNT(*) AS count FROM items i {} GROUP BY i.status",
+        parts.where_sql
+    );
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|err| AppError::from_sqlite("Error contando recursos por estado", err))?;
+    let rows = stmt
+        .query_map(params_from_iter(parts.params.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })
+        .map_err(|err| AppError::from_sqlite("Error contando recursos por estado", err))?;
+
+    let mut total = 0i64;
+    for row in rows {
+        let (k, c) = row.map_err(|err| AppError::from_sqlite("Error leyendo conteo", err))?;
+        counts.insert(k, c);
+        total += c;
+    }
+    counts.insert("all".to_string(), total);
+    Ok(counts)
+}
+
+pub fn get_navigation_counts(
+    conn: &Connection,
+    local_date: Option<&str>,
+) -> Result<NavigationCounts, AppError> {
+    if let Some(d) = local_date {
+        validate_iso_date_key(d).map_err(AppError::validation)?;
+    }
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT
+                (SELECT COUNT(*) FROM items WHERE status = 'inbox'),
+                (SELECT COUNT(*) FROM items),
+                (SELECT COUNT(*) FROM items WHERE is_favorite = 1),
+                (SELECT COUNT(*) FROM items WHERE last_opened_at IS NOT NULL),
+                (SELECT COUNT(*) FROM highlights),
+                (SELECT COUNT(*) FROM notes),
+                (SELECT COUNT(*) FROM flashcards WHERE is_suspended = 0 AND due_date <= COALESCE(?1, date('now', 'localtime')))",
+        )
+        .map_err(|err| AppError::from_sqlite("Error preparando conteos de navegación", err))?;
+    stmt.query_row(params![local_date], |r| {
+        Ok(NavigationCounts {
+            inbox: r.get(0)?,
+            all: r.get(1)?,
+            favorites: r.get(2)?,
+            recent: r.get(3)?,
+            highlights: r.get(4)?,
+            notes: r.get(5)?,
+            due_flashcards: r.get(6)?,
+        })
+    })
+    .map_err(|err| AppError::from_sqlite("Error consultando conteos de navegación", err))
+}
+
+pub fn has_sample_items(conn: &Connection) -> Result<bool, AppError> {
+    let mut stmt = conn
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM items WHERE file_path GLOB 'sample/*')")
+        .map_err(|err| AppError::from_sqlite("Error verificando colección de ejemplo", err))?;
+    let exists: i64 = stmt
+        .query_row([], |r| r.get(0))
+        .map_err(|err| AppError::from_sqlite("Error consultando colección de ejemplo", err))?;
+    Ok(exists != 0)
+}
+
+pub fn has_file_hash(conn: &Connection, file_hash: &str) -> Result<bool, AppError> {
+    let mut stmt = conn
+        .prepare_cached("SELECT 1 FROM items WHERE file_hash = ?1 LIMIT 1")
+        .map_err(|err| AppError::from_sqlite("Error verificando duplicado", err))?;
+    let found = stmt
+        .query_row(params![file_hash], |_| Ok(()))
+        .optional()
+        .map_err(|err| AppError::from_sqlite("Error consultando duplicado", err))?;
+    Ok(found.is_some())
+}
+
+pub fn list_referenced_storage_paths(conn: &Connection) -> Result<HashSet<String>, AppError> {
+    let mut paths = HashSet::new();
+    let mut stmt = conn
+        .prepare_cached("SELECT file_path, cover_path FROM items")
+        .map_err(|err| AppError::from_sqlite("Error consultando archivos referenciados", err))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(|err| AppError::from_sqlite("Error leyendo archivos referenciados", err))?;
+    for row in rows {
+        let (file_path, cover_path) =
+            row.map_err(|err| AppError::from_sqlite("Error leyendo rutas referenciadas", err))?;
+        if file_path.starts_with("books/") {
+            paths.insert(file_path);
+        }
+        if let Some(cover) = cover_path {
+            if cover.starts_with("covers/") {
+                paths.insert(cover);
+            }
+        }
+    }
+    Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::DbPool;
+
+    #[test]
+    fn finished_at_is_frozen_across_non_status_edits_and_cleared_on_reopen() {
+        let pool = DbPool::open_in_memory().unwrap();
+        let created = pool
+            .with_write(|conn| {
+                let prepared = prepare_create_item(CreateItemInput {
+                    id: Some("item-fin".to_string()),
+                    title: "Libro Terminado".to_string(),
+                    author: Some("Autor".to_string()),
+                    item_type: Some("book".to_string()),
+                    status: Some("finished".to_string()),
+                    file_path: "books/item-fin.pdf".to_string(),
+                    cover_path: None,
+                    file_format: "pdf".to_string(),
+                    file_hash: None,
+                    file_size: Some(1024),
+                    page_count: Some(200),
+                    current_page: Some(200),
+                    is_favorite: Some(0),
+                    notes: None,
+                })?;
+                create_item(conn, prepared)
+            })
+            .unwrap();
+        let initial_finished_at = created.finished_at.clone().expect("finished_at on create");
+
+        // Editing title/tags must NOT alter finished_at
+        let after_title = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "item-fin",
+                    UpdateItemInput {
+                        title: Some("Libro Editado".to_string()),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(after_title.finished_at.as_ref(), Some(&initial_finished_at));
+
+        // Transitioning back to 'reading' clears finished_at
+        let reopened = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "item-fin",
+                    UpdateItemInput {
+                        status: Some("reading".to_string()),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(reopened.finished_at.is_none());
+
+        // Transitioning back to 'finished' via save_reading_progress restores finished_at
+        let refinished = pool
+            .with_write_tx(|tx| {
+                save_reading_progress(
+                    tx,
+                    SaveReadingProgressInput {
+                        item_id: "item-fin".to_string(),
+                        current_page: 200.0,
+                        page_count: None,
+                        mark_finished: Some(true),
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(refinished.finished_at.is_some());
+    }
+}

@@ -1,11 +1,12 @@
+mod commands;
 mod db;
-mod export;
-mod import;
+mod error;
+mod services;
 mod srs;
-mod storage;
+mod time;
 mod validation;
 
-use tauri::{DragDropEvent, Manager, WindowEvent};
+use tauri::{DragDropEvent, Manager, RunEvent, WindowEvent};
 use url::Url;
 
 /// Allows navigation ONLY to the bundled local Tauri origin (plus Vite dev origin in debug builds)
@@ -37,118 +38,133 @@ pub fn run() {
         .on_navigation(|_webview, url| is_allowed_webview_url(url))
         .build();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(nav_guard)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
-        .manage(import::ApprovedImportPaths::default())
+        .manage(services::import::ApprovedImportPaths::default())
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                let approved = window.app_handle().state::<import::ApprovedImportPaths>();
+                let approved = window
+                    .app_handle()
+                    .state::<services::import::ApprovedImportPaths>();
                 approved.approve_dropped_paths(paths.clone());
             }
         })
         .invoke_handler(tauri::generate_handler![
-            // Storage & safe opener commands
-            storage::ensure_storage_directories,
-            storage::read_book_file,
-            storage::write_cover_webp,
-            storage::remove_stored_file,
-            storage::open_stored_book,
-            storage::reveal_stored_book,
-            storage::open_external_url,
-            // Hardened import & export commands (dialogs executed inside Rust)
-            import::pick_importable_files,
-            import::import_book_file,
-            export::export_markdown_file,
-            export::export_obsidian_vault,
-            export::export_anki_tsv,
-            // Typed, parameterized, transactional SQLite commands
-            db::db_check_health,
-            db::db_run_fts_smoke_test,
-            db::db_list_items,
-            db::db_list_items_with_relations,
-            db::db_get_item_by_id,
-            db::db_get_item_with_relations_by_id,
-            db::db_create_item,
-            db::db_update_item,
-            db::db_delete_item,
-            db::db_bulk_update_items_status,
-            db::db_get_items_file_paths_by_ids,
-            db::db_bulk_delete_items,
-            db::db_save_reading_progress,
-            db::db_search_items_fts,
-            db::db_get_item_counts_by_type,
-            db::db_get_item_counts_by_status,
-            db::db_get_navigation_counts,
-            db::db_has_sample_items,
-            db::db_list_all_file_hashes,
-            db::db_list_shelves_with_counts,
-            db::db_create_shelf,
-            db::db_update_shelf,
-            db::db_delete_shelf,
-            db::db_assign_item_to_shelf,
-            db::db_remove_item_from_shelf,
-            db::db_bulk_assign_items_to_shelf,
-            db::db_bulk_remove_items_from_shelf,
-            db::db_list_tags_with_counts,
-            db::db_create_tag,
-            db::db_update_tag,
-            db::db_delete_tag,
-            db::db_assign_tag_to_item,
-            db::db_remove_tag_from_item,
-            db::db_get_highlight_by_id,
-            db::db_list_highlights_with_items,
-            db::db_list_highlights_by_item,
-            db::db_create_highlight,
-            db::db_update_highlight,
-            db::db_search_highlights_fts,
-            db::db_delete_highlight,
-            db::db_list_notes_with_items,
-            db::db_count_notes_by_item,
-            db::db_list_notes_by_item,
-            db::db_get_note_by_id,
-            db::db_search_notes_fts,
-            db::db_create_note,
-            db::db_update_note,
-            db::db_delete_note,
-            db::db_create_study_session,
-            db::db_list_pomodoro_book_options,
-            db::db_list_focus_sessions,
-            db::db_get_reading_stats_raw,
-            db::db_get_activity_stats_raw,
-            db::db_seed_sample_library,
-            db::db_clear_sample_library,
-            db::db_list_flashcards_with_items,
-            db::db_list_due_flashcards,
-            db::db_list_flashcard_highlight_ids,
-            db::db_search_flashcards_fts,
-            db::db_create_flashcard,
-            db::db_bulk_create_flashcards_from_highlights,
-            db::db_update_flashcard,
-            db::db_reset_flashcard_progress,
-            db::db_delete_flashcard,
-            db::db_review_flashcard,
-            db::db_get_flashcard_stats,
-            db::db_replace_book_content_index,
-            db::db_search_book_content_fts,
-            db::db_get_book_index_summary,
-            db::db_get_item_index_status,
-            db::db_list_unindexed_local_books,
-            db::db_clear_book_content_index,
+            // Storage, import, export & safe opener commands
+            commands::files::ensure_storage_directories,
+            commands::files::read_book_file,
+            commands::files::write_cover_webp,
+            commands::files::remove_stored_file,
+            commands::files::gc_orphan_files,
+            commands::files::open_stored_book,
+            commands::files::reveal_stored_book,
+            commands::files::open_external_url,
+            commands::files::pick_importable_files,
+            commands::files::import_book_file,
+            commands::files::export_markdown_file,
+            commands::files::export_obsidian_vault,
+            commands::files::export_anki_tsv,
+            // Library, Shelves, Tags & Highlights commands
+            commands::library::db_list_items,
+            commands::library::db_list_items_with_relations,
+            commands::library::db_get_item_with_relations_by_id,
+            commands::library::db_create_item,
+            commands::library::db_update_item,
+            commands::library::db_bulk_update_items_status,
+            commands::library::db_bulk_delete_items,
+            commands::library::db_save_reading_progress,
+            commands::library::db_search_items_fts,
+            commands::library::db_get_item_counts_by_type,
+            commands::library::db_get_item_counts_by_status,
+            commands::library::db_get_navigation_counts,
+            commands::library::db_has_sample_items,
+            commands::library::db_list_shelves_with_counts,
+            commands::library::db_create_shelf,
+            commands::library::db_update_shelf,
+            commands::library::db_delete_shelf,
+            commands::library::db_assign_item_to_shelf,
+            commands::library::db_remove_item_from_shelf,
+            commands::library::db_bulk_assign_items_to_shelf,
+            commands::library::db_bulk_remove_items_from_shelf,
+            commands::library::db_list_tags_with_counts,
+            commands::library::db_create_tag,
+            commands::library::db_update_tag,
+            commands::library::db_delete_tag,
+            commands::library::db_assign_tag_to_item,
+            commands::library::db_remove_tag_from_item,
+            commands::library::db_list_highlights_with_items,
+            commands::library::db_list_highlights_by_item,
+            commands::library::db_create_highlight,
+            commands::library::db_update_highlight,
+            commands::library::db_search_highlights_fts,
+            commands::library::db_delete_highlight,
+            commands::library::db_seed_sample_library,
+            commands::library::db_clear_sample_library,
+            // Notes, Flashcards, Study Sessions & SQL Stats commands
+            commands::study::db_list_notes_meta,
+            commands::study::db_list_notes_with_items,
+            commands::study::db_count_notes_by_item,
+            commands::study::db_list_notes_by_item,
+            commands::study::db_get_note_by_id,
+            commands::study::db_list_note_backlinks,
+            commands::study::db_search_notes_fts,
+            commands::study::db_create_note,
+            commands::study::db_update_note,
+            commands::study::db_delete_note,
+            commands::study::db_list_flashcards_with_items,
+            commands::study::db_list_due_flashcards,
+            commands::study::db_list_flashcard_highlight_ids,
+            commands::study::db_search_flashcards_fts,
+            commands::study::db_create_flashcard,
+            commands::study::db_bulk_create_flashcards_from_highlights,
+            commands::study::db_update_flashcard,
+            commands::study::db_reset_flashcard_progress,
+            commands::study::db_delete_flashcard,
+            commands::study::db_review_flashcard,
+            commands::study::db_get_flashcard_stats,
+            commands::study::db_create_study_session,
+            commands::study::db_list_pomodoro_book_options,
+            commands::study::db_get_reading_stats,
+            commands::study::db_get_activity_stats,
+            commands::study::db_get_study_overview_stats,
+            commands::study::db_get_study_evolution_stats,
+            // Book Full-Text Search & Indexing commands
+            commands::search::db_replace_book_content_index,
+            commands::search::db_search_book_content_fts,
+            commands::search::db_get_book_index_summary,
+            commands::search::db_get_item_index_status,
+            commands::search::db_list_unindexed_local_books,
         ])
         .setup(|app| {
             #[cfg(desktop)]
             app.handle()
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
-            storage::ensure_local_storage(app.handle())?;
+            services::storage::ensure_local_storage(app.handle())?;
             let db_state = db::init_db(app.handle())?;
-            app.manage(db_state);
+            app.manage(db_state.clone());
+
+            if let Ok(app_data) = app.handle().path().app_data_dir() {
+                std::thread::spawn(move || {
+                    let _ = services::items_lifecycle::run_orphan_gc(&db_state, &app_data, 300);
+                });
+            }
             Ok(())
-        })
-        .run(tauri::generate_context!())
+        });
+
+    let app = builder
+        .build(tauri::generate_context!())
         .expect("error while running Librory application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(db) = app_handle.try_state::<db::DbState>() {
+                db.shutdown_maintenance();
+            }
+        }
+    });
 }
 
 #[cfg(test)]

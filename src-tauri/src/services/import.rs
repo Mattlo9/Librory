@@ -1,4 +1,5 @@
-use crate::storage::{restrict_dir_permissions, restrict_file_permissions};
+use crate::db::{repos, DbState};
+use crate::services::storage::{restrict_dir_permissions, restrict_file_permissions, retry_fs_op};
 use crate::validation::{
     ensure_not_symlink, reject_unsafe_os_path, validate_epub_magic, validate_item_id,
     validate_pdf_magic,
@@ -13,12 +14,10 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
-const IO_BUFFER_SIZE: usize = 256 * 1024; // 256 KiB heap buffer
-const MAX_IMPORT_FILE_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
+const IO_BUFFER_SIZE: usize = 256 * 1024;
+const MAX_IMPORT_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_APPROVED_PATHS: usize = 1000;
 
-/// Bounded O(1) FIFO set with generation tracking so re-inserting a previously consumed path
-/// is never prematurely evicted by stale queue entries.
 #[derive(Default)]
 struct BoundedPathSet {
     next_seq: u64,
@@ -75,16 +74,12 @@ struct ApprovedImportPathsInner {
     dropped: BoundedPathSet,
 }
 
-/// Tracks filesystem paths explicitly selected by the user via native file dialogs or OS drag-and-drop.
 #[derive(Default, Clone)]
 pub struct ApprovedImportPaths {
     inner: Arc<Mutex<ApprovedImportPathsInner>>,
 }
 
 impl ApprovedImportPaths {
-    /// Non-blocking O(1) path approval for `DragDropEvent::Drop` on the main UI thread.
-    /// Performs only in-memory syntax/extension validation; symlink and canonicalization checks
-    /// run inside `import_book_file`'s `spawn_blocking` worker with zero race conditions.
     pub fn approve_dropped_paths<I: IntoIterator<Item = PathBuf>>(&self, incoming: I) {
         let mut accepted = Vec::new();
         for path in incoming {
@@ -107,8 +102,6 @@ impl ApprovedImportPaths {
         }
     }
 
-    /// Registers already-validated canonical paths (e.g., resolved inside `pick_importable_files`'s
-    /// `spawn_blocking` task) without holding the mutex during disk syscalls.
     pub fn approve_canonical_paths<I: IntoIterator<Item = PathBuf>>(&self, incoming: I) {
         let Ok(mut guard) = self.inner.lock() else {
             return;
@@ -118,7 +111,6 @@ impl ApprovedImportPaths {
         }
     }
 
-    /// Validates, checks symlinks, and canonicalizes paths outside the mutex before approving.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn approve_paths<I: IntoIterator<Item = PathBuf>>(&self, incoming: I) {
         let mut canonical_batch = Vec::new();
@@ -212,9 +204,6 @@ pub fn detect_supported_format(path: &Path) -> Result<&'static str, String> {
     }
 }
 
-/// Streams a single open file handle into a newly created destination file while validating magic
-/// bytes, enforcing size caps, and computing SHA-256 in one pass (eliminating TOCTOU races).
-/// Returns the open destination file handle so callers can check duplicates before invoking `sync_all()`.
 fn stream_validate_and_hash_to_file(
     source_path: &Path,
     format: &str,
@@ -308,11 +297,9 @@ fn check_magic_header(header: &[u8], format: &str) -> Result<(), String> {
     }
 }
 
-/// Opens a native OS file picker inside Rust and registers the chosen paths in `ApprovedImportPaths`.
-#[tauri::command]
-pub async fn pick_importable_files(
+pub async fn pick_importable_files_service(
     app: tauri::AppHandle,
-    approved: tauri::State<'_, ApprovedImportPaths>,
+    approved: &ApprovedImportPaths,
 ) -> Result<Vec<String>, String> {
     let (resolved, canonical_bufs) = tauri::async_runtime::spawn_blocking(move || {
         let Some(files) = app
@@ -351,11 +338,10 @@ pub async fn pick_importable_files(
     Ok(resolved)
 }
 
-#[tauri::command]
-pub async fn import_book_file(
+pub async fn import_book_file_service(
     app: tauri::AppHandle,
-    approved: tauri::State<'_, ApprovedImportPaths>,
-    db: tauri::State<'_, crate::db::DbState>,
+    approved: ApprovedImportPaths,
+    db: DbState,
     source_path: String,
     item_id: String,
     batch_hashes: Option<Vec<String>>,
@@ -364,15 +350,10 @@ pub async fn import_book_file(
 
     let raw_source = PathBuf::from(&source_path);
     reject_unsafe_os_path(&raw_source)?;
-    // Validate supported extension before probing disk to prevent filesystem existence oracles.
     let format = detect_supported_format(&raw_source)?;
 
-    let approved_state = approved.inner().clone();
-    let db_conn = db.conn_arc();
-
     tauri::async_runtime::spawn_blocking(move || {
-        // Require user approval from native picker or OS drag-and-drop event.
-        let canonical_source = approved_state.consume_if_approved(&raw_source)?;
+        let canonical_source = approved.consume_if_approved(&raw_source)?;
 
         let original_filename = canonical_source
             .file_name()
@@ -406,7 +387,7 @@ pub async fn import_book_file(
         let (dest_file, file_hash, file_size) = match stream_result {
             Ok(triple) => triple,
             Err(err) => {
-                let _ = fs::remove_file(&temp_path);
+                let _ = retry_fs_op(|| fs::remove_file(&temp_path));
                 return Err(err);
             }
         };
@@ -417,19 +398,19 @@ pub async fn import_book_file(
         let is_duplicate = if in_batch {
             true
         } else {
-            match crate::db::has_file_hash_arc(&db_conn, &file_hash) {
+            match db.with_read(|conn| repos::items::has_file_hash(conn, &file_hash)) {
                 Ok(exists) => exists,
                 Err(err) => {
                     drop(dest_file);
-                    let _ = fs::remove_file(&temp_path);
-                    return Err(err);
+                    let _ = retry_fs_op(|| fs::remove_file(&temp_path));
+                    return Err(err.message);
                 }
             }
         };
 
         if is_duplicate {
             drop(dest_file);
-            let _ = fs::remove_file(&temp_path);
+            let _ = retry_fs_op(|| fs::remove_file(&temp_path));
             return Ok(ImportedFileReport {
                 status: "duplicate".to_string(),
                 item_id,
@@ -441,38 +422,32 @@ pub async fn import_book_file(
             });
         }
 
-        // Flush to disk ONLY after confirming the file is not a duplicate.
         if dest_file.sync_all().is_err() {
             drop(dest_file);
-            let _ = fs::remove_file(&temp_path);
+            let _ = retry_fs_op(|| fs::remove_file(&temp_path));
             return Err("No se pudo confirmar la escritura del archivo importado.".to_string());
         }
         drop(dest_file);
         restrict_file_permissions(&temp_path);
 
-        // Publish atomically without overwriting an existing destination file.
         let publish_result = match fs::hard_link(&temp_path, &target_path) {
             Ok(()) => {
-                if fs::remove_file(&temp_path).is_err() {
-                    let _ = fs::remove_file(&temp_path);
-                }
+                let _ = retry_fs_op(|| fs::remove_file(&temp_path));
                 Ok(())
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                let _ = fs::remove_file(&temp_path);
+                let _ = retry_fs_op(|| fs::remove_file(&temp_path));
                 Err("Ya existe un recurso con el mismo identificador.".to_string())
             }
             Err(_) => {
-                // Fallback for filesystems without hard-link support (e.g. exFAT/FAT32):
-                // re-verify target does not exist and is not a symlink before renaming.
                 if let Err(e) = ensure_not_symlink(&target_path) {
-                    let _ = fs::remove_file(&temp_path);
+                    let _ = retry_fs_op(|| fs::remove_file(&temp_path));
                     Err(e)
                 } else if target_path.exists() {
-                    let _ = fs::remove_file(&temp_path);
+                    let _ = retry_fs_op(|| fs::remove_file(&temp_path));
                     Err("Ya existe un recurso con el mismo identificador.".to_string())
-                } else if fs::rename(&temp_path, &target_path).is_err() {
-                    let _ = fs::remove_file(&temp_path);
+                } else if retry_fs_op(|| fs::rename(&temp_path, &target_path)).is_err() {
+                    let _ = retry_fs_op(|| fs::remove_file(&temp_path));
                     Err("No se pudo finalizar la importación del archivo.".to_string())
                 } else {
                     Ok(())
@@ -572,13 +547,10 @@ mod tests {
         assert!(state.consume_if_approved(&file).is_err());
 
         state.approve_paths([file.clone()]);
-        // Must still pass `reject_unsafe_os_path` before consuming (Windows picker flow).
         assert!(reject_unsafe_os_path(&file).is_ok());
         assert!(state.consume_if_approved(&file).is_ok());
-        // Single-use consumption prevents replay
         assert!(state.consume_if_approved(&file).is_err());
 
-        // Non-blocking drag-and-drop approval flow also enforces single-use consumption
         state.approve_dropped_paths([file.clone()]);
         assert!(state.consume_if_approved(&file).is_ok());
         assert!(state.consume_if_approved(&file).is_err());
@@ -592,10 +564,8 @@ mod tests {
         set.insert(PathBuf::from("a.pdf"), 3);
         set.insert(PathBuf::from("b.pdf"), 3);
         set.insert(PathBuf::from("c.pdf"), 3);
-        // Remove and re-insert "a.pdf" so it moves to the newest position
         assert!(set.remove(Path::new("a.pdf")));
         set.insert(PathBuf::from("a.pdf"), 3);
-        // Inserting "d.pdf" must evict "b.pdf" (oldest live entry), NOT "a.pdf"
         set.insert(PathBuf::from("d.pdf"), 3);
         assert_eq!(set.len(), 3);
         assert!(!set.remove(Path::new("b.pdf")));

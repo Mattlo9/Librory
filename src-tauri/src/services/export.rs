@@ -1,3 +1,4 @@
+use crate::services::storage::retry_fs_op;
 use crate::validation::{
     ensure_not_symlink, is_windows_reserved_name, reject_unsafe_os_path,
     sanitize_note_folder_segments, strip_windows_verbatim_prefix,
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use tauri_plugin_dialog::DialogExt;
 
 const MAX_FILENAME_STEM_CHARS: usize = 120;
-const MAX_SINGLE_EXPORT_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
+pub const MAX_SINGLE_EXPORT_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
 const MAX_VAULT_ENTRIES: usize = 10_000;
 const MAX_VAULT_TOTAL_BYTES: usize = 200 * 1024 * 1024; // 200 MiB
 
@@ -118,8 +119,6 @@ fn normalized_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-/// Allocates a collision-free path on both case-insensitive filesystems and pre-existing vaults,
-/// atomically creating the file with `create_new(true)` so existing files and symlinks are never clobbered.
 fn write_unique_vault_file(
     target_dir: &Path,
     filename: &str,
@@ -146,9 +145,11 @@ fn write_unique_vault_file(
             .open(&candidate)
         {
             Ok(mut file) => {
-                file.write_all(content).map_err(|_| {
-                    "No se pudo escribir el archivo Markdown exportado.".to_string()
-                })?;
+                if file.write_all(content).is_err() {
+                    drop(file);
+                    let _ = retry_fs_op(|| fs::remove_file(&candidate));
+                    return Err("No se pudo escribir el archivo Markdown exportado.".to_string());
+                }
                 used_keys.insert(key);
                 return Ok(candidate);
             }
@@ -213,17 +214,17 @@ fn write_single_checked_with_extensions(
         drop(tmp);
 
         ensure_not_symlink(&resolved)?;
-        fs::rename(&tmp_path, &resolved)
+        retry_fs_op(|| fs::rename(&tmp_path, &resolved))
             .map_err(|_| "No se pudo guardar el archivo exportado.".to_string())?;
         Ok(())
     })();
 
     if result.is_err() {
-        let _ = fs::remove_file(&tmp_path);
+        let _ = retry_fs_op(|| fs::remove_file(&tmp_path));
     }
     result?;
 
-    Ok(resolved.to_string_lossy().to_string())
+    Ok(strip_windows_verbatim_prefix(&resolved))
 }
 
 fn write_single_markdown_checked(target_path: &Path, content: &str) -> Result<String, String> {
@@ -248,7 +249,7 @@ fn write_single_tsv_checked(target_path: &Path, content: &str) -> Result<String,
     )
 }
 
-fn export_vault_to_root(
+pub fn export_vault_to_root(
     root: &Path,
     entries: &[VaultExportEntry],
 ) -> Result<VaultExportReport, String> {
@@ -331,10 +332,7 @@ fn export_vault_to_root(
     })
 }
 
-/// Opens a native save dialog inside Rust and writes a single `.md` note.
-/// Returns `Ok(None)` when the user cancels the dialog.
-#[tauri::command]
-pub async fn export_markdown_file(
+pub async fn export_markdown_file_service(
     app: tauri::AppHandle,
     suggested_filename: String,
     content: String,
@@ -369,10 +367,7 @@ pub async fn export_markdown_file(
     .map_err(|_| "Error interno durante la exportación Markdown.".to_string())?
 }
 
-/// Opens a native folder picker inside Rust and exports all entries safely into an Obsidian vault.
-/// Returns `Ok(None)` when the user cancels the dialog.
-#[tauri::command]
-pub async fn export_obsidian_vault(
+pub async fn export_obsidian_vault_service(
     app: tauri::AppHandle,
     entries: Vec<VaultExportEntry>,
 ) -> Result<Option<VaultExportReport>, String> {
@@ -402,10 +397,7 @@ pub async fn export_obsidian_vault(
     .map_err(|_| "Error interno durante la exportación de la bóveda.".to_string())?
 }
 
-/// Opens a native save dialog inside Rust and writes an Anki-compatible `.tsv` deck export.
-/// Returns `Ok(None)` when the user cancels the dialog.
-#[tauri::command]
-pub async fn export_anki_tsv(
+pub async fn export_anki_tsv_service(
     app: tauri::AppHandle,
     suggested_filename: String,
     content: String,
@@ -464,7 +456,6 @@ mod tests {
         );
         assert!(sanitize_folder_segments("..//./..").is_empty());
 
-        // Trailing dot after 80-char truncation must be stripped
         let long_seg = format!("{}.trailing", "a".repeat(79));
         let segs = sanitize_folder_segments(&long_seg);
         assert_eq!(segs.len(), 1);
@@ -501,7 +492,6 @@ mod tests {
         let report = export_vault_to_root(&unique_dir, &entries).expect("vault export");
         assert_eq!(report.exported_count, 3);
 
-        // Pre-existing note MUST NOT be overwritten
         assert_eq!(
             fs::read_to_string(&preexisting).unwrap(),
             "# Pre-existing user note"

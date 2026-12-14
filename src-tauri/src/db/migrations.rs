@@ -1,0 +1,199 @@
+use crate::error::AppError;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use sha2::{Digest, Sha256};
+
+const INITIAL_SCHEMA_SQL: &str = include_str!("../../migrations/001_initial_schema.sql");
+const ADD_FAVORITES_SQL: &str = include_str!("../../migrations/002_add_favorites.sql");
+const ADD_STUDY_SESSIONS_SQL: &str = include_str!("../../migrations/003_add_study_sessions.sql");
+const ADD_NOTES_SQL: &str = include_str!("../../migrations/004_add_notes.sql");
+const SECURITY_HARDENING_SQL: &str = include_str!("../../migrations/005_security_hardening.sql");
+const PERFORMANCE_INDEXES_AND_FTS_SQL: &str =
+    include_str!("../../migrations/006_performance_indexes_and_fts.sql");
+const ADD_FLASHCARDS_SQL: &str = include_str!("../../migrations/007_add_flashcards.sql");
+const ADD_BOOK_CONTENT_FTS_SQL: &str =
+    include_str!("../../migrations/008_add_book_content_fts.sql");
+const PHASE2_SCHEMA_AND_INDEXES_SQL: &str =
+    include_str!("../../migrations/009_phase2_schema_and_indexes.sql");
+
+pub const WRITER_STMT_CACHE_CAPACITY: usize = 96;
+pub const READER_STMT_CACHE_CAPACITY: usize = 64;
+
+pub struct MigrationSpec {
+    pub version: i64,
+    pub description: &'static str,
+    pub sql: &'static str,
+}
+
+pub fn migration_specs() -> Vec<MigrationSpec> {
+    vec![
+        MigrationSpec {
+            version: 1,
+            description: "initial_schema_and_fts5",
+            sql: INITIAL_SCHEMA_SQL,
+        },
+        MigrationSpec {
+            version: 2,
+            description: "add_items_favorites",
+            sql: ADD_FAVORITES_SQL,
+        },
+        MigrationSpec {
+            version: 3,
+            description: "add_study_sessions",
+            sql: ADD_STUDY_SESSIONS_SQL,
+        },
+        MigrationSpec {
+            version: 4,
+            description: "add_markdown_notes_and_fts5",
+            sql: ADD_NOTES_SQL,
+        },
+        MigrationSpec {
+            version: 5,
+            description: "security_integrity_constraints",
+            sql: SECURITY_HARDENING_SQL,
+        },
+        MigrationSpec {
+            version: 6,
+            description: "performance_indexes_and_external_content_fts5",
+            sql: PERFORMANCE_INDEXES_AND_FTS_SQL,
+        },
+        MigrationSpec {
+            version: 7,
+            description: "add_flashcards_srs_and_fts5",
+            sql: ADD_FLASHCARDS_SQL,
+        },
+        MigrationSpec {
+            version: 8,
+            description: "add_book_content_full_text_search",
+            sql: ADD_BOOK_CONTENT_FTS_SQL,
+        },
+        MigrationSpec {
+            version: 9,
+            description: "phase2_schema_and_indexes",
+            sql: PHASE2_SCHEMA_AND_INDEXES_SQL,
+        },
+    ]
+}
+
+fn sha256_lf_normalized(sql: &str) -> Vec<u8> {
+    let normalized = sql.replace("\r\n", "\n");
+    let mut hasher = Sha256::new();
+    hasher.update(normalized.as_bytes());
+    hasher.finalize().to_vec()
+}
+
+fn sha256_raw(sql: &str) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    hasher.update(sql.as_bytes());
+    hasher.finalize().to_vec()
+}
+
+pub fn install_security_authorizer(conn: &Connection) -> Result<(), AppError> {
+    conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+        AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,
+        _ => Authorization::Allow,
+    }))
+    .map_err(|err| AppError::from_sqlite("Error configurando autorizador SQLite", err))
+}
+
+pub fn configure_readonly_connection(conn: &Connection) -> Result<(), AppError> {
+    conn.execute_batch(
+        "PRAGMA busy_timeout = 5000;
+         PRAGMA query_only = ON;
+         PRAGMA foreign_keys = ON;
+         PRAGMA trusted_schema = OFF;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -8192;
+         PRAGMA mmap_size = 67108864;",
+    )
+    .map_err(|err| AppError::from_sqlite("Error configurando lector SQLite", err))?;
+    conn.set_prepared_statement_cache_capacity(READER_STMT_CACHE_CAPACITY);
+    install_security_authorizer(conn)
+}
+
+pub fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), AppError> {
+    // 1. Set busy_timeout FIRST so journal_mode = WAL and VACUUM never fail immediately under contention.
+    conn.execute_batch(
+        "PRAGMA busy_timeout = 5000;
+         PRAGMA foreign_keys = ON;
+         PRAGMA recursive_triggers = ON;
+         PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA trusted_schema = OFF;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -16384;
+         PRAGMA mmap_size = 67108864;",
+    )
+    .map_err(|err| AppError::from_sqlite("Error configurando PRAGMAs de SQLite", err))?;
+
+    // 2. Enable incremental auto-vacuum ONCE BEFORE installing the security authorizer
+    //    because VACUUM internally uses ATTACH/DETACH.
+    let auto_vacuum_mode: i64 = conn
+        .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+        .map_err(|err| AppError::from_sqlite("Error consultando auto_vacuum", err))?;
+    if auto_vacuum_mode != 2 {
+        conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")
+            .map_err(|err| AppError::from_sqlite("Error activando auto_vacuum incremental", err))?;
+    }
+
+    // 3. Apply and verify schema migrations inside IMMEDIATE transactions.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS _sqlx_migrations (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            success BOOLEAN NOT NULL,
+            checksum BLOB NOT NULL,
+            execution_time BIGINT NOT NULL
+        );",
+    )
+    .map_err(|err| AppError::from_sqlite("Error inicializando tabla de migraciones", err))?;
+
+    for spec in migration_specs() {
+        let existing_checksum: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT checksum FROM _sqlx_migrations WHERE version = ?1 AND success = 1 LIMIT 1",
+                params![spec.version],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| AppError::from_sqlite("Error verificando migración", err))?;
+
+        let canonical_checksum = sha256_lf_normalized(spec.sql);
+        if let Some(stored_checksum) = existing_checksum {
+            let legacy_raw_checksum = sha256_raw(spec.sql);
+            if stored_checksum != canonical_checksum && stored_checksum != legacy_raw_checksum {
+                return Err(AppError::database(format!(
+                    "Checksum incompatible para migración {}.",
+                    spec.version
+                )));
+            }
+            continue;
+        }
+
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| {
+                AppError::from_sqlite("Error iniciando transacción de migración", err)
+            })?;
+        tx.execute_batch(spec.sql)
+            .map_err(|err| AppError::from_sqlite("Error aplicando migración", err))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+             VALUES (?1, ?2, 1, ?3, 0)",
+            params![spec.version, spec.description, canonical_checksum],
+        )
+        .map_err(|err| AppError::from_sqlite("Error registrando migración", err))?;
+        tx.commit()
+            .map_err(|err| AppError::from_sqlite("Error confirmando migración", err))?;
+    }
+
+    // 4. Install SQLite authorizer blocking ATTACH / DETACH and tune prepared statement LRU.
+    install_security_authorizer(conn)?;
+    conn.set_prepared_statement_cache_capacity(WRITER_STMT_CACHE_CAPACITY);
+
+    conn.execute_batch("PRAGMA optimize = 0x10002;")
+        .map_err(|err| AppError::from_sqlite("Error optimizando estadísticas SQLite", err))?;
+
+    Ok(())
+}
