@@ -552,7 +552,7 @@ fn extract_heading_title_from_html(markup: &str, fallback: &str) -> String {
                             "h2" if h2_text.is_none() => h2_text = Some(cleaned),
                             "title"
                                 if title_text.is_none()
-                                    && cleaned.to_ascii_lowercase() != "unknown" =>
+                                    && !cleaned.eq_ignore_ascii_case("unknown") =>
                             {
                                 title_text = Some(cleaned);
                             }
