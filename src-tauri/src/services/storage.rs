@@ -19,6 +19,7 @@ pub const MAX_COVER_WRITE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StorageDiagnostics {
     pub app_data_path: String,
     pub books_path: String,

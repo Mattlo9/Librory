@@ -1,5 +1,5 @@
-/* Tokens CSS para EmbedPDF v3 alineados con Studio Claro y Obsidian & Zinc Studio */
-embedpdf-viewer {
+/* Tokens CSS y capas de subrayado para el lector PDF modular (@embedpdf/react) */
+.librory-pdf-stage {
   --epdf-accent: #4f46e5;
   --epdf-background: #ffffff;
   --epdf-surface: #f8f8fa;
@@ -13,9 +13,10 @@ embedpdf-viewer {
   --epdf-tooltip-text: #fafafa;
   --epdf-radius: 0.5rem;
   --epdf-font: "Geist Variable", "Inter", system-ui, -apple-system, sans-serif;
+  background-color: var(--epdf-canvas);
 }
 
-.dark embedpdf-viewer {
+.dark .librory-pdf-stage {
   --epdf-accent: #818cf8;
   --epdf-background: #09090b;
   --epdf-surface: #0e0e11;
@@ -27,4 +28,38 @@ embedpdf-viewer {
   --epdf-canvas: #070709;
   --epdf-tooltip: #18181d;
   --epdf-tooltip-text: #f4f4f5;
+}
+
+.librory-pdf-highlight {
+  position: absolute;
+  border-radius: 2px;
+  pointer-events: auto;
+  cursor: pointer;
+  mix-blend-mode: multiply;
+  transition: box-shadow 180ms ease, opacity 180ms ease;
+}
+
+.dark .librory-pdf-highlight {
+  mix-blend-mode: normal;
+}
+
+.librory-pdf-highlight-amber {
+  background-color: rgba(251, 191, 36, 0.34);
+}
+
+.librory-pdf-highlight-sage {
+  background-color: rgba(52, 211, 153, 0.3);
+}
+
+.librory-pdf-highlight-clay {
+  background-color: rgba(251, 113, 133, 0.32);
+}
+
+.librory-pdf-highlight-slate {
+  background-color: rgba(129, 140, 248, 0.32);
+}
+
+.librory-pdf-highlight-active {
+  box-shadow: 0 0 0 2px var(--epdf-accent);
+  z-index: 2;
 }

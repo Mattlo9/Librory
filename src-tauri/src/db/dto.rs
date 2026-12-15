@@ -9,6 +9,7 @@ where
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct LibraryItem {
     pub id: String,
     pub title: String,
@@ -32,6 +33,7 @@ pub struct LibraryItem {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct LibraryItemWithRelations {
     #[serde(flatten)]
     pub item: LibraryItem,
@@ -41,6 +43,7 @@ pub struct LibraryItemWithRelations {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ItemFilter {
     pub status: Option<String>,
     #[serde(rename = "type")]
@@ -55,6 +58,7 @@ pub struct ItemFilter {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateItemInput {
     pub id: Option<String>,
     pub title: String,
@@ -74,6 +78,7 @@ pub struct CreateItemInput {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UpdateItemInput {
     pub title: Option<String>,
     pub author: Option<String>,
@@ -92,6 +97,7 @@ pub struct UpdateItemInput {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SaveReadingProgressInput {
     pub item_id: String,
     pub current_page: f64,
@@ -100,6 +106,7 @@ pub struct SaveReadingProgressInput {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ItemFilePathsRow {
     pub id: String,
     pub file_path: String,
@@ -107,12 +114,14 @@ pub struct ItemFilePathsRow {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FtsSearchResult {
     pub item: LibraryItem,
     pub rank: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NavigationCounts {
     pub inbox: i64,
     pub all: i64,
@@ -124,6 +133,7 @@ pub struct NavigationCounts {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Shelf {
     pub id: String,
     pub name: String,
@@ -135,6 +145,7 @@ pub struct Shelf {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ShelfWithCount {
     #[serde(flatten)]
     pub shelf: Shelf,
@@ -143,6 +154,7 @@ pub struct ShelfWithCount {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateShelfInput {
     pub name: String,
     pub parent_id: Option<String>,
@@ -151,6 +163,7 @@ pub struct CreateShelfInput {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UpdateShelfInput {
     pub name: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -160,6 +173,7 @@ pub struct UpdateShelfInput {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Tag {
     pub id: String,
     pub name: String,
@@ -168,6 +182,7 @@ pub struct Tag {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TagWithCount {
     #[serde(flatten)]
     pub tag: Tag,
@@ -175,12 +190,14 @@ pub struct TagWithCount {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateTagInput {
     pub name: String,
     pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UpdateTagInput {
     pub name: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -188,6 +205,7 @@ pub struct UpdateTagInput {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Highlight {
     pub id: String,
     pub item_id: String,
@@ -201,6 +219,7 @@ pub struct Highlight {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct HighlightWithItem {
     #[serde(flatten)]
     pub highlight: Highlight,
@@ -212,6 +231,7 @@ pub struct HighlightWithItem {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateHighlightInput {
     pub item_id: String,
     pub quote_text: String,
@@ -222,6 +242,7 @@ pub struct CreateHighlightInput {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UpdateHighlightInput {
     pub quote_text: Option<String>,
     pub note_markdown: Option<String>,
@@ -233,12 +254,12 @@ pub struct UpdateHighlightInput {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NoteWithItem {
     pub id: String,
     pub title: String,
     pub content: String,
     pub folder: String,
-    pub tags_json: String,
     pub item_id: Option<String>,
     pub is_pinned: i64,
     pub created_at: String,
@@ -250,6 +271,7 @@ pub struct NoteWithItem {
 
 /// Lightweight note projection without full Markdown body for fast list scrolling.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NoteMetaWithItem {
     pub id: String,
     pub title: String,
@@ -265,12 +287,14 @@ pub struct NoteMetaWithItem {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NoteBacklink {
     pub id: String,
     pub title: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateNoteInput {
     pub title: String,
     pub content: Option<String>,
@@ -281,6 +305,7 @@ pub struct CreateNoteInput {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UpdateNoteInput {
     pub title: Option<String>,
     pub content: Option<String>,
@@ -292,6 +317,7 @@ pub struct UpdateNoteInput {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StudySession {
     pub id: String,
     pub item_id: Option<String>,
@@ -307,6 +333,7 @@ pub struct StudySession {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateStudySessionInput {
     pub item_id: Option<String>,
     pub phase: String,
@@ -320,6 +347,7 @@ pub struct CreateStudySessionInput {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PomodoroBookOption {
     pub id: String,
     pub title: String,
@@ -329,6 +357,7 @@ pub struct PomodoroBookOption {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ShelfProgressRow {
     pub id: String,
     pub name: String,
@@ -342,6 +371,7 @@ pub struct ShelfProgressRow {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReadingStatsTotals {
     pub total_items: i64,
     pub finished_count: i64,
@@ -360,6 +390,7 @@ pub struct ReadingStatsTotals {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReadingStatusCount {
     pub status: String,
     pub count: i64,
@@ -367,6 +398,7 @@ pub struct ReadingStatusCount {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReadingTypeCount {
     #[serde(rename = "type")]
     pub item_type: String,
@@ -375,6 +407,7 @@ pub struct ReadingTypeCount {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReadingStatsSnapshot {
     pub totals: ReadingStatsTotals,
     pub by_status: Vec<ReadingStatusCount>,
@@ -386,6 +419,7 @@ pub struct ReadingStatsSnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ActivityBucketCount {
     pub key: String,
     pub added_count: i64,
@@ -396,6 +430,7 @@ pub struct ActivityBucketCount {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ActivityStatsTotals {
     pub added: i64,
     pub finished: i64,
@@ -406,6 +441,7 @@ pub struct ActivityStatsTotals {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ActivityStatsSqlPayload {
     pub range: String,
     pub buckets: Vec<ActivityBucketCount>,
@@ -414,6 +450,7 @@ pub struct ActivityStatsSqlPayload {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StudyTopBook {
     pub item_id: String,
     pub title: String,
@@ -424,6 +461,7 @@ pub struct StudyTopBook {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StudyHeatmapDay {
     pub date: String,
     pub focus_seconds: i64,
@@ -433,6 +471,7 @@ pub struct StudyHeatmapDay {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StudyOverviewStats {
     pub range: String,
     pub total_sessions: i64,
@@ -450,6 +489,7 @@ pub struct StudyOverviewStats {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StudyPeriodComparison {
     pub current_seconds: i64,
     pub previous_seconds: i64,
@@ -459,6 +499,7 @@ pub struct StudyPeriodComparison {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StudyEvolutionSummary {
     pub today: StudyPeriodComparison,
     pub this_week: StudyPeriodComparison,
@@ -469,6 +510,7 @@ pub struct StudyEvolutionSummary {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StudyEvolutionBucketRaw {
     pub key: String,
     pub focus_seconds: i64,
@@ -479,6 +521,7 @@ pub struct StudyEvolutionBucketRaw {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StudyEvolutionBookBreakdown {
     pub item_id: Option<String>,
     pub title: String,
@@ -490,6 +533,7 @@ pub struct StudyEvolutionBookBreakdown {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StudyEvolutionSqlPayload {
     pub granularity: String,
     pub summaries: StudyEvolutionSummary,
@@ -507,6 +551,7 @@ pub struct StudyEvolutionSqlPayload {
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Flashcard {
     pub id: String,
     pub highlight_id: Option<String>,
@@ -530,6 +575,7 @@ pub struct Flashcard {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FlashcardWithItem {
     #[serde(flatten)]
     pub card: Flashcard,
@@ -541,6 +587,7 @@ pub struct FlashcardWithItem {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateFlashcardInput {
     pub highlight_id: Option<String>,
     pub item_id: Option<String>,
@@ -554,6 +601,7 @@ pub struct CreateFlashcardInput {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BulkCreateFlashcardsInput {
     pub highlight_ids: Vec<String>,
     pub card_type: Option<String>,
@@ -562,6 +610,7 @@ pub struct BulkCreateFlashcardsInput {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UpdateFlashcardInput {
     pub card_type: Option<String>,
     pub front_markdown: Option<String>,
@@ -575,6 +624,7 @@ pub struct UpdateFlashcardInput {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReviewFlashcardInput {
     pub id: String,
     pub rating: i64,
@@ -584,6 +634,7 @@ pub struct ReviewFlashcardInput {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReviewFlashcardResult {
     pub card: FlashcardWithItem,
     pub review_id: String,
@@ -593,6 +644,7 @@ pub struct ReviewFlashcardResult {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FlashcardStatsSummary {
     pub total_cards: i64,
     pub due_today: i64,
@@ -611,6 +663,7 @@ pub struct FlashcardStatsSummary {
 // ============================================================================
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BookContentSectionInput {
     pub page_number: i64,
     pub section_title: Option<String>,
@@ -618,6 +671,7 @@ pub struct BookContentSectionInput {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReplaceBookContentInput {
     pub item_id: String,
     pub sections: Vec<BookContentSectionInput>,
@@ -626,6 +680,7 @@ pub struct ReplaceBookContentInput {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BookIndexStatus {
     pub item_id: String,
     pub status: String,
@@ -637,6 +692,7 @@ pub struct BookIndexStatus {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BookIndexSummary {
     pub total_local_books: i64,
     pub indexed_books: i64,
@@ -649,6 +705,7 @@ pub struct BookIndexSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UnindexedBookCandidate {
     pub id: String,
     pub title: String,
@@ -658,6 +715,7 @@ pub struct UnindexedBookCandidate {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BookContentSearchHit {
     pub section_id: i64,
     pub item_id: String,
@@ -675,6 +733,7 @@ pub struct BookContentSearchHit {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BookContentSearchResponse {
     pub hits: Vec<BookContentSearchHit>,
     pub total_hits: i64,
@@ -686,6 +745,7 @@ pub struct BookContentSearchResponse {
 // ============================================================================
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeedSampleItemPayload {
     pub slug: String,
     pub title: String,
@@ -703,6 +763,7 @@ pub struct SeedSampleItemPayload {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeedSampleHighlightPayload {
     pub item_slug: String,
     pub quote_text: String,
@@ -712,6 +773,7 @@ pub struct SeedSampleHighlightPayload {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeedSampleShelfPayload {
     pub key: String,
     pub name: String,
@@ -721,6 +783,7 @@ pub struct SeedSampleShelfPayload {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeedSampleTagPayload {
     pub key: String,
     pub name: String,
@@ -728,6 +791,7 @@ pub struct SeedSampleTagPayload {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeedSampleFlashcardPayload {
     pub item_slug: String,
     pub highlight_index: Option<usize>,
@@ -740,6 +804,7 @@ pub struct SeedSampleFlashcardPayload {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeedSampleContentSectionPayload {
     pub item_slug: String,
     pub page_number: i64,
@@ -748,6 +813,7 @@ pub struct SeedSampleContentSectionPayload {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeedSampleLibraryPayload {
     pub shelves: Vec<SeedSampleShelfPayload>,
     pub tags: Vec<SeedSampleTagPayload>,
@@ -763,9 +829,53 @@ pub struct SeedSampleLibraryPayload {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct GcReport {
+    #[cfg_attr(test, ts(type = "number"))]
     pub scanned_files: u64,
+    #[cfg_attr(test, ts(type = "number"))]
     pub removed_files: u64,
+    #[cfg_attr(test, ts(type = "number"))]
     pub freed_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
     pub failed_files: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ts_rs::{Config, TS};
+
+    #[test]
+    fn ts_rs_dto_declarations_compile() {
+        let cfg = Config::default().with_large_int("number");
+        let decls = [
+            LibraryItem::decl(&cfg),
+            LibraryItemWithRelations::decl(&cfg),
+            ItemFilter::decl(&cfg),
+            CreateItemInput::decl(&cfg),
+            Shelf::decl(&cfg),
+            Tag::decl(&cfg),
+            HighlightWithItem::decl(&cfg),
+            NoteWithItem::decl(&cfg),
+            NoteMetaWithItem::decl(&cfg),
+            ReadingStatsSnapshot::decl(&cfg),
+            StudyEvolutionSqlPayload::decl(&cfg),
+            FlashcardWithItem::decl(&cfg),
+            ReviewFlashcardResult::decl(&cfg),
+            FlashcardStatsSummary::decl(&cfg),
+            BookIndexStatus::decl(&cfg),
+            BookIndexSummary::decl(&cfg),
+            UnindexedBookCandidate::decl(&cfg),
+            BookContentSearchHit::decl(&cfg),
+            BookContentSearchResponse::decl(&cfg),
+            SeedSampleLibraryPayload::decl(&cfg),
+            GcReport::decl(&cfg),
+        ];
+        for decl in &decls {
+            assert!(!decl.is_empty());
+        }
+        assert!(!NoteWithItem::decl(&cfg).contains("tags_json"));
+        assert!(GcReport::decl(&cfg).contains("scannedFiles: number"));
+    }
 }

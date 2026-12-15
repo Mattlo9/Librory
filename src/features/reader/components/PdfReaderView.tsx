@@ -1,14 +1,54 @@
 import './pdf-reader.css';
-import { PDFViewer, type Viewer, type ViewerConfig } from '@embedpdf/viewer-react';
+import { localEngine } from '@embedpdf/engine';
+import {
+  actionsPlugin,
+  useActionsUiAdapter,
+} from '@embedpdf/react/actions';
+import { interactionPlugin } from '@embedpdf/react/interaction';
+import { linkPlugin, LinkLayer } from '@embedpdf/react/link';
+import { outlinePlugin, useOutline, useOutlineState } from '@embedpdf/react/outline';
+import { RenderLayer, renderPlugin } from '@embedpdf/react/render';
+import {
+  DocumentGate,
+  type PageContextValue,
+  Viewer,
+  usePageList,
+} from '@embedpdf/react/runtime';
+import {
+  SearchLayer,
+  searchPlugin,
+  useSearch,
+  useSearchState,
+} from '@embedpdf/react/search';
+import {
+  SelectionClipboard,
+  SelectionLayer,
+  selectionPlugin,
+  useSelection,
+  useSelectionEvent,
+  useSelectionState,
+} from '@embedpdf/react/selection';
+import {
+  Scrollbar,
+  Stage,
+  stagePlugin,
+  useStage,
+  useStageEvent,
+  useStageState,
+} from '@embedpdf/react/stage';
 import {
   ArrowLeft,
   BookOpen,
-  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   ExternalLink,
-  Highlighter,
-  MessageSquarePlus,
-  NotebookPen,
-  TextSearch,
+  List,
+  Maximize2,
+  Minus,
+  Plus,
+  Search,
   X,
 } from 'lucide-react';
 import {
@@ -18,22 +58,17 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
 } from 'react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
+import { Input } from '@/components/ui/input';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ThemeMenu } from '@/components/ui/theme-menu';
-import { PomodoroWidget } from '@/features/pomodoro/components/PomodoroWidget';
 import {
   useCreateHighlight,
   useItemHighlights,
 } from '@/features/highlights/hooks/useHighlights';
-import {
-  useOpenBookExternally,
-  useSaveReadingProgress,
-} from '@/features/library/hooks/useLibraryMutations';
+import { useOpenBookExternally } from '@/features/library/hooks/useLibraryMutations';
 import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import { useItemNotesCount } from '@/features/notes/hooks/useNotes';
 import {
@@ -42,27 +77,27 @@ import {
 } from '@/features/reader/components/ReaderHighlightsPanel';
 import type { ReaderNoteQuoteInsert } from '@/features/reader/components/ReaderNotesSection';
 import {
-  ReaderSidePanel,
-  type ReaderSidePanelTab,
-} from '@/features/reader/components/ReaderSidePanel';
-import { useStoredFileBytes } from '@/features/reader/hooks/useStoredFileBytes';
+  ReaderShell,
+  type ReaderSelectionPromptState,
+} from '@/features/reader/components/ReaderShell';
+import type { ReaderSidePanelTab } from '@/features/reader/components/ReaderSidePanel';
+import { useReaderProgress } from '@/features/reader/hooks/useReaderProgress';
 import {
-  HIGHLIGHT_COLOR_LABELS,
-  HIGHLIGHT_DOT_CLASS,
-  HIGHLIGHT_HEX,
-} from '@/lib/highlights';
-import { isPdfReadableLocally } from '@/lib/itemGuards';
-import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
-import { cn } from '@/lib/utils';
-import { openExternalUrl } from '@/services/fileService';
+  type PdfHighlightAnchor,
+  parsePdfHighlightAnchor,
+  serializePdfHighlightAnchor,
+} from '@/features/reader/lib/highlightAnchors';
 import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
+import { isPdfReadableLocally } from '@/lib/itemGuards';
+import { cn } from '@/lib/utils';
+import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
+import {
+  buildBookProtocolUrl,
+  openExternalUrl,
+} from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
-import {
-  HIGHLIGHT_COLORS,
-  type HighlightColor,
-  type SaveReadingProgressInput,
-} from '@/types/domain';
+import type { Highlight, HighlightColor, LibraryItem } from '@/types/domain';
 
 interface PdfReaderViewProps {
   itemId: string;
@@ -71,527 +106,418 @@ interface PdfReaderViewProps {
   onClose: () => void;
 }
 
-const PROGRESS_DEBOUNCE_MS = 1500;
-
-const VIEWER_STYLE: CSSProperties = {
-  width: '100%',
-  height: '100%',
-};
-
-const EMBEDPDF_LIGHT_TOKENS = {
-  accent: '#4f46e5',
-  background: '#ffffff',
-  surface: '#f8f8fa',
-  'surface-raised': '#ffffff',
-  text: '#09090b',
-  'text-muted': '#63636e',
-  border: '#e4e4e7',
-  hover: '#ececf0',
-  canvas: '#f1f1f4',
-  tooltip: '#18181b',
-  'tooltip-text': '#fafafa',
-  radius: '0.5rem',
-  font: '"Geist Variable", "Inter", system-ui, -apple-system, sans-serif',
-} as const;
-
-const EMBEDPDF_DARK_TOKENS = {
-  accent: '#818cf8',
-  background: '#09090b',
-  surface: '#0e0e11',
-  'surface-raised': '#121216',
-  text: '#f4f4f5',
-  'text-muted': '#8e8e98',
-  border: '#23232a',
-  hover: '#1c1c22',
-  canvas: '#070709',
-  tooltip: '#18181d',
-  'tooltip-text': '#f4f4f5',
-  radius: '0.5rem',
-  font: '"Geist Variable", "Inter", system-ui, -apple-system, sans-serif',
-} as const;
-
-const EMBEDPDF_FEATURES: NonNullable<ViewerConfig['features']> = {
-  'documents.open': false,
-  'documents.tabs': false,
-  attachments: false,
-  forms: false,
-  signatures: false,
-  stamps: false,
-  redaction: false,
-  measurement: false,
-};
-
-const EMBEDPDF_PLUGINS: NonNullable<ViewerConfig['plugins']> = {
-  actions: {
-    javascript: { enabled: false },
-    openSequence: 'off',
-    triggers: { document: false, page: false, annotation: false },
-  },
-  stamp: {
-    standard: false,
-  },
-};
-
-interface MemoizedPdfViewerProps {
-  src: Uint8Array;
-  theme: NonNullable<ViewerConfig['theme']>;
-  onReady: (instance: Viewer) => void;
+interface ParsedPageHighlight {
+  entry: Highlight;
+  anchor: PdfHighlightAnchor;
 }
-
-const MemoizedPdfViewer = memo(function MemoizedPdfViewer({
-  src,
-  theme,
-  onReady,
-}: MemoizedPdfViewerProps) {
-  return (
-    <PDFViewer
-      src={src}
-      locale="es"
-      theme={theme}
-      features={EMBEDPDF_FEATURES}
-      plugins={EMBEDPDF_PLUGINS}
-      warnBeforeLeaving={false}
-      onReady={onReady}
-      className="block h-full w-full"
-      style={VIEWER_STYLE}
-    />
-  );
-});
 
 function clampPage(page: number, numPages: number): number {
   if (numPages <= 0) return 1;
   return Math.min(numPages, Math.max(1, Math.floor(page)));
 }
 
-export function PdfReaderView({
-  itemId,
+const PdfSavedHighlightsLayer = memo(function PdfSavedHighlightsLayer({
+  pageNumber,
+  highlightsByPage,
+  activeHighlightId,
+  onSelectHighlight,
+}: {
+  pageNumber: number;
+  highlightsByPage: ReadonlyMap<number, ParsedPageHighlight[]>;
+  activeHighlightId: string | null;
+  onSelectHighlight: (entry: Highlight) => void;
+}) {
+  const entries = highlightsByPage.get(pageNumber);
+  if (!entries || entries.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      {entries.map(({ entry, anchor }) =>
+        anchor.rects.map((rect, idx) => (
+          <button
+            key={`${entry.id}-${idx}`}
+            type="button"
+            aria-label={`Subrayado guardado: ${entry.quote_text.slice(0, 60)}`}
+            title={entry.quote_text}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelectHighlight(entry);
+            }}
+            style={{
+              left: `${rect.x * 100}%`,
+              top: `${rect.y * 100}%`,
+              width: `${rect.w * 100}%`,
+              height: `${rect.h * 100}%`,
+            }}
+            className={cn(
+              'librory-pdf-highlight',
+              `librory-pdf-highlight-${entry.color}`,
+              activeHighlightId === entry.id && 'librory-pdf-highlight-active',
+            )}
+          />
+        )),
+      )}
+    </div>
+  );
+});
+
+function PdfDocumentSession({
+  item,
+  bookUrl,
   initialPage,
   initialSearchQuery,
+  highlights,
+  notesCount,
   onClose,
-}: PdfReaderViewProps) {
-  const detailQuery = useItemDetail(itemId);
-  const highlightsQuery = useItemHighlights(itemId);
-  const notesCountQuery = useItemNotesCount(itemId);
-  const saveReadingProgress = useSaveReadingProgress();
+}: {
+  item: LibraryItem;
+  bookUrl: string;
+  initialPage?: number;
+  initialSearchQuery?: string;
+  highlights: Highlight[];
+  notesCount: number;
+  onClose: () => void;
+}) {
+  const theme = usePreferencesStore((s) => s.theme);
+
+  const plugins = useMemo(
+    () => [
+      actionsPlugin({
+        javascript: { enabled: false },
+        openSequence: 'off',
+        triggers: { document: false, page: false, annotation: false },
+      }),
+      interactionPlugin(),
+      stagePlugin({
+        flow: 'continuous',
+        zoom: { mode: 'automatic' },
+        interaction: true,
+        panFallback: true,
+      }),
+      renderPlugin(),
+      selectionPlugin(),
+      searchPlugin(),
+      outlinePlugin(),
+      linkPlugin(),
+    ],
+    [],
+  );
+
+  const initialDocuments = useMemo(
+    () => [
+      {
+        source: { kind: 'url' as const, url: bookUrl, id: item.id },
+        name: item.title,
+        active: true,
+      },
+    ],
+    [bookUrl, item.id, item.title],
+  );
+
+  const engineFactory = useCallback(
+    () =>
+      localEngine({
+        defaultFallbackFonts: false,
+        encoderWorker: false,
+      }),
+    [],
+  );
+
+  const accent = theme === 'dark' ? '#818cf8' : '#4f46e5';
+
+  return (
+    <Viewer
+      engine={engineFactory}
+      plugins={plugins}
+      initialDocuments={initialDocuments}
+      accent={accent}
+      page={{ background: '#ffffff' }}
+      fallback={
+        <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 bg-background p-8">
+          <Skeleton className="h-[74vh] w-[520px] max-w-full rounded-md" />
+          <p className="font-mono text-xs text-muted-foreground">
+            Inicializando motor PDF...
+          </p>
+        </div>
+      }
+      renderError={(err) => (
+        <div className="flex h-screen w-screen flex-col bg-background">
+          <header className="flex h-11 items-center border-b border-border bg-sidebar px-4">
+            <Button type="button" variant="ghost" size="xs" onClick={onClose}>
+              <ArrowLeft className="size-3.5" />
+              Biblioteca
+            </Button>
+          </header>
+          <div className="flex flex-1 items-center justify-center p-6">
+            <EmptyState
+              icon={<BookOpen className="size-5" />}
+              title="No se pudo inicializar el visor PDF"
+              description={
+                err instanceof Error ? err.message : 'Error inesperado al cargar PDFium.'
+              }
+              actions={
+                <Button type="button" size="sm" onClick={onClose}>
+                  Volver a la biblioteca
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      )}
+    >
+      <PdfViewerController
+        item={item}
+        initialPage={initialPage}
+        initialSearchQuery={initialSearchQuery}
+        highlights={highlights}
+        notesCount={notesCount}
+        onClose={onClose}
+      />
+    </Viewer>
+  );
+}
+
+function PdfViewerController({
+  item,
+  initialPage,
+  initialSearchQuery,
+  highlights,
+  notesCount,
+  onClose,
+}: {
+  item: LibraryItem;
+  initialPage?: number;
+  initialSearchQuery?: string;
+  highlights: Highlight[];
+  notesCount: number;
+  onClose: () => void;
+}) {
   const createHighlight = useCreateHighlight();
   const openBookExternally = useOpenBookExternally();
 
-  const item = detailQuery.data ?? null;
-  const isReadablePdf = Boolean(
-    item && isPdfReadableLocally(item.file_path, item.file_format),
-  );
-  const pdfBytesState = useStoredFileBytes(
-    isReadablePdf && item ? item.file_path : null,
-  );
-  const highlights = highlightsQuery.data ?? [];
-  const bookNotesCount = notesCountQuery.data ?? 0;
+  const stage = useStage();
+  const stageState = useStageState();
+  const pageList = usePageList();
+  const selection = useSelection();
+  const selectionState = useSelectionState();
+  const search = useSearch();
+  const searchState = useSearchState();
+  const outline = useOutline();
+  const outlineState = useOutlineState();
 
-  const theme = usePreferencesStore((s) => s.theme);
-  const embedPdfTheme = useMemo<NonNullable<ViewerConfig['theme']>>(
-    () => ({
-      preference: theme,
-      light: EMBEDPDF_LIGHT_TOKENS,
-      dark: EMBEDPDF_DARK_TOKENS,
-    }),
-    [theme],
-  );
+  useActionsUiAdapter({
+    openUri(uri) {
+      if (isSafeHttpUrl(uri)) {
+        void openExternalUrl(uri).catch(() => {});
+      }
+    },
+    print() {
+      // Suppress PDF-triggered automatic print dialogs.
+    },
+    alert() {
+      // Suppress AcroJS alert popups.
+    },
+  });
 
-  const [viewer, setViewer] = useState<Viewer | null>(null);
-  const [numPages, setNumPages] = useState(() => item?.page_count ?? 0);
-  const [currentPage, setCurrentPage] = useState(() =>
-    item && item.current_page > 0 ? item.current_page : 1,
-  );
-  const [documentReady, setDocumentReady] = useState(false);
+  const numPages =
+    stageState.pageCount > 0 ? stageState.pageCount : item.page_count;
+  const currentPage =
+    numPages > 0
+      ? clampPage(stageState.currentPageIndex + 1, numPages)
+      : item.current_page > 0
+        ? item.current_page
+        : 1;
+  const documentReady = stageState.pageCount > 0;
+  const zoomPercent = Math.round(stageState.zoomLevel * 100);
+
   const [sidePanelTab, setSidePanelTab] =
     useState<ReaderSidePanelTab | null>(null);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(() =>
+    Boolean(initialSearchQuery?.trim()),
+  );
+  const [searchInput, setSearchInput] = useState(
+    () => initialSearchQuery?.trim() ?? '',
+  );
   const [composerDraft, setComposerDraft] =
     useState<ReaderHighlightDraft | null>(null);
   const [pendingNoteQuote, setPendingNoteQuote] =
     useState<ReaderNoteQuoteInsert | null>(null);
-  const [selectionPrompt, setSelectionPrompt] = useState<{
-    quote: string;
-    pageNumber: number;
-  } | null>(null);
+  const [selectionPrompt, setSelectionPrompt] =
+    useState<ReaderSelectionPromptState | null>(null);
   const [quickToast, setQuickToast] = useState<string | null>(null);
-  const [searchBannerQuery, setSearchBannerQuery] = useState(
-    () => initialSearchQuery?.trim() ?? '',
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
+    null,
   );
 
-  useEffect(() => {
-    setSearchBannerQuery(initialSearchQuery?.trim() ?? '');
-  }, [initialSearchQuery]);
-
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const activeHighlightTimerRef = useRef<number | null>(null);
+  const selectionSeqRef = useRef(0);
   const initialRestoreDoneRef = useRef(false);
   const lastInitialPageRef = useRef<number | undefined>(initialPage);
-  const targetStartPageRef = useRef<number>(
-    initialPage ?? (item && item.current_page > 0 ? item.current_page : 1),
-  );
-  const saveTimerRef = useRef<number | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
-  const selectionSeqRef = useRef(0);
+  const lastAutoSearchRef = useRef<string>('');
   const composerDraftRef = useRef<ReaderHighlightDraft | null>(null);
-  const saveMutateRef = useRef(saveReadingProgress.mutate);
-  const persistedProgressRef = useRef<{
-    itemId: string;
-    page: number;
-    pageCount: number;
-  } | null>(
-    item && item.last_opened_at !== null && item.page_count > 0
-      ? {
-          itemId: item.id,
-          page: item.current_page,
-          pageCount: item.page_count,
-        }
-      : null,
-  );
-  const pendingProgressRef = useRef<SaveReadingProgressInput | null>(null);
+  composerDraftRef.current = composerDraft;
 
-  useEffect(() => {
-    saveMutateRef.current = saveReadingProgress.mutate;
-  }, [saveReadingProgress.mutate]);
-
-  // Seed persistedProgressRef once the item record loads so opening an already-started book
-  // does not trigger a redundant write.
-  useEffect(() => {
-    if (
-      item &&
-      item.last_opened_at !== null &&
-      item.page_count > 0 &&
-      (persistedProgressRef.current === null ||
-        persistedProgressRef.current.itemId !== item.id)
-    ) {
-      persistedProgressRef.current = {
-        itemId: item.id,
-        page: item.current_page,
-        pageCount: item.page_count,
-      };
-    }
-  }, [item]);
-
-  useEffect(() => {
-    if (!initialRestoreDoneRef.current) {
-      targetStartPageRef.current =
-        initialPage ?? (item && item.current_page > 0 ? item.current_page : 1);
-      lastInitialPageRef.current = initialPage;
-    }
-  }, [initialPage, item]);
+  const { isSavingProgress, flushPendingProgress, toggleFinished } =
+    useReaderProgress({
+      item,
+      enabled: true,
+      ready: documentReady && initialRestoreDoneRef.current,
+      currentPage,
+      pageCount: numPages,
+    });
 
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
-    };
-  }, []);
-
-  const handleViewerReady = useCallback((instance: Viewer) => {
-    setViewer(instance);
-  }, []);
-
-  // Vincula la instancia de EmbedPDF: página inicial, progreso y selección de texto.
-  useEffect(() => {
-    if (!viewer) return;
-
-    let cancelled = false;
-    initialRestoreDoneRef.current = false;
-    setDocumentReady(false);
-    setSelectionPrompt(null);
-
-    const syncOpenedDocument = () => {
-      if (cancelled) return;
-      const stage = viewer.tryGet('stage');
-      if (!stage) return;
-
-      const total = stage.getPageCount();
-      if (total <= 0) return;
-
-      const startPage = clampPage(targetStartPageRef.current, total);
-      setNumPages(total);
-      setCurrentPage(startPage);
-
-      if (startPage > 1) {
-        stage.goToPage(startPage - 1, { behavior: 'instant' });
+      if (activeHighlightTimerRef.current !== null) {
+        window.clearTimeout(activeHighlightTimerRef.current);
       }
-
-      initialRestoreDoneRef.current = true;
-      setDocumentReady(true);
     };
+  }, []);
 
-    const actionsCap = viewer.tryGet('actions');
-    const unsubUiAdapter = actionsCap?.setUiAdapter({
-      openUri(uri) {
-        if (isSafeHttpUrl(uri)) {
-          void openExternalUrl(uri).catch(() => {});
-        }
-      },
-      print() {
-        // Suppress PDF-action-triggered automatic print dialogs.
-      },
-      alert() {
-        // Suppress PDF AcroJS alert popups.
-      },
-    });
-
-    const unsubOpen = viewer.documents.onOpened(() => {
-      syncOpenedDocument();
-    });
-
-    if (viewer.documents.getActive()?.status === 'ready') {
-      syncOpenedDocument();
+  // Restore initial page once document layout is ready.
+  useEffect(() => {
+    if (!documentReady || initialRestoreDoneRef.current) return;
+    const startPage = clampPage(
+      initialPage ?? (item.current_page > 0 ? item.current_page : 1),
+      numPages,
+    );
+    initialRestoreDoneRef.current = true;
+    lastInitialPageRef.current = initialPage;
+    if (startPage > 1) {
+      stage.goToPage(startPage - 1, { behavior: 'instant' });
     }
+  }, [documentReady, initialPage, item.current_page, numPages, stage]);
 
-    const unwatchStage = viewer.watch(
-      () => {
-        const stage = viewer.get('stage');
-        return `${stage.getCurrentPageIndex()}:${stage.getPageCount()}`;
-      },
-      (snapshot) => {
-        if (!initialRestoreDoneRef.current) return;
-        const [idxStr, countStr] = snapshot.split(':');
-        const nextPage = (Number.parseInt(idxStr ?? '0', 10) || 0) + 1;
-        const nextCount = Number.parseInt(countStr ?? '0', 10) || 0;
-        if (nextCount > 0) {
-          setNumPages(nextCount);
-          setCurrentPage(clampPage(nextPage, nextCount));
-        }
-      },
-    );
-
-    const unwatchSelection = viewer.watch(
-      () => {
-        const sel = viewer.get('selection');
-        if (sel.isSelecting()) return null;
-        const range = sel.getRange();
-        if (!range) return null;
-        return `${range.start.page.objectNumber}:${range.start.index}-${range.end.page.objectNumber}:${range.end.index}`;
-      },
-      (rangeKey) => {
-        const seq = ++selectionSeqRef.current;
-        if (!rangeKey) {
-          setSelectionPrompt(null);
-          return;
-        }
-
-        const sel = viewer.tryGet('selection');
-        if (!sel) {
-          setSelectionPrompt(null);
-          return;
-        }
-
-        const selectedPages = sel.listSelectedPages();
-        const firstRef = selectedPages[0];
-        const refPageIndex =
-          firstRef !== undefined
-            ? viewer.documents.getPageIndex(firstRef)
-            : -1;
-        const stagePageIndex = viewer.tryGet('stage')?.getCurrentPageIndex() ?? 0;
-        const pageNumber =
-          (refPageIndex >= 0 ? refPageIndex : stagePageIndex) + 1;
-
-        void sel
-          .readText()
-          .then((raw) => {
-            if (cancelled || selectionSeqRef.current !== seq) return;
-            const normalized = raw.replace(/\s+/g, ' ').trim();
-            setSelectionPrompt(
-              normalized.length >= 2
-                ? { quote: normalized, pageNumber }
-                : null,
-            );
-          })
-          .catch(() => {
-            if (!cancelled && selectionSeqRef.current === seq) {
-              setSelectionPrompt(null);
-            }
-          });
-      },
-    );
-
-    return () => {
-      cancelled = true;
-      selectionSeqRef.current += 1;
-      unsubUiAdapter?.();
-      unsubOpen();
-      unwatchStage();
-      unwatchSelection();
-    };
-  }, [viewer]);
-
-  // Permite saltar a una página si `initialPage` cambia con el lector ya abierto.
+  // Follow subsequent `initialPage` changes when jumping from Book Search or Flashcards.
   useEffect(() => {
     if (
       !documentReady ||
-      !viewer ||
-      numPages <= 0 ||
+      !initialRestoreDoneRef.current ||
       initialPage === undefined ||
       initialPage === lastInitialPageRef.current
     ) {
       return;
     }
-
     lastInitialPageRef.current = initialPage;
-    const target = clampPage(initialPage, numPages);
-    viewer.tryGet('stage')?.goToPage(target - 1, { behavior: 'smooth' });
-    setCurrentPage(target);
-  }, [documentReady, viewer, numPages, initialPage]);
+    stage.goToPage(clampPage(initialPage, numPages) - 1, {
+      behavior: 'smooth',
+    });
+  }, [documentReady, initialPage, numPages, stage]);
 
-  // Guarda el progreso de lectura en SQLite con debounce y flush al salir.
+  // Run initial in-document search when opened from full-text search results.
   useEffect(() => {
-    if (!item || !isReadablePdf || !documentReady || numPages <= 0) return;
-
-    if (
-      item.last_opened_at !== null &&
-      item.page_count > 0 &&
-      (persistedProgressRef.current === null ||
-        persistedProgressRef.current.itemId !== item.id)
-    ) {
-      persistedProgressRef.current = {
-        itemId: item.id,
-        page: item.current_page,
-        pageCount: item.page_count,
-      };
-    }
-
-    const needsImmediateSync =
-      item.last_opened_at === null ||
-      item.page_count !== numPages ||
-      item.status === 'inbox' ||
-      item.status === 'to_read';
-
-    const payload: SaveReadingProgressInput = {
-      itemId: item.id,
-      currentPage,
-      pageCount: numPages,
-    };
-
-    const persisted = persistedProgressRef.current;
-    const alreadySaved =
-      persisted !== null &&
-      persisted.itemId === item.id &&
-      persisted.page === currentPage &&
-      persisted.pageCount === numPages &&
-      !needsImmediateSync;
-
-    if (alreadySaved) {
-      pendingProgressRef.current = null;
+    const trimmed = initialSearchQuery?.trim() ?? '';
+    if (!documentReady || !trimmed || lastAutoSearchRef.current === trimmed) {
       return;
     }
+    lastAutoSearchRef.current = trimmed;
+    setSearchOpen(true);
+    setSearchInput(trimmed);
+    void search.search({ text: trimmed }).catch(() => {});
+  }, [documentReady, initialSearchQuery, search]);
 
-    pendingProgressRef.current = payload;
-
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-
-    const flushNow = () => {
-      const pending = pendingProgressRef.current;
-      if (!pending) return;
-      saveMutateRef.current(pending);
-      persistedProgressRef.current = {
-        itemId: pending.itemId,
-        page: pending.currentPage,
-        pageCount: pending.pageCount ?? numPages,
-      };
-      pendingProgressRef.current = null;
-    };
-
-    if (needsImmediateSync) {
-      flushNow();
-      return;
-    }
-
-    saveTimerRef.current = window.setTimeout(() => {
-      saveTimerRef.current = null;
-      flushNow();
-    }, PROGRESS_DEBOUNCE_MS);
-
-    return () => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-    };
-  }, [item, isReadablePdf, documentReady, numPages, currentPage]);
-
-  // Flush final al desmontar (p. ej. al navegar desde Ctrl+K o Alt+1..4).
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      const pending = pendingProgressRef.current;
-      if (pending) {
-        saveMutateRef.current(pending);
-        pendingProgressRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleClose = useCallback(() => {
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    const pending = pendingProgressRef.current;
-    if (pending) {
-      saveMutateRef.current(pending);
-      pendingProgressRef.current = null;
-    }
-    onClose();
-  }, [onClose]);
-
-  const goToPage = useCallback(
-    (targetPage: number) => {
-      const clamped = clampPage(targetPage, numPages);
-      viewer?.tryGet('stage')?.goToPage(clamped - 1, { behavior: 'smooth' });
-      setCurrentPage(clamped);
+  useStageEvent(
+    (cap) => cap.onPageChanged,
+    () => {
+      // Keep React state reactive cleanly through useStageState above.
     },
-    [viewer, numPages],
   );
 
-  // Atajos seguros del lector (sin interferir con inputs, diálogos ni Ctrl+K).
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (useNavigationStore.getState().commandPaletteOpen) return;
-      if (hasOpenModalDialog() || isEditableTarget(event.target)) {
-        return;
-      }
+  // Extract selected quote + normalized bounding rects when a selection settles.
+  const captureCurrentSelection = useCallback(() => {
+    if (!documentReady) return;
+    const seq = ++selectionSeqRef.current;
 
-      if (event.key === 'Escape') {
-        if (selectionPrompt) {
-          selectionSeqRef.current += 1;
-          viewer?.tryGet('selection')?.clear();
-          setSelectionPrompt(null);
-          return;
-        }
-        event.preventDefault();
-        handleClose();
-        return;
-      }
+    if (selectionState.isSelecting || !selectionState.hasSelection) {
+      setSelectionPrompt(null);
+      return;
+    }
 
-      if (event.ctrlKey || event.metaKey || event.altKey) {
-        return;
-      }
+    const selectedPages = selectionState.pages;
+    const firstRef = selectedPages[0];
+    const pageInfo =
+      firstRef !== undefined
+        ? pageList.find((p) => p.ref.objectNumber === firstRef.objectNumber)
+        : undefined;
+    const pageNumber = pageInfo ? pageInfo.index + 1 : currentPage;
 
-      if (event.key.toLowerCase() === 'h') {
-        event.preventDefault();
-        setSidePanelTab((prev) =>
-          prev === 'highlights' ? null : 'highlights',
+    const rects =
+      firstRef !== undefined ? selection.listRects(firstRef) : [];
+    const locationCfi =
+      pageInfo && rects.length > 0
+        ? serializePdfHighlightAnchor(pageNumber, rects, pageInfo.size)
+        : null;
+
+    void selection
+      .readText()
+      .then((raw) => {
+        if (selectionSeqRef.current !== seq) return;
+        const normalized = raw.replace(/\s+/g, ' ').trim();
+        setSelectionPrompt(
+          normalized.length >= 2
+            ? { quote: normalized, pageNumber, locationCfi }
+            : null,
         );
-        return;
-      }
+      })
+      .catch(() => {
+        if (selectionSeqRef.current === seq) {
+          setSelectionPrompt(null);
+        }
+      });
+  }, [
+    documentReady,
+    selectionState.isSelecting,
+    selectionState.hasSelection,
+    selectionState.pages,
+    pageList,
+    currentPage,
+    selection,
+  ]);
 
-      if (event.key.toLowerCase() === 'n') {
-        event.preventDefault();
-        setSidePanelTab((prev) => (prev === 'notes' ? null : 'notes'));
-      }
-    };
+  useSelectionEvent(
+    (cap) => cap.onCommitted,
+    () => {
+      captureCurrentSelection();
+    },
+  );
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleClose, selectionPrompt, viewer]);
+  useEffect(() => {
+    if (!selectionState.hasSelection) {
+      selectionSeqRef.current += 1;
+      setSelectionPrompt(null);
+    } else if (!selectionState.isSelecting) {
+      captureCurrentSelection();
+    }
+  }, [
+    selectionState.hasSelection,
+    selectionState.isSelecting,
+    captureCurrentSelection,
+  ]);
+
+  const highlightsByPage = useMemo(() => {
+    const map = new Map<number, ParsedPageHighlight[]>();
+    for (const entry of highlights) {
+      const parsed = parsePdfHighlightAnchor(entry.location_cfi);
+      if (!parsed) continue;
+      const pageNum = parsed.page;
+      const bucket = map.get(pageNum);
+      if (bucket) {
+        bucket.push({ entry, anchor: parsed });
+      } else {
+        map.set(pageNum, [{ entry, anchor: parsed }]);
+      }
+    }
+    return map;
+  }, [highlights]);
 
   const showToastMessage = useCallback((message: string) => {
     setQuickToast(message);
@@ -604,121 +530,586 @@ export function PdfReaderView({
     }, 2400);
   }, []);
 
-  const paintEmbedPdfHighlight = useCallback(
-    async (color: HighlightColor) => {
-      const annotation = viewer?.tryGet('annotation');
-      if (!annotation) {
-        viewer?.tryGet('selection')?.clear();
-        return;
-      }
+  const flashHighlight = useCallback((highlightId: string) => {
+    setActiveHighlightId(highlightId);
+    if (activeHighlightTimerRef.current !== null) {
+      window.clearTimeout(activeHighlightTimerRef.current);
+    }
+    activeHighlightTimerRef.current = window.setTimeout(() => {
+      setActiveHighlightId(null);
+      activeHighlightTimerRef.current = null;
+    }, 2200);
+  }, []);
 
-      try {
-        const result = await annotation.createFromSelection('highlight', {
-          clear: true,
-        });
-        const hexColor = HIGHLIGHT_HEX[color];
-        for (const created of result.annotations) {
-          await annotation.update(created.ref, { color: hexColor });
-        }
-      } catch {
-        // Si el PDF restringe escritura de anotaciones, se conserva al menos el highlight en SQLite.
-        viewer?.tryGet('selection')?.clear();
+  const handleClose = useCallback(() => {
+    flushPendingProgress();
+    onClose();
+  }, [flushPendingProgress, onClose]);
+
+  const goToPage = useCallback(
+    (targetPage: number) => {
+      const clamped = clampPage(targetPage, numPages);
+      if (documentReady) {
+        stage.goToPage(clamped - 1, { behavior: 'smooth' });
       }
     },
-    [viewer],
+    [documentReady, numPages, stage],
+  );
+
+  const handleJumpToHighlight = useCallback(
+    (entry: Highlight) => {
+      const parsed = parsePdfHighlightAnchor(entry.location_cfi);
+      const targetPage = parsed?.page ?? entry.page_number ?? currentPage;
+      const pageIndex = clampPage(targetPage, numPages) - 1;
+      const firstNorm = parsed?.rects[0];
+      const pageInfo = pageList[pageIndex];
+
+      if (documentReady) {
+        if (firstNorm && pageInfo && pageInfo.size.width > 0 && pageInfo.size.height > 0) {
+          stage.reveal(pageIndex, {
+            rect: {
+              x: firstNorm.x * pageInfo.size.width,
+              y: firstNorm.y * pageInfo.size.height,
+              width: firstNorm.w * pageInfo.size.width,
+              height: firstNorm.h * pageInfo.size.height,
+            },
+            zoom: 'keep',
+            align: { y: 0.35 },
+            behavior: 'smooth',
+          });
+        } else {
+          stage.goToPage(pageIndex, { behavior: 'smooth' });
+        }
+      }
+      flashHighlight(entry.id);
+    },
+    [currentPage, documentReady, flashHighlight, numPages, pageList, stage],
+  );
+
+  const handleQuickHighlight = useCallback(
+    async (prompt: ReaderSelectionPromptState, color: HighlightColor) => {
+      selectionSeqRef.current += 1;
+      setSelectionPrompt(null);
+      try {
+        await createHighlight.mutateAsync({
+          item_id: item.id,
+          quote_text: prompt.quote,
+          color,
+          page_number: prompt.pageNumber,
+          location_cfi: prompt.locationCfi ?? null,
+        });
+        selection.clear();
+        showToastMessage('Subrayado guardado en Highlights');
+      } catch (err) {
+        selection.clear();
+        showToastMessage(
+          err instanceof Error ? err.message : 'No se pudo guardar el subrayado.',
+        );
+      }
+    },
+    [createHighlight, item.id, selection, showToastMessage],
+  );
+
+  const handleHighlightWithNote = useCallback(
+    (prompt: ReaderSelectionPromptState, color: HighlightColor) => {
+      selectionSeqRef.current += 1;
+      setSelectionPrompt(null);
+      const nextDraft: ReaderHighlightDraft = {
+        id: createHighlightDraftId(),
+        quote_text: prompt.quote,
+        color,
+        page_number: prompt.pageNumber,
+        location_cfi: prompt.locationCfi ?? null,
+        fromSelection: true,
+      };
+      composerDraftRef.current = nextDraft;
+      setComposerDraft(nextDraft);
+      setSidePanelTab('highlights');
+    },
+    [],
+  );
+
+  const handleSendSelectionToNote = useCallback(
+    (prompt: ReaderSelectionPromptState) => {
+      selectionSeqRef.current += 1;
+      selection.clear();
+      setSelectionPrompt(null);
+      setPendingNoteQuote({
+        id: Date.now(),
+        quote: prompt.quote,
+        pageNumber: prompt.pageNumber,
+      });
+      setSidePanelTab('notes');
+    },
+    [selection],
   );
 
   const handleDraftChange = useCallback(
     (nextDraft: ReaderHighlightDraft | null) => {
-      const prev = composerDraftRef.current;
-      if (prev?.fromSelection && nextDraft === null) {
+      if (composerDraftRef.current?.fromSelection && nextDraft === null) {
         selectionSeqRef.current += 1;
-        viewer?.tryGet('selection')?.clear();
+        selection.clear();
       }
       composerDraftRef.current = nextDraft;
       setComposerDraft(nextDraft);
     },
-    [viewer],
+    [selection],
   );
 
   const handleHighlightCreated = useCallback(
-    async (color: HighlightColor, fromSelection: boolean) => {
+    async (_color: HighlightColor, fromSelection: boolean) => {
       if (fromSelection) {
-        await paintEmbedPdfHighlight(color);
+        selection.clear();
       }
     },
-    [paintEmbedPdfHighlight],
+    [selection],
   );
 
-  const handleConsumeQuoteInsert = useCallback(() => {
-    setPendingNoteQuote(null);
-  }, []);
-
-  const handleCloseSidePanel = useCallback(() => {
-    setSidePanelTab(null);
-  }, []);
-
-  async function handleQuickHighlight(
-    quote: string,
-    pageNumber: number,
-    color: HighlightColor,
-  ) {
-    if (!item) return;
+  const handleDismissSelection = useCallback(() => {
     selectionSeqRef.current += 1;
+    selection.clear();
     setSelectionPrompt(null);
+  }, [selection]);
 
-    try {
-      await createHighlight.mutateAsync({
-        item_id: item.id,
-        quote_text: quote,
-        color,
-        page_number: pageNumber,
-      });
-      await paintEmbedPdfHighlight(color);
-      showToastMessage('Subrayado guardado en Highlights');
-    } catch (err) {
-      viewer?.tryGet('selection')?.clear();
-      showToastMessage(
-        err instanceof Error ? err.message : 'No se pudo guardar el subrayado.',
-      );
-    }
-  }
+  // Keyboard shortcuts (`Ctrl/Cmd+F`, `Escape`, `H`, `N`, `T`).
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (useNavigationStore.getState().commandPaletteOpen) return;
+      if (hasOpenModalDialog()) return;
 
-  function handleHighlightWithNote(
-    quote: string,
-    pageNumber: number,
-    color: HighlightColor,
-  ) {
-    selectionSeqRef.current += 1;
-    setSelectionPrompt(null);
-    const nextDraft: ReaderHighlightDraft = {
-      id: createHighlightDraftId(),
-      quote_text: quote,
-      color,
-      page_number: pageNumber,
-      fromSelection: true,
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setSearchOpen(true);
+        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+        return;
+      }
+
+      if (isEditableTarget(event.target)) {
+        if (event.key === 'Escape' && searchOpen) {
+          setSearchOpen(false);
+          search.clear();
+        }
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        if (searchOpen) {
+          setSearchOpen(false);
+          search.clear();
+          return;
+        }
+        if (selectionPrompt) {
+          handleDismissSelection();
+          return;
+        }
+        event.preventDefault();
+        handleClose();
+        return;
+      }
+
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      if (event.key.toLowerCase() === 'h') {
+        event.preventDefault();
+        setSidePanelTab((prev) =>
+          prev === 'highlights' ? null : 'highlights',
+        );
+      } else if (event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        setSidePanelTab((prev) => (prev === 'notes' ? null : 'notes'));
+      } else if (event.key.toLowerCase() === 't') {
+        event.preventDefault();
+        setOutlineOpen((prev) => !prev);
+      }
     };
-    composerDraftRef.current = nextDraft;
-    setComposerDraft(nextDraft);
-    setSidePanelTab('highlights');
-  }
 
-  function handleSendSelectionToNote(quote: string, pageNumber: number) {
-    selectionSeqRef.current += 1;
-    viewer?.tryGet('selection')?.clear();
-    setSelectionPrompt(null);
-    setPendingNoteQuote({
-      id: Date.now(),
-      quote,
-      pageNumber,
-    });
-    setSidePanelTab('notes');
-  }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleClose, handleDismissSelection, search, searchOpen, selectionPrompt]);
+
+  const handleRunSearch = useCallback(
+    (queryText: string) => {
+      const trimmed = queryText.trim();
+      if (!trimmed) {
+        search.clear();
+        return;
+      }
+      void search.search({ text: trimmed }).catch(() => {});
+    },
+    [search],
+  );
+
+  const renderPageLayers = useCallback(
+    (page: PageContextValue) => (
+      <>
+        <RenderLayer />
+        <PdfSavedHighlightsLayer
+          pageNumber={page.pageIndex + 1}
+          highlightsByPage={highlightsByPage}
+          activeHighlightId={activeHighlightId}
+          onSelectHighlight={(entry) => {
+            setSidePanelTab('highlights');
+            flashHighlight(entry.id);
+          }}
+        />
+        <SearchLayer onHitClick={(hit) => search.goToHit(hit)} />
+        <LinkLayer
+          renderLink={({ link: pdfLink, native }) => {
+            const targetUri =
+              pdfLink.target.kind === 'uri' ? pdfLink.target.uri : null;
+            if (!targetUri) return undefined;
+            return (
+              <span
+                onClickCapture={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (isSafeHttpUrl(targetUri)) {
+                    void openExternalUrl(targetUri).catch(() => {});
+                  }
+                }}
+              >
+                {native}
+              </span>
+            );
+          }}
+        />
+        <SelectionLayer />
+      </>
+    ),
+    [activeHighlightId, flashHighlight, highlightsByPage, search],
+  );
+
+  const headerControls = (
+    <div className="flex items-center gap-1">
+      <div className="hidden items-center rounded-md border border-border bg-background/70 px-1 py-0.5 sm:flex">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Página anterior"
+          disabled={!documentReady || currentPage <= 1}
+          onClick={() => stage.previousPage({ behavior: 'smooth' })}
+        >
+          <ChevronLeft className="size-3" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Siguiente página"
+          disabled={!documentReady || currentPage >= numPages}
+          onClick={() => stage.nextPage({ behavior: 'smooth' })}
+        >
+          <ChevronRight className="size-3" />
+        </Button>
+      </div>
+
+      <div className="hidden items-center rounded-md border border-border bg-background/70 px-1 py-0.5 lg:flex">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Alejar zoom"
+          disabled={!documentReady || !stage.canZoomOut()}
+          onClick={() => stage.zoomOut()}
+        >
+          <Minus className="size-3" />
+        </Button>
+        <span className="min-w-[42px] text-center font-mono text-[10.5px] tabular-nums text-muted-foreground">
+          {documentReady ? `${zoomPercent}%` : '—'}
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Acercar zoom"
+          disabled={!documentReady || !stage.canZoomIn()}
+          onClick={() => stage.zoomIn()}
+        >
+          <Plus className="size-3" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Ajustar al ancho"
+          title="Ajustar al ancho"
+          disabled={!documentReady}
+          onClick={() => stage.fitWidth()}
+        >
+          <Maximize2 className="size-3" />
+        </Button>
+      </div>
+
+      <Button
+        type="button"
+        variant={outlineOpen ? 'secondary' : 'outline'}
+        size="xs"
+        aria-pressed={outlineOpen}
+        title="Índice del documento (T)"
+        onClick={() => setOutlineOpen((prev) => !prev)}
+        className="gap-1"
+      >
+        <List className="size-3.5" />
+        <span className="hidden xl:inline">Índice</span>
+      </Button>
+
+      <Button
+        type="button"
+        variant={searchOpen ? 'secondary' : 'outline'}
+        size="xs"
+        aria-pressed={searchOpen}
+        title="Buscar en el PDF (Ctrl+F)"
+        onClick={() => {
+          setSearchOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              window.setTimeout(() => searchInputRef.current?.focus(), 0);
+            } else {
+              search.clear();
+            }
+            return next;
+          });
+        }}
+        className="gap-1"
+      >
+        <Search className="size-3.5" />
+      </Button>
+    </div>
+  );
+
+  const leftDrawer = outlineOpen ? (
+    <aside
+      aria-label="Índice del PDF"
+      className="flex h-full w-68 shrink-0 flex-col border-r border-border bg-sidebar"
+    >
+      <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
+        <span className="text-xs font-semibold tracking-tight text-foreground">
+          Índice del PDF ({outlineState.rows.length})
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Cerrar índice"
+          onClick={() => setOutlineOpen(false)}
+        >
+          <X className="size-3.5" />
+        </Button>
+      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        {outlineState.rows.length === 0 ? (
+          <p className="px-4 py-6 text-xs text-muted-foreground">
+            Este documento no incluye marcadores de índice.
+          </p>
+        ) : (
+          <ul className="space-y-0.5 p-2">
+            {outlineState.rows.map((row) => {
+              const isCurrent =
+                outlineState.current?.objectNumber ===
+                row.item.ref.objectNumber;
+              return (
+                <li key={row.item.ref.objectNumber}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const activation = outline.activate(row.item.ref);
+                      if (
+                        activation.status === 'uri' &&
+                        isSafeHttpUrl(activation.uri)
+                      ) {
+                        void openExternalUrl(activation.uri).catch(() => {});
+                      }
+                    }}
+                    style={{
+                      paddingLeft: `${10 + Math.min(4, row.depth) * 12}px`,
+                    }}
+                    className={cn(
+                      'w-full truncate rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      isCurrent
+                        ? 'bg-sidebar-accent font-medium text-accent-brand'
+                        : 'text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
+                    )}
+                  >
+                    {row.item.title || 'Sección'}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </ScrollArea>
+    </aside>
+  ) : null;
+
+  return (
+    <ReaderShell
+      item={item}
+      unitLabel="pág."
+      currentPage={currentPage}
+      totalPages={numPages}
+      headerControls={headerControls}
+      leftDrawer={leftDrawer}
+      sidePanelTab={sidePanelTab}
+      onSidePanelTabChange={setSidePanelTab}
+      highlights={highlights}
+      notesCount={notesCount}
+      draft={composerDraft}
+      onDraftChange={handleDraftChange}
+      onHighlightCreated={handleHighlightCreated}
+      onJumpToPage={goToPage}
+      onJumpToHighlight={handleJumpToHighlight}
+      pendingNoteQuote={pendingNoteQuote}
+      onConsumeQuoteInsert={() => setPendingNoteQuote(null)}
+      selectionPrompt={selectionPrompt}
+      onQuickHighlight={handleQuickHighlight}
+      onHighlightWithNote={handleHighlightWithNote}
+      onSendSelectionToNote={handleSendSelectionToNote}
+      onDismissSelection={handleDismissSelection}
+      quickToast={quickToast}
+      onDismissQuickToastToPanel={() => {
+        setSidePanelTab('highlights');
+        setQuickToast(null);
+      }}
+      isSavingProgress={isSavingProgress}
+      onToggleFinished={toggleFinished}
+      onOpenExternal={() => void openBookExternally.mutateAsync(item)}
+      externalActionLabel="Abrir PDF en aplicación externa"
+      onClose={handleClose}
+    >
+      <div className="librory-pdf-stage relative min-h-0 flex-1 overflow-hidden">
+        {searchOpen ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleRunSearch(searchInput);
+            }}
+            className="absolute top-3 right-4 z-30 flex items-center gap-1.5 rounded-lg border border-border bg-popover/95 px-2.5 py-1.5 shadow-xl backdrop-blur-md"
+          >
+            <Search className="size-3.5 shrink-0 text-muted-foreground" />
+            <Input
+              ref={searchInputRef}
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              placeholder="Buscar en el PDF..."
+              className="h-7 w-44 border-0 bg-transparent px-1 text-xs shadow-none focus-visible:ring-0"
+            />
+            {searchState.hitCount > 0 ? (
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {searchState.activeHitIndex + 1}/{searchState.hitCount}
+              </span>
+            ) : searchState.status === 'complete' && searchState.query ? (
+              <span className="font-mono text-[11px] text-muted-foreground">
+                0
+              </span>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Coincidencia anterior"
+              disabled={searchState.hitCount === 0}
+              onClick={() => search.previousHit()}
+            >
+              <ChevronUp className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Siguiente coincidencia"
+              disabled={searchState.hitCount === 0}
+              onClick={() => search.nextHit()}
+            >
+              <ChevronDown className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Cerrar búsqueda"
+              onClick={() => {
+                setSearchOpen(false);
+                search.clear();
+              }}
+            >
+              <X className="size-3.5" />
+            </Button>
+          </form>
+        ) : null}
+
+        <DocumentGate
+          fallback={
+            <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-8">
+              <Skeleton className="h-[74vh] w-[520px] max-w-full rounded-md" />
+              <p className="font-mono text-xs text-muted-foreground">
+                Cargando PDF local...
+              </p>
+            </div>
+          }
+          error={(failed) => (
+            <div className="flex h-full w-full items-center justify-center p-6">
+              <EmptyState
+                icon={<BookOpen className="size-5" />}
+                title="No se pudo abrir el archivo PDF"
+                description={
+                  failed.error.message || 'El documento PDF parece dañado o protegido.'
+                }
+                actions={
+                  <>
+                    <Button type="button" size="sm" onClick={handleClose}>
+                      Volver
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void openBookExternally.mutateAsync(item)}
+                    >
+                      <ExternalLink className="size-4" />
+                      Abrir externo
+                    </Button>
+                  </>
+                }
+              />
+            </div>
+          )}
+        >
+          <SelectionClipboard />
+          <Stage
+            className="h-full w-full"
+            overlay={<Scrollbar axis="y" />}
+          >
+            {renderPageLayers}
+          </Stage>
+        </DocumentGate>
+      </div>
+    </ReaderShell>
+  );
+}
+
+export function PdfReaderView({
+  itemId,
+  initialPage,
+  initialSearchQuery,
+  onClose,
+}: PdfReaderViewProps) {
+  const detailQuery = useItemDetail(itemId);
+  const highlightsQuery = useItemHighlights(itemId);
+  const notesCountQuery = useItemNotesCount(itemId);
+  const openBookExternally = useOpenBookExternally();
+
+  const item = detailQuery.data ?? null;
+  const isReadablePdf = Boolean(
+    item && isPdfReadableLocally(item.file_path, item.file_format),
+  );
+  const bookUrl =
+    isReadablePdf && item ? buildBookProtocolUrl(item.file_path) : null;
 
   if (detailQuery.isLoading) {
     return (
       <div className="flex h-screen w-screen flex-col bg-background">
-        <div className="flex h-12 items-center justify-between border-b border-border bg-sidebar px-4">
+        <div className="flex h-11 items-center justify-between border-b border-border bg-sidebar px-4">
           <Skeleton className="h-6 w-36" />
           <Skeleton className="h-6 w-48" />
           <Skeleton className="h-6 w-28" />
@@ -730,7 +1121,7 @@ export function PdfReaderView({
     );
   }
 
-  if (!item || !isReadablePdf) {
+  if (!item || !isReadablePdf || !bookUrl) {
     const isRealEpub =
       item &&
       item.file_format === 'epub' &&
@@ -738,9 +1129,9 @@ export function PdfReaderView({
 
     return (
       <div className="flex h-screen w-screen flex-col bg-background">
-        <header className="flex h-12 items-center border-b border-border bg-sidebar px-4">
-          <Button type="button" variant="ghost" size="sm" onClick={handleClose}>
-            <ArrowLeft className="size-4" />
+        <header className="flex h-11 items-center border-b border-border bg-sidebar px-4">
+          <Button type="button" variant="ghost" size="xs" onClick={onClose}>
+            <ArrowLeft className="size-3.5" />
             Volver a la biblioteca
           </Button>
         </header>
@@ -752,19 +1143,19 @@ export function PdfReaderView({
               !item
                 ? 'No se encontró el recurso'
                 : isRealEpub
-                  ? 'El visor integrado solo admite PDFs'
-                  : 'Elemento de ejemplo sin archivo PDF local'
+                  ? 'Este elemento es un EPUB'
+                  : 'Elemento sin archivo PDF local'
             }
             description={
               !item
                 ? 'Es posible que el elemento haya sido eliminado de tu biblioteca.'
                 : isRealEpub
-                  ? 'Puedes abrir este libro EPUB directamente con el visor predeterminado de Windows.'
+                  ? 'Ábrelo desde la vista de lectura EPUB o con tu aplicación externa.'
                   : 'Importa un archivo PDF real para leerlo en el visor integrado y crear subrayados.'
             }
             actions={
               <>
-                <Button type="button" size="sm" onClick={handleClose}>
+                <Button type="button" size="sm" onClick={onClose}>
                   <ArrowLeft className="size-4" />
                   Volver a la biblioteca
                 </Button>
@@ -788,351 +1179,16 @@ export function PdfReaderView({
     );
   }
 
-  const totalPages = numPages;
-  const progressPercent =
-    totalPages > 0 ? Math.round((currentPage / totalPages) * 100) : 0;
-  const isFinished = item.status === 'finished';
-
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background">
-      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-sidebar px-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={handleClose}
-            className="shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-3.5" />
-            <span>Biblioteca</span>
-          </Button>
-
-          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
-
-          <div className="flex min-w-0 items-baseline gap-2">
-            <p className="truncate font-sans text-xs font-medium tracking-tight text-foreground">
-              {item.title}
-            </p>
-            {item.author ? (
-              <p className="hidden truncate font-serif text-[11px] italic text-muted-foreground md:block">
-                — {item.author}
-              </p>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-3">
-          {totalPages > 0 ? (
-            <div
-              title={`Página ${currentPage} de ${totalPages} (${progressPercent}%)`}
-              className="hidden items-center gap-2 sm:flex"
-            >
-              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                pág. {currentPage} / {totalPages}
-              </span>
-              <div className="h-1.5 w-16 overflow-hidden rounded-full bg-secondary">
-                <div
-                  className="h-full rounded-full bg-accent-brand transition-[width] duration-200"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-              <span className="w-8 font-mono text-[11px] tabular-nums text-muted-foreground">
-                {progressPercent}%
-              </span>
-            </div>
-          ) : null}
-
-          <Button
-            type="button"
-            variant={isFinished ? 'secondary' : 'outline'}
-            size="xs"
-            disabled={saveReadingProgress.isPending || totalPages === 0}
-            onClick={() => {
-              if (saveTimerRef.current !== null) {
-                window.clearTimeout(saveTimerRef.current);
-                saveTimerRef.current = null;
-              }
-              pendingProgressRef.current = null;
-              persistedProgressRef.current = {
-                itemId: item.id,
-                page: currentPage,
-                pageCount: totalPages,
-              };
-              saveReadingProgress.mutate({
-                itemId: item.id,
-                currentPage,
-                pageCount: totalPages,
-                markFinished: !isFinished,
-              });
-            }}
-            className={cn(
-              isFinished
-                ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
-                : '',
-            )}
-          >
-            <CheckCircle2 className="size-3.5" />
-            <span className="hidden lg:inline">
-              {isFinished ? 'Terminado' : 'Marcar terminado'}
-            </span>
-          </Button>
-
-          <PomodoroWidget variant="reader" />
-
-          <ThemeMenu variant="ghost" size="icon-xs" />
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Abrir PDF en aplicación externa"
-            title="Abrir en aplicación externa"
-            onClick={() => void openBookExternally.mutateAsync(item)}
-          >
-            <ExternalLink className="size-3.5" />
-          </Button>
-
-          <Button
-            type="button"
-            variant={sidePanelTab === 'notes' ? 'secondary' : 'outline'}
-            size="xs"
-            aria-pressed={sidePanelTab === 'notes'}
-            title="Notas del libro (N)"
-            onClick={() =>
-              setSidePanelTab((prev) => (prev === 'notes' ? null : 'notes'))
-            }
-            className="gap-1.5"
-          >
-            <NotebookPen className="size-3.5 text-accent-brand" />
-            <span className="hidden sm:inline">Notas</span>
-            <Badge
-              variant="secondary"
-              className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
-            >
-              {bookNotesCount}
-            </Badge>
-          </Button>
-
-          <Button
-            type="button"
-            variant={sidePanelTab === 'highlights' ? 'secondary' : 'outline'}
-            size="xs"
-            aria-pressed={sidePanelTab === 'highlights'}
-            title="Subrayados (H)"
-            onClick={() =>
-              setSidePanelTab((prev) =>
-                prev === 'highlights' ? null : 'highlights',
-              )
-            }
-            className="gap-1.5"
-          >
-            <Highlighter className="size-3.5 text-accent-brand" />
-            <span className="hidden sm:inline">Subrayados</span>
-            <Badge
-              variant="secondary"
-              className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
-            >
-              {highlights.length}
-            </Badge>
-          </Button>
-        </div>
-      </header>
-
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {pdfBytesState.loading ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-4 bg-[#f1f1f4] p-8 dark:bg-[#070709]">
-            <Skeleton className="h-[74vh] w-[520px] max-w-full rounded-md" />
-            <p className="font-mono text-xs text-muted-foreground">
-              Cargando PDF local...
-            </p>
-          </div>
-        ) : pdfBytesState.error ? (
-          <div className="flex flex-1 items-center justify-center bg-[#f1f1f4] p-6 dark:bg-[#070709]">
-            <EmptyState
-              icon={<BookOpen className="size-5" />}
-              title="No se pudo leer el archivo PDF"
-              description={pdfBytesState.error}
-              actions={
-                <>
-                  <Button type="button" size="sm" onClick={handleClose}>
-                    Volver
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void openBookExternally.mutateAsync(item)}
-                  >
-                    <ExternalLink className="size-4" />
-                    Abrir externo
-                  </Button>
-                </>
-              }
-            />
-          </div>
-        ) : pdfBytesState.bytes ? (
-          <div className="relative min-w-0 flex-1 overflow-hidden">
-            <MemoizedPdfViewer
-              src={pdfBytesState.bytes}
-              theme={embedPdfTheme}
-              onReady={handleViewerReady}
-            />
-
-            {searchBannerQuery ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="absolute top-3 right-4 z-30 flex items-center gap-2 rounded-full border border-border bg-popover/95 px-3 py-1 text-xs text-foreground shadow-lg backdrop-blur-md"
-              >
-                <TextSearch className="size-3.5 shrink-0 text-accent-brand" />
-                <span className="max-w-[200px] truncate">
-                  Pág. {currentPage} · «{searchBannerQuery}»
-                </span>
-                <button
-                  type="button"
-                  aria-label="Cerrar indicador de búsqueda"
-                  onClick={() => setSearchBannerQuery('')}
-                  className="rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </button>
-              </div>
-            ) : null}
-
-            {selectionPrompt ? (
-              <div
-                role="toolbar"
-                aria-label="Guardar selección en Highlights"
-                className="absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-popover/95 px-3 py-1.5 shadow-2xl backdrop-blur-md"
-              >
-                <span className="max-w-[160px] truncate pr-1 font-serif text-[11.5px] italic text-muted-foreground">
-                  &ldquo;{selectionPrompt.quote}&rdquo;
-                </span>
-
-                <span className="hidden text-[11px] font-medium text-foreground sm:inline">
-                  Guardar:
-                </span>
-
-                {HIGHLIGHT_COLORS.map((color) => (
-                  <button
-                    key={color}
-                    type="button"
-                    title={`Subrayar en ${HIGHLIGHT_COLOR_LABELS[color]}`}
-                    aria-label={`Guardar subrayado en ${HIGHLIGHT_COLOR_LABELS[color]}`}
-                    onClick={() =>
-                      void handleQuickHighlight(
-                        selectionPrompt.quote,
-                        selectionPrompt.pageNumber,
-                        color,
-                      )
-                    }
-                    className="flex size-5 items-center justify-center rounded-full border border-transparent transition-transform hover:scale-110 hover:border-foreground/50 focus-visible:ring-2 focus-visible:ring-ring outline-none"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'size-3 rounded-full',
-                        HIGHLIGHT_DOT_CLASS[color],
-                      )}
-                    />
-                  </button>
-                ))}
-
-                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
-
-                <button
-                  type="button"
-                  title="Guardar subrayado con comentario"
-                  onClick={() =>
-                    handleHighlightWithNote(
-                      selectionPrompt.quote,
-                      selectionPrompt.pageNumber,
-                      'amber',
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent-brand hover:text-primary-foreground"
-                >
-                  <MessageSquarePlus className="size-3" />
-                  <span>+ Nota</span>
-                </button>
-
-                <button
-                  type="button"
-                  title="Enviar cita a una nota Markdown del libro"
-                  onClick={() =>
-                    handleSendSelectionToNote(
-                      selectionPrompt.quote,
-                      selectionPrompt.pageNumber,
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent-brand hover:text-primary-foreground"
-                >
-                  <NotebookPen className="size-3" />
-                  <span>Enviar a nota</span>
-                </button>
-
-                <button
-                  type="button"
-                  aria-label="Descartar selección"
-                  onClick={() => {
-                    selectionSeqRef.current += 1;
-                    viewer?.tryGet('selection')?.clear();
-                    setSelectionPrompt(null);
-                  }}
-                  className="ml-0.5 rounded-full p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </button>
-              </div>
-            ) : null}
-
-            {quickToast ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-border bg-popover/95 px-4 py-1.5 text-xs text-foreground shadow-xl backdrop-blur-md"
-              >
-                <Highlighter className="size-3.5 text-accent-brand" />
-                <span>{quickToast}</span>
-                {!sidePanelTab ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSidePanelTab('highlights');
-                      setQuickToast(null);
-                    }}
-                    className="font-medium text-accent-brand hover:underline"
-                  >
-                    Ver panel
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {sidePanelTab ? (
-          <ReaderSidePanel
-            activeTab={sidePanelTab}
-            onTabChange={setSidePanelTab}
-            itemId={item.id}
-            itemTitle={item.title}
-            itemAuthor={item.author}
-            currentPage={currentPage}
-            numPages={totalPages}
-            highlights={highlights}
-            notesCount={bookNotesCount}
-            draft={composerDraft}
-            onDraftChange={handleDraftChange}
-            onHighlightCreated={handleHighlightCreated}
-            onJumpToPage={goToPage}
-            pendingQuoteInsert={pendingNoteQuote}
-            onConsumeQuoteInsert={handleConsumeQuoteInsert}
-            onClose={handleCloseSidePanel}
-          />
-        ) : null}
-      </div>
-    </div>
+    <PdfDocumentSession
+      key={`${item.id}:${bookUrl}`}
+      item={item}
+      bookUrl={bookUrl}
+      initialPage={initialPage}
+      initialSearchQuery={initialSearchQuery}
+      highlights={highlightsQuery.data ?? []}
+      notesCount={notesCountQuery.data ?? 0}
+      onClose={onClose}
+    />
   );
 }

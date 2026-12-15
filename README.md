@@ -11,12 +11,12 @@
 ## Características principales
 
 - **Gestión de biblioteca**: Importa archivos **PDF** y **EPUB** arrastrando y soltando o desde el explorador, con extracción automática de portadas (y portadas tipográficas cuando no hay imagen).
-- **Lector integrado**: Lee tus PDFs y EPUBs directamente dentro de la aplicación.
+- **Lector integrado**: Lee tus **PDFs** y **EPUBs** directamente dentro de la aplicación mediante streaming local (`librory-book://`), con motor modular `@embedpdf/engine` + `@embedpdf/react` y parseo nativo en Rust.
 - **Organización flexible**: Clasifica tu material con **estanterías jerárquicas**, **etiquetas**, **favoritos**, vista en cuadrícula o lista, acciones en lote y paleta de comandos rápida.
-- **Subrayados, notas y flashcards**: Guarda *highlights*, redacta notas con vista previa en Markdown (incluyendo exportación a **Obsidian**) y repasa tarjetas de estudio con algoritmo **SM-2** y exportación TSV compatible con **Anki**.
-- **Búsqueda full-text (FTS5)**: Busca dentro del contenido completo de libros PDF/EPUB, notas, subrayados y flashcards con filtros combinados en SQLite.
+- **Subrayados, notas y flashcards**: Guarda *highlights* anclados por página o capítulo, redacta notas con vista previa en Markdown (con exportación a **Obsidian**) y repasa tarjetas de estudio **SM-2** exportables en TSV para **Anki**.
+- **Búsqueda full-text (FTS5)**: Busca dentro del contenido completo de libros PDF/EPUB (con compresión **Zstandard** en SQLite e índice FTS5 `contentless_delete=1`), notas, subrayados y flashcards con paginación incremental y filtros combinados.
 - **Enfoque y estadísticas**: Incluye temporizador **Pomodoro**, registro de sesiones de estudio, mapa de calor de actividad y métricas de lectura.
-- **Privado y local-first**: Base de datos local en **SQLite** y archivos almacenados en el directorio de datos de la aplicación.
+- **Privado y local-first**: Base de datos local en **SQLite** (con respaldo en línea mediante `rusqlite::backup`) y archivos almacenados en el directorio de datos de la aplicación.
 - **Temas**: Interfaz adaptable con soporte de temas claro y oscuro.
 - **Actualizaciones automáticas**: Comprobación, descarga e instalación de nuevas versiones directamente desde la aplicación.
 
@@ -77,9 +77,10 @@ Mientras la aplicación no cuente con certificados comerciales de firma digital,
 
 ### Otros comandos útiles
 ```bash
-bun run lint        # Revisión estática con Biome
-bun run typecheck   # Verificación de tipos con TypeScript
-bun test            # Ejecutar pruebas unitarias
+bun run lint                         # Revisión estática con Biome
+bun run typecheck                    # Verificación de tipos con TypeScript
+bun test                             # Ejecutar pruebas unitarias
+node scripts/verify-ipc-contract.mjs # Verificar simetría IPC entre Rust y TS
 cargo test --locked --manifest-path src-tauri/Cargo.toml   # Pruebas del backend Rust
 ```
 
@@ -87,10 +88,10 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml   # Pruebas del backend
 
 ## Stack tecnológico
 
-- **Desktop & Backend**: [Tauri v2](https://v2.tauri.app/), Rust, SQLite directo (`rusqlite` en modo WAL + FTS5)
+- **Desktop & Backend**: [Tauri v2](https://v2.tauri.app/), Rust, SQLite directo (`rusqlite` WAL + FTS5 + `backup`), compresión `zstd` y parser EPUB nativo (`zip` + `quick-xml`)
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Radix UI
 - **Estado y datos**: Zustand, TanStack Query
-- **Lectura de documentos**: `@embedpdf/viewer-react`, `pdfjs-dist`, `fflate`
+- **Lectura de documentos**: `@embedpdf/engine`, `@embedpdf/react`, streaming HTTP Range/asset mediante protocolo `librory-book://` y `CSS.highlights`
 
 ---
 
@@ -98,14 +99,15 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml   # Pruebas del backend
 
 ```text
 Librory/
+├── scripts/           # Verificación de contrato IPC y smoke-check de bundles dist
 ├── src/
 │   ├── components/    # Componentes de interfaz reutilizables y banner de actualizaciones
 │   ├── features/      # Módulos (library, reader, highlights, notes, flashcards, shelves, pomodoro, stats, search)
 │   ├── services/      # Repositorios SQLite tipados, importación y procesamiento PDF/EPUB
 │   └── store/         # Estado global (UI, Pomodoro, indexación y updater)
 └── src-tauri/
-    ├── migrations/    # Migraciones de SQLite (001–008)
-    └── src/           # Comandos Rust, almacenamiento, SRS, importación/exportación y validación
+    ├── migrations/    # Migraciones de SQLite (001–010)
+    └── src/           # Comandos Rust, protocolo `librory-book://`, EPUB, SRS, respaldos y exportación
 ```
 
 ---

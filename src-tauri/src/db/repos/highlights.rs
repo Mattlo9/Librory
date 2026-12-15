@@ -70,7 +70,7 @@ pub fn insert_highlight(
         input.note_markdown.as_deref().unwrap_or(""),
         MAX_TEXT_FIELD_LEN,
     );
-    let cfi = input.location_cfi.map(|c| clean_bounded_text(&c, 512));
+    let cfi = input.location_cfi.map(|c| clean_bounded_text(&c, 8192));
     let id = uuid::Uuid::new_v4().to_string();
     let now = time::utc_now_iso();
 
@@ -140,7 +140,7 @@ pub fn update_highlight(
     }
     if let Some(cfi_opt) = patch.location_cfi {
         match cfi_opt {
-            Some(c) => values.push(Value::Text(clean_bounded_text(&c, 512))),
+            Some(c) => values.push(Value::Text(clean_bounded_text(&c, 8192))),
             None => values.push(Value::Null),
         }
         assignments.push(format!("location_cfi = ?{}", values.len()));

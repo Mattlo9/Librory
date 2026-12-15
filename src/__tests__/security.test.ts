@@ -1,14 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { zipSync } from 'fflate';
 import { Window } from 'happy-dom';
 import { buildObsidianMarkdown } from '@/features/notes/lib/obsidianExport';
 import { formatClock, formatDurationCompact, formatPeakHour } from '@/features/pomodoro/lib/formatTime';
-import { safeUnzipEpub } from '@/lib/safeZip';
 import { buildShelfTree } from '@/lib/shelfTree';
 import { sanitizeFtsQuery } from '@/lib/text';
 import {
   escapeYamlString,
   isSafeAssetUrl,
+  isSafeBookProtocolUrl,
   isSafeHttpUrl,
   isSafeItemFilePath,
   isSafeItemId,
@@ -18,7 +17,7 @@ import {
   sanitizeNoteFilename,
   sanitizeNoteFolder,
 } from '@/lib/validation';
-import { sanitizeChapterMarkupToHtml } from '@/services/epubReaderService';
+import { sanitizeChapterMarkupToHtml } from '@/services/epubSanitizer';
 import type { NoteWithItem, ShelfWithCount } from '@/types/domain';
 
 describe('Path, ID & URL Validation (SEC-02, SEC-08, SEC-09, SEC-19, SEC-24)', () => {
@@ -49,6 +48,12 @@ describe('Path, ID & URL Validation (SEC-02, SEC-08, SEC-09, SEC-19, SEC-24)', (
     expect(isSafeAssetUrl('http://asset.localhost/covers/a.webp')).toBe(true);
     expect(isSafeAssetUrl('javascript:alert(1)')).toBe(false);
     expect(isSafeAssetUrl('https://evil.example/cover.png')).toBe(false);
+
+    expect(isSafeBookProtocolUrl('librory-book://localhost/books/a.pdf')).toBe(true);
+    expect(isSafeBookProtocolUrl('http://librory-book.localhost/books/a.pdf')).toBe(true);
+    expect(isSafeBookProtocolUrl('https://librory-book.localhost/epub/a/asset/img.png')).toBe(true);
+    expect(isSafeBookProtocolUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeBookProtocolUrl('https://evil.example/books/a.pdf')).toBe(false);
   });
 
   test('blocks unsafe URL schemes and internal/loopback hosts', () => {
@@ -167,39 +172,6 @@ describe('EPUB Allowlist HTML Sanitizer (SEC-01, SEC-08)', () => {
   });
 });
 
-describe('EPUB/ZIP Bomb & Prototype Safety (SEC-07, SEC-25)', () => {
-  test('extracts valid archive into prototype-safe Map', () => {
-    const zipped = zipSync({
-      'META-INF/container.xml': new TextEncoder().encode('<container/>'),
-      '__proto__': new TextEncoder().encode('ignored'),
-    });
-    const map = safeUnzipEpub(zipped);
-    expect(map.get('meta-inf/container.xml')).toBeInstanceOf(Uint8Array);
-    expect(map.has('__proto__')).toBe(false);
-    expect(map.get('toString')).toBeUndefined();
-  });
-
-  test('rejects spoofed non-ZIP buffers', () => {
-    expect(() => safeUnzipEpub(new TextEncoder().encode('%PDF-1.7 fake'))).toThrow();
-  });
-
-  test('rejects high compression-ratio Zip Bombs before full decompression', () => {
-    // 512 KiB of zeroes compresses to < 1 KiB (>500x compression ratio)
-    const bombPayload = new Uint8Array(512 * 1024);
-    const bombZip = zipSync({ 'bomb.xhtml': bombPayload }, { level: 9 });
-    expect(() => safeUnzipEpub(bombZip)).toThrow(/compresión|bomba ZIP/i);
-  });
-
-  test('rejects archives exceeding entry count limits', () => {
-    const entries: Record<string, Uint8Array> = {};
-    for (let i = 0; i < 20; i += 1) {
-      entries[`f${i}.txt`] = new Uint8Array([65]);
-    }
-    const archive = zipSync(entries);
-    expect(() => safeUnzipEpub(archive, { maxEntries: 10 })).toThrow(/límite/i);
-  });
-});
-
 describe('Obsidian YAML Breakout, Windows Reserved Names & ReDoS (SEC-18, SEC-20, SEC-24)', () => {
   test('neutralizes CR, Unicode line separators, and unquoted timestamps in YAML frontmatter', () => {
     const escaped = escapeYamlString('Title\r---\rinjected: true\u2028line\u0000end');
@@ -213,7 +185,6 @@ describe('Obsidian YAML Breakout, Windows Reserved Names & ReDoS (SEC-18, SEC-20
       title: 'Book\r---\revil: 1',
       content: 'Body text',
       folder: '../secret/CON/Notas',
-      tags_json: '["a\\r---"]',
       tags: ['tag\r---\rexp'],
       item_id: null,
       is_pinned: 0,
@@ -247,17 +218,20 @@ describe('Obsidian YAML Breakout, Windows Reserved Names & ReDoS (SEC-18, SEC-20
 
   test('markdown inline & wikilink regexes stay linear on adversarial unclosed brackets', () => {
     const inlineRegex =
-      /(\[\[[^[\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^[\]\n]+\]\([^\s)]+\)|#[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9/_-]{0,40})/g;
+      /(\[\[[^[\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^[\]\n]+\]\((?:[^\s()]+|\([^\s()]*\))+\)|#[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9/_-]{0,40})/g;
     const wikilinkRegex = /\[\[([^[\]\n]+)\]\]/g;
     const adversarial = '['.repeat(50_000);
+    const adversarialParens = `[text](${'('.repeat(50_000)}`;
 
     const start = performance.now();
     const m1 = Array.from(adversarial.matchAll(inlineRegex));
     const m2 = Array.from(adversarial.matchAll(wikilinkRegex));
+    const m3 = Array.from(adversarialParens.matchAll(inlineRegex));
     const elapsed = performance.now() - start;
 
     expect(m1.length).toBe(0);
     expect(m2.length).toBe(0);
+    expect(m3.length).toBe(0);
     expect(elapsed).toBeLessThan(200);
   });
 });

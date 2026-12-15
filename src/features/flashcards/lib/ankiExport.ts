@@ -1,7 +1,7 @@
-import { invokeCommand } from '@/ipc/client';
 import { normalizeClozeForAnki } from '@/features/flashcards/lib/cloze';
 import { normalizeForSearch } from '@/lib/text';
-import type { FlashcardWithItem } from '@/types/domain';
+import { exportAnkiTsvFromDb } from '@/services/fileService';
+import type { AnkiExportReport, FlashcardWithItem } from '@/types/domain';
 
 const ANKI_HEADERS = [
   '#separator:tab',
@@ -297,16 +297,9 @@ export function buildAnkiTsv(cards: FlashcardWithItem[]): string {
   return `${lines.join('\n')}\n`;
 }
 
-export async function exportFlashcardsToAnkiTsv(
-  cards: FlashcardWithItem[],
-  suggestedFilename = 'librory-flashcards.tsv',
-): Promise<string | null> {
-  if (cards.length === 0) {
-    return null;
-  }
-  const content = buildAnkiTsv(cards);
-  return invokeCommand('export_anki_tsv', {
-    suggestedFilename,
-    content,
-  });
+export async function exportFlashcardsToAnkiTsv(options?: {
+  itemId?: string | null;
+  suggestedFilename?: string | null;
+}): Promise<AnkiExportReport | null> {
+  return exportAnkiTsvFromDb(options);
 }

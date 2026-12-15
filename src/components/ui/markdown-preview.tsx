@@ -14,12 +14,13 @@ interface MarkdownPreviewProps {
 
 // Excludes `[` inside bracketed spans so unclosed `[[[` runs fail in O(1) without ReDoS backtracking.
 const INLINE_TOKEN_REGEX =
-  /(\[\[[^[\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^[\]\n]+\]\([^\s)]+\)|#[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9/_-]{0,40})/g;
+  /(\[\[[^[\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^[\]\n]+\]\((?:[^\s()]+|\([^\s()]*\))+\)|#[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9/_-]{0,40})/g;
 
 interface InlineOptions {
   variant: 'compact' | 'document';
   onWikilinkClick?: (target: string) => void;
   existingNoteTitles?: ReadonlySet<string>;
+  insideLink?: boolean;
 }
 
 function renderInline(
@@ -54,7 +55,7 @@ function renderInline(
         ? options.existingNoteTitles.has(target.toLowerCase())
         : false;
 
-      if (target && options.onWikilinkClick) {
+      if (target && options.onWikilinkClick && !options.insideLink) {
         nodes.push(
           <button
             key={key}
@@ -133,23 +134,33 @@ function renderInline(
         const label = token.slice(1, sepIdx);
         const url = token.slice(sepIdx + 2, -1);
         if (isSafeHttpUrl(url)) {
-          nodes.push(
-            <a
-              key={key}
-              href={url}
-              title={url}
-              draggable={false}
-              target="_blank"
-              rel="noreferrer noopener"
-              onClick={(event) => {
-                event.preventDefault();
-                void openExternalUrl(url).catch(() => {});
-              }}
-              className="text-accent-brand underline underline-offset-2 hover:text-accent-brand/80"
-            >
-              {renderInline(label, options, depth + 1)}
-            </a>,
-          );
+          if (options.insideLink) {
+            nodes.push(
+              <span key={key}>{renderInline(label, options, depth + 1)}</span>,
+            );
+          } else {
+            nodes.push(
+              <a
+                key={key}
+                href={url}
+                title={url}
+                draggable={false}
+                target="_blank"
+                rel="noreferrer noopener"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openExternalUrl(url).catch(() => {});
+                }}
+                className="text-accent-brand underline underline-offset-2 hover:text-accent-brand/80"
+              >
+                {renderInline(
+                  label,
+                  { ...options, insideLink: true },
+                  depth + 1,
+                )}
+              </a>,
+            );
+          }
         } else {
           nodes.push(token);
         }
@@ -204,6 +215,131 @@ function isBlockStarter(candidate: string): boolean {
     HR_REGEX.test(candidate) ||
     UNORDERED_LIST_PREFIX_REGEX.test(candidate) ||
     ORDERED_LIST_PREFIX_REGEX.test(candidate)
+  );
+}
+
+interface ParsedListLine {
+  indent: number;
+  ordered: boolean;
+  text: string;
+}
+
+interface ListNode {
+  ordered: boolean;
+  items: ListItemNode[];
+}
+
+interface ListItemNode {
+  text: string;
+  children: ListNode[];
+}
+
+function parseListLine(rawLine: string): ParsedListLine | null {
+  let indent = 0;
+  let offset = 0;
+  while (offset < rawLine.length) {
+    const ch = rawLine[offset];
+    if (ch === ' ') {
+      indent += 1;
+      offset += 1;
+    } else if (ch === '\t') {
+      indent += 2;
+      offset += 1;
+    } else {
+      break;
+    }
+  }
+
+  const rest = rawLine.slice(offset).trimEnd();
+  if (!rest || CHECKLIST_REGEX.test(rest)) {
+    return null;
+  }
+
+  const ulMatch = UNORDERED_LIST_PREFIX_REGEX.exec(rest);
+  if (ulMatch) {
+    return {
+      indent,
+      ordered: false,
+      text: rest.slice(ulMatch[0].length),
+    };
+  }
+
+  const olMatch = ORDERED_LIST_PREFIX_REGEX.exec(rest);
+  if (olMatch) {
+    return {
+      indent,
+      ordered: true,
+      text: rest.slice(olMatch[0].length),
+    };
+  }
+
+  return null;
+}
+
+function buildListTree(
+  entries: ParsedListLine[],
+  startIdx: number,
+  expectedOrdered: boolean,
+  minIndent: number,
+): { list: ListNode; nextIdx: number } {
+  const items: ListItemNode[] = [];
+  let idx = startIdx;
+
+  while (idx < entries.length) {
+    const entry = entries[idx];
+    if (!entry || entry.indent < minIndent) {
+      break;
+    }
+    if (entry.indent === minIndent && entry.ordered !== expectedOrdered) {
+      break;
+    }
+    if (entry.indent > minIndent) {
+      const lastItem = items[items.length - 1];
+      if (lastItem) {
+        const nested = buildListTree(
+          entries,
+          idx,
+          entry.ordered,
+          entry.indent,
+        );
+        lastItem.children.push(nested.list);
+        idx = nested.nextIdx;
+        continue;
+      }
+    }
+    items.push({ text: entry.text, children: [] });
+    idx += 1;
+  }
+
+  return {
+    list: { ordered: expectedOrdered, items },
+    nextIdx: idx,
+  };
+}
+
+function renderListNode(
+  node: ListNode,
+  key: string,
+  options: InlineOptions,
+): ReactNode {
+  const ListTag = node.ordered ? 'ol' : 'ul';
+  return (
+    <ListTag
+      key={key}
+      className={cn(
+        node.ordered ? 'list-decimal' : 'list-disc',
+        'space-y-1 pl-5',
+      )}
+    >
+      {node.items.map((item, idx) => (
+        <li key={`${key}-${idx}`} className="space-y-1">
+          {renderInline(item.text, options)}
+          {item.children.map((child, childIdx) =>
+            renderListNode(child, `${key}-${idx}-c${childIdx}`, options),
+          )}
+        </li>
+      ))}
+    </ListTag>
   );
 }
 
@@ -418,42 +554,33 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       continue;
     }
 
-    if (UNORDERED_LIST_PREFIX_REGEX.test(trimmedLine)) {
-      const items: string[] = [];
+    if (
+      UNORDERED_LIST_PREFIX_REGEX.test(trimmedLine) ||
+      ORDERED_LIST_PREFIX_REGEX.test(trimmedLine)
+    ) {
       const start = i;
-      while (i < lines.length) {
-        const candidate = (lines[i] ?? '').trim();
-        if (!UNORDERED_LIST_PREFIX_REGEX.test(candidate) || CHECKLIST_REGEX.test(candidate)) {
+      const entries: ParsedListLine[] = [];
+      let scan = i;
+      while (scan < lines.length) {
+        const parsed = parseListLine(lines[scan] ?? '');
+        if (!parsed) {
           break;
         }
-        items.push(candidate.replace(UNORDERED_LIST_PREFIX_REGEX, ''));
-        i += 1;
+        entries.push(parsed);
+        scan += 1;
       }
-      blocks.push(
-        <ul key={`ul-${start}`} className="list-disc space-y-1 pl-5">
-          {items.map((itemText, idx) => (
-            <li key={idx}>{renderInline(itemText, inlineOpts)}</li>
-          ))}
-        </ul>,
-      );
-      continue;
-    }
-
-    if (ORDERED_LIST_PREFIX_REGEX.test(trimmedLine)) {
-      const items: string[] = [];
-      const start = i;
-      while (i < lines.length && ORDERED_LIST_PREFIX_REGEX.test((lines[i] ?? '').trim())) {
-        items.push((lines[i] ?? '').trim().replace(ORDERED_LIST_PREFIX_REGEX, ''));
-        i += 1;
+      const first = entries[0];
+      if (first) {
+        const { list, nextIdx } = buildListTree(
+          entries,
+          0,
+          first.ordered,
+          first.indent,
+        );
+        blocks.push(renderListNode(list, `list-${start}`, inlineOpts));
+        i = start + nextIdx;
+        continue;
       }
-      blocks.push(
-        <ol key={`ol-${start}`} className="list-decimal space-y-1 pl-5">
-          {items.map((itemText, idx) => (
-            <li key={idx}>{renderInline(itemText, inlineOpts)}</li>
-          ))}
-        </ol>,
-      );
-      continue;
     }
 
     const paragraphLines: string[] = [];

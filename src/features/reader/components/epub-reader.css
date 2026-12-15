@@ -112,3 +112,34 @@
   border-top: 1px solid var(--border);
   margin: 2rem 0;
 }
+
+/* CSS Custom Highlight API overlays for saved EPUB highlights */
+.epub-prose::highlight(librory-hl-amber) {
+  background-color: rgba(251, 191, 36, 0.32);
+  color: inherit;
+}
+
+.epub-prose::highlight(librory-hl-sage) {
+  background-color: rgba(52, 211, 153, 0.28);
+  color: inherit;
+}
+
+.epub-prose::highlight(librory-hl-clay) {
+  background-color: rgba(251, 113, 133, 0.3);
+  color: inherit;
+}
+
+.epub-prose::highlight(librory-hl-slate) {
+  background-color: rgba(129, 140, 248, 0.28);
+  color: inherit;
+}
+
+.epub-prose::highlight(librory-hl-active) {
+  background-color: rgba(79, 70, 229, 0.42);
+  text-decoration: underline 2px var(--accent-brand);
+  color: inherit;
+}
+
+.dark .epub-prose::highlight(librory-hl-active) {
+  background-color: rgba(129, 140, 248, 0.45);
+}

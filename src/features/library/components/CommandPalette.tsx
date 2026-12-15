@@ -3,6 +3,7 @@ import {
   Brain,
   CheckSquare,
   Clock,
+  DatabaseBackup,
   FolderPlus,
   Highlighter,
   Inbox,
@@ -56,6 +57,7 @@ import { useBookContentSearch } from '@/features/search/hooks/useBookContentSear
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
 import { normalizeForSearch } from '@/lib/text';
+import { backupDatabase } from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useSelectionStore } from '@/store/selectionStore';
@@ -97,6 +99,7 @@ const ACTION_ICONS = {
   statusFilter: <ListFilter className="size-4" />,
   clearFilter: <X className="size-4" />,
   sample: <Sparkles className="size-4" />,
+  backupDb: <DatabaseBackup className="size-4" />,
   importFiles: <Upload className="size-4" />,
 } as const;
 
@@ -322,6 +325,19 @@ function CommandPaletteContent({
             },
           ]
         : []),
+      {
+        id: 'backup-sqlite-db',
+        label: 'Respaldar base de datos (SQLite)',
+        keywords: 'respaldar backup sqlite copia seguridad db',
+        icon: ACTION_ICONS.backupDb,
+        run: () => {
+          void backupDatabase().catch((err) => {
+            if (import.meta.env.DEV) {
+              console.error('Error respaldando base de datos:', err);
+            }
+          });
+        },
+      },
       hasSample
         ? {
             id: 'clear-sample',

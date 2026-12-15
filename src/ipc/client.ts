@@ -33,7 +33,7 @@ export async function invokeCommand<K extends keyof IpcCommandMap>(
  * Invokes a binary-response Tauri command (raw `ArrayBuffer` payload).
  */
 export async function invokeBinaryRead(
-  command: 'read_book_file',
+  command: 'read_book_file' | 'epub_read_cover_image',
   args: { relativePath: string },
 ): Promise<ArrayBuffer> {
   if (!isTauriRuntime()) {

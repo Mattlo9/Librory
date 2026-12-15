@@ -26,8 +26,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
 import { HighlightedSnippet } from '@/features/search/components/HighlightedSnippet';
 import {
-  useBookContentSearch,
   useBookIndexSummary,
+  useInfiniteBookContentSearch,
   useSearchBookOptions,
 } from '@/features/search/hooks/useBookContentSearch';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -53,10 +53,6 @@ interface BookSearchViewProps {
   onOpenItem: (itemId: string) => void;
   onOpenInReader: (itemId: string, page?: number, searchQuery?: string) => void;
 }
-
-const DEFAULT_RESULT_LIMIT = 40;
-const RESULT_PAGE_STEP = 40;
-const MAX_RESULT_LIMIT = 200;
 
 const SEARCH_LOADING_SKELETON = (
   <div
@@ -281,10 +277,10 @@ export function BookSearchView({
   const [formatFilter, setFormatFilter] = useState<FileFormat | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<ItemType | 'all'>('all');
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped');
-  const [resultLimit, setResultLimit] = useState(DEFAULT_RESULT_LIMIT);
   const [reindexConfirmOpen, setReindexConfirmOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const debouncedQuery = useDebouncedValue(query, 180);
   const trimmedQuery = query.trim();
   const trimmedDebounced = debouncedQuery.trim();
@@ -294,21 +290,14 @@ export function BookSearchView({
     inputRef.current?.focus();
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Reset pagination window back to default limit when search filters change.
-  useEffect(() => {
-    setResultLimit(DEFAULT_RESULT_LIMIT);
-  }, [trimmedDebounced, scopedItemId, formatFilter, typeFilter]);
-
   const summaryQuery = useBookIndexSummary(true);
   const bookOptionsQuery = useSearchBookOptions(true);
-  const searchQuery = useBookContentSearch(
+  const searchQuery = useInfiniteBookContentSearch(
     {
       query: debouncedQuery,
       itemId: scopedItemId,
       fileFormat: formatFilter,
       itemType: typeFilter,
-      limit: resultLimit,
-      offset: 0,
     },
     trimmedDebounced.length > 0,
   );
@@ -332,11 +321,53 @@ export function BookSearchView({
     [bookOptions, scopedItemId],
   );
 
-  const hits = trimmedDebounced.length > 0 ? (searchQuery.data?.hits ?? []) : [];
-  const totalHits =
-    trimmedDebounced.length > 0 ? (searchQuery.data?.totalHits ?? 0) : 0;
-  const matchedBooks =
-    trimmedDebounced.length > 0 ? (searchQuery.data?.matchedBooks ?? 0) : 0;
+  const pages = searchQuery.data?.pages;
+  const hits = useMemo<BookContentSearchHit[]>(() => {
+    if (trimmedDebounced.length === 0 || !pages || pages.length === 0) {
+      return [];
+    }
+    const seenIds = new Set<number>();
+    const combined: BookContentSearchHit[] = [];
+    for (const page of pages) {
+      for (const hit of page.hits) {
+        if (!seenIds.has(hit.section_id)) {
+          seenIds.add(hit.section_id);
+          combined.push(hit);
+        }
+      }
+    }
+    return combined;
+  }, [pages, trimmedDebounced.length]);
+
+  const latestPage =
+    trimmedDebounced.length > 0 && pages && pages.length > 0
+      ? pages[pages.length - 1]
+      : undefined;
+  const totalHits = latestPage?.totalHits ?? 0;
+  const matchedBooks = latestPage?.matchedBooks ?? 0;
+
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = searchQuery;
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (
+      !sentinel ||
+      !hasNextPage ||
+      isFetchingNextPage ||
+      typeof IntersectionObserver === 'undefined'
+    ) {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void fetchNextPage();
+        }
+      },
+      { rootMargin: '200px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   const groupedHits = useMemo<GroupedBookHits[]>(() => {
     if (viewMode !== 'grouped' || hits.length === 0) return [];
@@ -816,25 +847,18 @@ export function BookSearchView({
             </div>
           )}
 
-          {hits.length < totalHits && resultLimit < MAX_RESULT_LIMIT ? (
-            <div className="flex justify-center pt-2">
+          {searchQuery.hasNextPage ? (
+            <div ref={loadMoreRef} className="flex justify-center pt-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={searchQuery.isFetching}
-                onClick={() =>
-                  setResultLimit((prev) =>
-                    Math.min(MAX_RESULT_LIMIT, prev + RESULT_PAGE_STEP),
-                  )
-                }
+                disabled={searchQuery.isFetchingNextPage}
+                onClick={() => void searchQuery.fetchNextPage()}
               >
-                {searchQuery.isFetching
+                {searchQuery.isFetchingNextPage
                   ? 'Cargando...'
-                  : `Cargar más resultados (${Math.min(
-                      MAX_RESULT_LIMIT,
-                      totalHits,
-                    ) - hits.length} disponibles)`}
+                  : `Cargar más resultados (${Math.max(0, totalHits - hits.length)} disponibles)`}
               </Button>
             </div>
           ) : null}

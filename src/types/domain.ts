@@ -422,7 +422,6 @@ export interface Note {
   title: string;
   content: string;
   folder: string;
-  tags_json: string;
   item_id: string | null;
   is_pinned: number;
   created_at: string;
@@ -698,6 +697,56 @@ export interface RustImportReport {
 export interface VaultExportResult {
   exportedCount: number;
   rootDir: string;
+}
+
+export interface AnkiExportReport {
+  path: string;
+  exportedCount: number;
+}
+
+export interface BackupReport {
+  path: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface EpubMetadataReport {
+  title: string | null;
+  author: string | null;
+  pageCount: number;
+  hasCover: boolean;
+  coverMimeType: string | null;
+}
+
+export interface EpubChapterSummary {
+  index: number;
+  zipPath: string;
+  title: string;
+  isHtml: boolean;
+}
+
+export interface EpubTocEntry {
+  id: string;
+  label: string;
+  chapterIndex: number;
+  anchorId: string | null;
+  depth: number;
+}
+
+export interface EpubBookManifest {
+  title: string;
+  author: string | null;
+  chapterCount: number;
+  chapters: EpubChapterSummary[];
+  toc: EpubTocEntry[];
+}
+
+export interface EpubChapterPayload {
+  index: number;
+  zipPath: string;
+  title: string;
+  isHtml: boolean;
+  rawMarkup: string;
 }
 
 export interface ActivityBucketCount {

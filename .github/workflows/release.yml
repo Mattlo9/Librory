@@ -109,6 +109,9 @@ jobs:
       - name: Run frontend tests
         run: bun test
 
+      - name: Verify IPC contract
+        run: node scripts/verify-ipc-contract.mjs
+
       - name: Run Rust formatting check
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
 
@@ -129,29 +132,9 @@ jobs:
         run: bun x vite build --outDir dist-unix
 
       - name: Verify prebuilt frontend bundles
-        shell: bash
         run: |
-          set -euo pipefail
-          test -f dist-windows/index.html
-          test -f dist-unix/index.html
-
-          test -n "$(find dist-windows/assets -maxdepth 1 -name 'embedpdf-worker-*.js' ! -name 'embedpdf-worker.source*')"
-          test -z "$(find dist-windows/assets -maxdepth 1 -name 'embedpdf-worker.source*')"
-
-          test -n "$(find dist-unix/assets -maxdepth 1 -name 'embedpdf-worker.source*')"
-          test -z "$(find dist-unix/assets -maxdepth 1 -name 'embedpdf-worker-*.js' ! -name 'embedpdf-worker.source*')"
-
-          test -n "$(find dist-windows/assets -maxdepth 1 -name 'es-*.js')"
-          test -n "$(find dist-unix/assets -maxdepth 1 -name 'es-*.js')"
-
-          for dir in dist-windows/assets dist-unix/assets; do
-            for forbidden in 'emscripten-module*' 'great-vibes*' 'caveat*' 'allura*'; do
-              if [ -n "$(find "$dir" -maxdepth 1 -name "$forbidden")" ]; then
-                echo "::error::Forbidden dead asset ${forbidden} found in ${dir}"
-                exit 1
-              fi
-            done
-          done
+          node scripts/smoke-dist.mjs dist-windows windows
+          node scripts/smoke-dist.mjs dist-unix unix
 
       - name: Upload Windows frontend bundle
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

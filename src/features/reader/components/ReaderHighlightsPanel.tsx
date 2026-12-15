@@ -50,6 +50,7 @@ export interface ReaderHighlightDraft {
   quote_text: string;
   color: HighlightColor;
   page_number: number;
+  location_cfi?: string | null;
   fromSelection?: boolean;
 }
 
@@ -68,6 +69,7 @@ interface ReaderHighlightsPanelProps {
     fromSelection: boolean,
   ) => void | Promise<void>;
   onJumpToPage: (page: number) => void;
+  onJumpToHighlight?: (entry: Highlight) => void;
   onClose: () => void;
   embedded?: boolean;
 }
@@ -79,6 +81,7 @@ interface ReaderHighlightCardProps {
   isCopied: boolean;
   hasFlashcard: boolean;
   onJumpToPage: (page: number) => void;
+  onJumpToHighlight?: (entry: Highlight) => void;
   onCopy: (entry: Highlight) => void;
   onCreateFlashcard: (entry: Highlight) => void;
   onEdit: (id: string) => void;
@@ -92,6 +95,7 @@ const ReaderHighlightCard = memo(function ReaderHighlightCard({
   isCopied,
   hasFlashcard,
   onJumpToPage,
+  onJumpToHighlight,
   onCopy,
   onCreateFlashcard,
   onEdit,
@@ -118,7 +122,11 @@ const ReaderHighlightCard = memo(function ReaderHighlightCard({
         {entry.page_number ? (
           <button
             type="button"
-            onClick={() => onJumpToPage(entry.page_number!)}
+            onClick={() =>
+              onJumpToHighlight
+                ? onJumpToHighlight(entry)
+                : onJumpToPage(entry.page_number!)
+            }
             className={cn(
               'rounded-md border px-2 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors',
               isCurrentPage
@@ -213,6 +221,7 @@ export function ReaderHighlightsPanel({
   onDraftChange,
   onHighlightCreated,
   onJumpToPage,
+  onJumpToHighlight,
   onClose,
   embedded = false,
 }: ReaderHighlightsPanelProps) {
@@ -477,6 +486,7 @@ export function ReaderHighlightsPanel({
                   note_markdown: values.note_markdown,
                   color: values.color,
                   page_number: values.page_number,
+                  location_cfi: draft.location_cfi ?? null,
                 });
                 if (onHighlightCreated) {
                   await onHighlightCreated(
@@ -545,6 +555,7 @@ export function ReaderHighlightsPanel({
                 isCopied={copiedId === entry.id}
                 hasFlashcard={flashcardHighlightIds.has(entry.id)}
                 onJumpToPage={onJumpToPage}
+                onJumpToHighlight={onJumpToHighlight}
                 onCopy={handleCopyMarkdown}
                 onCreateFlashcard={handleCreateFlashcard}
                 onEdit={handleStartEdit}

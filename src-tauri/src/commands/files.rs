@@ -1,9 +1,14 @@
 use crate::db::dto::GcReport;
 use crate::db::DbState;
 use crate::error::AppError;
+use crate::services::backup::{backup_database_service, BackupReport};
+use crate::services::epub::{
+    extract_epub_metadata, open_epub_book, read_epub_chapter, read_epub_cover_image,
+    EpubBookManifest, EpubChapterPayload, EpubMetadataReport,
+};
 use crate::services::export::{
-    export_anki_tsv_service, export_markdown_file_service, export_obsidian_vault_service,
-    VaultExportEntry, VaultExportReport,
+    export_anki_tsv_from_db_service, export_markdown_file_service,
+    export_obsidian_vault_from_db_service, AnkiExportReport, VaultExportReport,
 };
 use crate::services::import::{
     import_book_file_service, pick_importable_files_service, ApprovedImportPaths,
@@ -175,18 +180,100 @@ pub async fn export_markdown_file(
 }
 
 #[tauri::command]
-pub async fn export_obsidian_vault(
+pub async fn export_obsidian_vault_from_db(
     app: tauri::AppHandle,
-    entries: Vec<VaultExportEntry>,
-) -> Result<Option<VaultExportReport>, String> {
-    export_obsidian_vault_service(app, entries).await
+    state: tauri::State<'_, DbState>,
+) -> Result<Option<VaultExportReport>, AppError> {
+    export_obsidian_vault_from_db_service(app, state.inner().clone()).await
 }
 
 #[tauri::command]
-pub async fn export_anki_tsv(
+pub async fn export_anki_tsv_from_db(
     app: tauri::AppHandle,
-    suggested_filename: String,
-    content: String,
-) -> Result<Option<String>, String> {
-    export_anki_tsv_service(app, suggested_filename, content).await
+    state: tauri::State<'_, DbState>,
+    item_id: Option<String>,
+    suggested_filename: Option<String>,
+) -> Result<Option<AnkiExportReport>, AppError> {
+    export_anki_tsv_from_db_service(app, state.inner().clone(), item_id, suggested_filename).await
+}
+
+#[tauri::command]
+pub async fn backup_database(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DbState>,
+) -> Result<Option<BackupReport>, AppError> {
+    backup_database_service(app, state.inner().clone()).await
+}
+
+#[tauri::command]
+pub async fn epub_extract_metadata(
+    app: tauri::AppHandle,
+    relative_path: String,
+) -> Result<EpubMetadataReport, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let books_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| AppError::internal("No se pudo localizar el directorio de datos."))?
+            .join("books");
+        extract_epub_metadata(&books_dir, &relative_path)
+    })
+    .await
+    .map_err(|_| AppError::internal("Error interno leyendo metadatos del EPUB."))?
+}
+
+#[tauri::command]
+pub async fn epub_read_cover_image(
+    app: tauri::AppHandle,
+    relative_path: String,
+) -> Result<tauri::ipc::Response, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let books_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| AppError::internal("No se pudo localizar el directorio de datos."))?
+            .join("books");
+        let cover = read_epub_cover_image(&books_dir, &relative_path)?;
+        Ok(match cover {
+            Some((bytes, _)) => tauri::ipc::Response::new(bytes),
+            None => tauri::ipc::Response::new(Vec::new()),
+        })
+    })
+    .await
+    .map_err(|_| AppError::internal("Error interno leyendo portada del EPUB."))?
+}
+
+#[tauri::command]
+pub async fn epub_open_book(
+    app: tauri::AppHandle,
+    relative_path: String,
+) -> Result<EpubBookManifest, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let books_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| AppError::internal("No se pudo localizar el directorio de datos."))?
+            .join("books");
+        open_epub_book(&books_dir, &relative_path)
+    })
+    .await
+    .map_err(|_| AppError::internal("Error interno abriendo estructura del EPUB."))?
+}
+
+#[tauri::command]
+pub async fn epub_get_chapter(
+    app: tauri::AppHandle,
+    relative_path: String,
+    chapter_index: i64,
+) -> Result<EpubChapterPayload, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let books_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| AppError::internal("No se pudo localizar el directorio de datos."))?
+            .join("books");
+        read_epub_chapter(&books_dir, &relative_path, chapter_index)
+    })
+    .await
+    .map_err(|_| AppError::internal("Error interno leyendo capítulo del EPUB."))?
 }

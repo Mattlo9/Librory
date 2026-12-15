@@ -9,9 +9,19 @@ use crate::db::repos::{
 };
 use crate::error::AppError;
 use crate::time;
-use crate::validation::{clamp_limit, sanitize_fts_query, validate_item_id};
+use crate::validation::{clamp_limit, sanitize_fts_query, validate_item_id, MAX_FTS_TOKENS};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
+use std::io::Read;
+
+pub const ZSTD_BOOK_TEXT_LEVEL: i32 = 3;
+
+pub struct PreparedSectionEntry {
+    pub page_number: i64,
+    pub section_title: String,
+    pub plaintext: String,
+    pub content_zstd: Vec<u8>,
+}
 
 pub struct PreparedBookContentIndex {
     pub item_id: String,
@@ -19,7 +29,221 @@ pub struct PreparedBookContentIndex {
     pub section_count: i64,
     pub word_count: i64,
     pub error_message: String,
-    pub cleaned_sections: Vec<(i64, String, String)>,
+    pub cleaned_sections: Vec<PreparedSectionEntry>,
+}
+
+pub fn compress_section_text(text: &str) -> Result<Vec<u8>, AppError> {
+    zstd::bulk::compress(text.as_bytes(), ZSTD_BOOK_TEXT_LEVEL)
+        .map_err(|_| AppError::database("Error comprimiendo contenido del libro."))
+}
+
+pub fn decompress_section_text(compressed: &[u8]) -> Result<String, AppError> {
+    let max_bytes = (MAX_BOOK_CONTENT_SECTION_CHARS as u64)
+        .saturating_mul(4)
+        .saturating_add(1);
+    let decoder = zstd::stream::read::Decoder::new(compressed)
+        .map_err(|_| AppError::database("Error inicializando descompresión de sección."))?;
+    let mut out = Vec::with_capacity(compressed.len().saturating_mul(3).min(65_536));
+    decoder
+        .take(max_bytes)
+        .read_to_end(&mut out)
+        .map_err(|_| AppError::database("Error descomprimiendo sección del libro."))?;
+    if out.len() as u64 >= max_bytes {
+        return Err(AppError::database(
+            "La sección descomprimida excede el tamaño máximo permitido.",
+        ));
+    }
+    String::from_utf8(out)
+        .map_err(|_| AppError::database("La sección descomprimida contiene UTF-8 inválido."))
+}
+
+fn fold_latin_diacritic(ch: char) -> char {
+    match ch {
+        'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' | 'Á' | 'À' | 'Ä' | 'Â' | 'Ã' | 'Å' => 'a',
+        'é' | 'è' | 'ë' | 'ê' | 'É' | 'È' | 'Ë' | 'Ê' => 'e',
+        'í' | 'ì' | 'ï' | 'î' | 'Í' | 'Ì' | 'Ï' | 'Î' => 'i',
+        'ó' | 'ò' | 'ö' | 'ô' | 'õ' | 'ø' | 'Ó' | 'Ò' | 'Ö' | 'Ô' | 'Õ' | 'Ø' => 'o',
+        'ú' | 'ù' | 'ü' | 'û' | 'Ú' | 'Ù' | 'Ü' | 'Û' => 'u',
+        'ñ' | 'Ñ' => 'n',
+        'ç' | 'Ç' => 'c',
+        'ý' | 'ÿ' | 'Ý' | 'Ÿ' => 'y',
+        _ => ch.to_lowercase().next().unwrap_or(ch),
+    }
+}
+
+fn tokenize_folded_query(raw_query: &str) -> Vec<Vec<char>> {
+    raw_query
+        .split_whitespace()
+        .filter_map(|tok| {
+            let folded: Vec<char> = tok
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .map(fold_latin_diacritic)
+                .collect();
+            if folded.is_empty() {
+                None
+            } else {
+                Some(folded)
+            }
+        })
+        .take(MAX_FTS_TOKENS)
+        .collect()
+}
+
+fn snap_char_boundary_forward(s: &str, mut byte_idx: usize) -> usize {
+    if byte_idx >= s.len() {
+        return s.len();
+    }
+    while byte_idx < s.len() && !s.is_char_boundary(byte_idx) {
+        byte_idx += 1;
+    }
+    byte_idx
+}
+
+fn snap_char_boundary_backward(s: &str, mut byte_idx: usize) -> usize {
+    byte_idx = byte_idx.min(s.len());
+    while byte_idx > 0 && !s.is_char_boundary(byte_idx) {
+        byte_idx -= 1;
+    }
+    byte_idx
+}
+
+/// Builds a concise, accent-insensitive snippet wrapping matched tokens in
+/// `\u{E000}...\u{E001}` markers (matching SQLite's `snippet()` highlight format).
+pub fn build_highlighted_snippet(
+    plaintext: &str,
+    raw_query: &str,
+    max_window_chars: usize,
+) -> String {
+    let trimmed = plaintext.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let query_tokens = tokenize_folded_query(raw_query);
+
+    // Map each folded character back to its original UTF-8 byte span in `trimmed`.
+    let mut folded: Vec<(char, usize, usize)> = Vec::with_capacity(trimmed.len().min(32_768));
+    for (byte_idx, ch) in trimmed.char_indices() {
+        let byte_end = byte_idx + ch.len_utf8();
+        if ('\u{0300}'..='\u{036F}').contains(&ch) {
+            if let Some(last) = folded.last_mut() {
+                last.2 = byte_end;
+            }
+            continue;
+        }
+        folded.push((fold_latin_diacritic(ch), byte_idx, byte_end));
+    }
+
+    let mut match_spans: Vec<(usize, usize)> = Vec::new();
+    if !query_tokens.is_empty() && !folded.is_empty() {
+        let mut i = 0usize;
+        while i < folded.len() {
+            let at_word_start = i == 0 || !folded[i - 1].0.is_alphanumeric();
+            if at_word_start && folded[i].0.is_alphanumeric() {
+                let mut matched_len = 0usize;
+                for token in &query_tokens {
+                    if i + token.len() <= folded.len()
+                        && (0..token.len()).all(|k| folded[i + k].0 == token[k])
+                    {
+                        let mut word_end = i + token.len();
+                        while word_end < folded.len() && folded[word_end].0.is_alphanumeric() {
+                            word_end += 1;
+                        }
+                        matched_len = matched_len.max(word_end - i);
+                    }
+                }
+                if matched_len > 0 {
+                    let span_start = folded[i].1;
+                    let span_end = folded[i + matched_len - 1].2;
+                    match_spans.push((span_start, span_end));
+                    i += matched_len;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    let target_chars = max_window_chars.max(60);
+    let (raw_win_start, raw_win_end) = if let Some(&(first_start, first_end)) = match_spans.first()
+    {
+        let pre_bytes = trimmed[..first_start]
+            .char_indices()
+            .rev()
+            .nth(target_chars / 3)
+            .map(|(idx, _)| idx)
+            .unwrap_or(0);
+        let post_limit = snap_char_boundary_forward(
+            trimmed,
+            trimmed[pre_bytes..]
+                .char_indices()
+                .nth(target_chars)
+                .map(|(rel, _)| pre_bytes + rel)
+                .unwrap_or(trimmed.len()),
+        );
+        let adjusted_end = post_limit.max(first_end);
+        (pre_bytes, adjusted_end.min(trimmed.len()))
+    } else {
+        let end_idx = trimmed
+            .char_indices()
+            .nth(target_chars)
+            .map(|(idx, _)| idx)
+            .unwrap_or(trimmed.len());
+        (0, end_idx)
+    };
+
+    let mut win_start = snap_char_boundary_backward(trimmed, raw_win_start);
+    if win_start > 0 {
+        if let Some(ws_rel) = trimmed[win_start..].find(char::is_whitespace) {
+            if ws_rel < 24 {
+                let next = snap_char_boundary_forward(trimmed, win_start + ws_rel + 1);
+                if next < raw_win_end {
+                    win_start = next;
+                }
+            }
+        }
+    }
+
+    let mut win_end = snap_char_boundary_forward(trimmed, raw_win_end);
+    if win_end < trimmed.len() {
+        let tail_slice = &trimmed[win_start..win_end];
+        if let Some(last_ws) = tail_slice.rfind(char::is_whitespace) {
+            let min_keep = match_spans.first().map(|(_, e)| *e).unwrap_or(win_start);
+            if win_start + last_ws >= min_keep && last_ws > 16 {
+                win_end = win_start + last_ws;
+            }
+        }
+    }
+
+    let mut out = String::with_capacity(win_end.saturating_sub(win_start) + 32);
+    if win_start > 0 {
+        out.push('…');
+    }
+
+    let mut cursor = win_start;
+    for (s, e) in match_spans {
+        if e <= win_start || s >= win_end {
+            continue;
+        }
+        let clipped_s = s.max(win_start);
+        let clipped_e = e.min(win_end);
+        if clipped_s >= clipped_e || clipped_s < cursor {
+            continue;
+        }
+        out.push_str(&trimmed[cursor..clipped_s]);
+        out.push('\u{E000}');
+        out.push_str(&trimmed[clipped_s..clipped_e]);
+        out.push('\u{E001}');
+        cursor = clipped_e;
+    }
+    if cursor < win_end {
+        out.push_str(&trimmed[cursor..win_end]);
+    }
+    if win_end < trimmed.len() {
+        out.push('…');
+    }
+    out
 }
 
 pub fn prepare_book_content_index(
@@ -38,7 +262,7 @@ pub fn prepare_book_content_index(
         clean_bounded_text(input.error_message.as_deref().unwrap_or("").trim(), 512);
 
     let mut seen_pages: HashSet<i64> = HashSet::with_capacity(input.sections.len());
-    let mut cleaned_sections: Vec<(i64, String, String)> = Vec::with_capacity(input.sections.len());
+    let mut cleaned_sections: Vec<PreparedSectionEntry> = Vec::with_capacity(input.sections.len());
     let mut total_bytes: usize = 0;
     let mut word_count: i64 = 0;
 
@@ -61,9 +285,15 @@ pub fn prepare_book_content_index(
             if total_bytes.saturating_add(section_bytes) > MAX_BOOK_CONTENT_TOTAL_BYTES {
                 break;
             }
+            let content_zstd = compress_section_text(body)?;
             total_bytes += section_bytes;
             word_count += body.split_whitespace().count() as i64;
-            cleaned_sections.push((sec.page_number, title, body.to_string()));
+            cleaned_sections.push(PreparedSectionEntry {
+                page_number: sec.page_number,
+                section_title: title,
+                plaintext: body.to_string(),
+                content_zstd,
+            });
         }
     }
 
@@ -110,19 +340,30 @@ pub fn apply_prepared_book_content_index(
     if !prepared.cleaned_sections.is_empty() {
         let mut stmt_insert = tx
             .prepare_cached(
-                "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO book_content_sections (item_id, page_number, section_title, content, content_zstd)
+                 VALUES (?1, ?2, ?3, '', ?4)",
             )
             .map_err(|err| AppError::from_sqlite("Error preparando inserción de secciones", err))?;
-        for (page_number, section_title, content) in &prepared.cleaned_sections {
+        let mut stmt_fts = tx
+            .prepare_cached(
+                "INSERT INTO book_content_fts (rowid, section_title, content)
+                 VALUES (?1, ?2, ?3)",
+            )
+            .map_err(|err| AppError::from_sqlite("Error preparando inserción FTS5", err))?;
+
+        for sec in &prepared.cleaned_sections {
             stmt_insert
                 .execute(params![
                     &prepared.item_id,
-                    page_number,
-                    section_title,
-                    content
+                    sec.page_number,
+                    &sec.section_title,
+                    &sec.content_zstd
                 ])
                 .map_err(|err| AppError::from_sqlite("Error guardando sección indexada", err))?;
+            let rowid = tx.last_insert_rowid();
+            stmt_fts
+                .execute(params![rowid, &sec.section_title, &sec.plaintext])
+                .map_err(|err| AppError::from_sqlite("Error indexando texto FTS5", err))?;
         }
     }
 
@@ -160,7 +401,7 @@ pub fn apply_prepared_book_content_index(
 }
 
 /// Single-pass FTS5 content search: uses one `WITH matched AS MATERIALIZED (...)` scan
-/// to return totals + paginated hits (even when `offset >= total_hits`).
+/// over `contentless_delete=1` FTS5, then decompresses `zstd` payloads ONLY for paginated hits.
 pub fn search_book_content_fts(
     tx: &Transaction<'_>,
     query: &str,
@@ -212,7 +453,6 @@ pub fn search_book_content_fts(
                     i.cover_path,
                     s.page_number,
                     s.section_title,
-                    snippet(book_content_fts, -1, char(57344), char(57345), '…', 28) AS snippet_text,
                     bm25(book_content_fts, 2.0, 1.0) AS rank
                 FROM book_content_fts
                 INNER JOIN book_content_sections s ON s.id = book_content_fts.rowid
@@ -227,9 +467,10 @@ pub fn search_book_content_fts(
                 FROM matched
             ),
             paged AS (
-                SELECT *
-                FROM matched
-                ORDER BY rank ASC, title ASC, page_number ASC
+                SELECT m.*, s.content AS legacy_content, s.content_zstd
+                FROM matched m
+                INNER JOIN book_content_sections s ON s.id = m.section_id
+                ORDER BY m.rank ASC, m.title ASC, m.page_number ASC
                 LIMIT ?5 OFFSET ?6
             )
             SELECT
@@ -245,7 +486,8 @@ pub fn search_book_content_fts(
                 p.cover_path,
                 p.page_number,
                 p.section_title,
-                p.snippet_text,
+                p.legacy_content,
+                p.content_zstd,
                 p.rank
             FROM totals t
             LEFT JOIN paged p ON 1 = 1",
@@ -281,6 +523,16 @@ pub fn search_book_content_fts(
             .get(2)
             .map_err(|err| AppError::from_sqlite("Error leyendo sección coincidente", err))?;
         if let Some(sec_id) = section_id {
+            let legacy_content: String =
+                r.get(12).map_err(|e| AppError::from_sqlite("FTS row", e))?;
+            let content_zstd: Option<Vec<u8>> =
+                r.get(13).map_err(|e| AppError::from_sqlite("FTS row", e))?;
+            let plaintext = match content_zstd {
+                Some(ref blob) if !blob.is_empty() => decompress_section_text(blob)?,
+                _ => legacy_content,
+            };
+            let snippet = build_highlighted_snippet(&plaintext, query, 220);
+
             hits.push(BookContentSearchHit {
                 section_id: sec_id,
                 item_id: r.get(3).map_err(|e| AppError::from_sqlite("FTS row", e))?,
@@ -292,8 +544,8 @@ pub fn search_book_content_fts(
                 item_cover_path: r.get(9).map_err(|e| AppError::from_sqlite("FTS row", e))?,
                 page_number: r.get(10).map_err(|e| AppError::from_sqlite("FTS row", e))?,
                 section_title: r.get(11).map_err(|e| AppError::from_sqlite("FTS row", e))?,
-                snippet: r.get(12).map_err(|e| AppError::from_sqlite("FTS row", e))?,
-                rank: r.get(13).map_err(|e| AppError::from_sqlite("FTS row", e))?,
+                snippet,
+                rank: r.get(14).map_err(|e| AppError::from_sqlite("FTS row", e))?,
             });
         }
     }
@@ -434,7 +686,7 @@ mod tests {
     use crate::db::DbPool;
 
     #[test]
-    fn single_pass_fts_returns_exact_counts_even_past_offset() {
+    fn single_pass_fts_zstd_and_accent_snippets_work_end_to_end() {
         let pool = DbPool::open_in_memory().unwrap();
         pool.with_write(|conn| {
             conn.execute(
@@ -448,6 +700,12 @@ mod tests {
         })
         .unwrap();
 
+        let long_prose = format!(
+            "{} La epistemología aplicada al sistema distribuido permite razonar sin ambigüedad. {}",
+            "Contexto previo irrelevante para verificar ventana centrada en el hallazgo. ".repeat(5),
+            "Continuación posterior del párrafo indexado.".repeat(3)
+        );
+
         pool.with_write_tx(|tx| {
             apply_prepared_book_content_index(
                 tx,
@@ -457,7 +715,7 @@ mod tests {
                         BookContentSectionInput {
                             page_number: 1,
                             section_title: Some("Intro".to_string()),
-                            content: "epistemologia aplicada al sistema".to_string(),
+                            content: long_prose.clone(),
                         },
                         BookContentSectionInput {
                             page_number: 2,
@@ -487,11 +745,31 @@ mod tests {
         .unwrap();
 
         pool.with_read_tx(|tx| {
+            // Confirm raw content column is empty while compressed zstd blob is stored
+            let (raw_len, zstd_len): (i64, i64) = tx
+                .query_row(
+                    "SELECT length(content), length(content_zstd)
+                     FROM book_content_sections WHERE item_id = 'b1' AND page_number = 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(raw_len, 0);
+            assert!(zstd_len > 0);
+            assert!((zstd_len as usize) < long_prose.len());
+
             let page1 =
                 search_book_content_fts(tx, "epistemologia", None, None, None, Some(2), Some(0))?;
             assert_eq!(page1.total_hits, 3);
             assert_eq!(page1.matched_books, 2);
             assert_eq!(page1.hits.len(), 2);
+            assert!(
+                page1
+                    .hits
+                    .iter()
+                    .any(|h| h.snippet.contains('\u{E000}') && h.snippet.contains('\u{E001}')),
+                "expected Rust snippet markers on match"
+            );
 
             let past_end =
                 search_book_content_fts(tx, "epistemologia", None, None, None, Some(10), Some(10))?;
@@ -511,6 +789,26 @@ mod tests {
             assert_eq!(filtered.total_hits, 1);
             assert_eq!(filtered.matched_books, 1);
             assert_eq!(filtered.hits[0].item_id, "b2");
+            Ok(())
+        })
+        .unwrap();
+
+        // Cascade delete must clear contentless_delete=1 FTS entries cleanly
+        pool.with_write(|conn| {
+            conn.execute("DELETE FROM items WHERE id = 'b1'", []).unwrap();
+            conn.execute(
+                "INSERT INTO book_content_fts(book_content_fts) VALUES('integrity-check')",
+                [],
+            )
+            .unwrap();
+            let remaining: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM book_content_fts WHERE book_content_fts MATCH '\"epistemologia\"*'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(remaining, 1);
             Ok(())
         })
         .unwrap();

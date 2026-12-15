@@ -1,9 +1,12 @@
+use crate::db::repos::{parse_tags_json, NOTE_WITH_ITEM_COLUMNS};
+use crate::db::DbState;
+use crate::error::AppError;
 use crate::services::storage::retry_fs_op;
 use crate::validation::{
     ensure_not_symlink, is_windows_reserved_name, reject_unsafe_os_path,
-    sanitize_note_folder_segments, strip_windows_verbatim_prefix,
+    sanitize_note_folder_segments, strip_windows_verbatim_prefix, validate_item_id,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -15,19 +18,22 @@ pub const MAX_SINGLE_EXPORT_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
 const MAX_VAULT_ENTRIES: usize = 10_000;
 const MAX_VAULT_TOTAL_BYTES: usize = 200 * 1024 * 1024; // 200 MiB
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct VaultExportEntry {
-    pub filename: String,
-    pub folder: String,
-    pub content: String,
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct VaultExportReport {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub exported_count: usize,
+    pub root_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct VaultExportReport {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct AnkiExportReport {
+    pub path: String,
+    #[cfg_attr(test, ts(type = "number"))]
     pub exported_count: usize,
-    pub root_dir: String,
 }
 
 fn is_forbidden_filename_char(ch: char) -> bool {
@@ -119,50 +125,141 @@ fn normalized_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-fn write_unique_vault_file(
+fn escape_yaml_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('"');
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' => {}
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Rewrites `[[wikilinks]]` outside fenced code blocks and inline code spans whenever a note title
+/// changed due to filename sanitization or duplicate-title collision (`Ideas` -> `Ideas (2)`).
+pub fn rewrite_wikilinks_for_export(
+    content: &str,
+    stem_by_lower_title: &HashMap<String, String>,
+) -> String {
+    if stem_by_lower_title.is_empty() || !content.contains("[[") {
+        return content.to_string();
+    }
+
+    let bytes = content.as_bytes();
+    let mut out = String::with_capacity(content.len());
+    let mut i = 0usize;
+    let mut in_fence = false;
+    let mut in_inline_code = false;
+
+    while i < bytes.len() {
+        let at_line_start = i == 0 || bytes[i - 1] == b'\n';
+        if !in_inline_code && at_line_start && bytes[i..].starts_with(b"```") {
+            in_fence = !in_fence;
+            out.push_str("```");
+            i += 3;
+            continue;
+        }
+        if !in_fence && bytes[i] == b'`' {
+            in_inline_code = !in_inline_code;
+            out.push('`');
+            i += 1;
+            continue;
+        }
+        if !in_fence
+            && !in_inline_code
+            && i + 3 < bytes.len()
+            && bytes[i] == b'['
+            && bytes[i + 1] == b'['
+        {
+            let start = i + 2;
+            let mut end = start;
+            let mut found_close = false;
+            while end + 1 < bytes.len() {
+                if bytes[end] == b'\n' || bytes[end] == b'\r' || bytes[end] == b'[' {
+                    break;
+                }
+                if bytes[end] == b']' && bytes[end + 1] == b']' {
+                    found_close = true;
+                    break;
+                }
+                end += 1;
+            }
+            if found_close {
+                let inner = &content[start..end];
+                let (target_and_heading, explicit_alias) = match inner.split_once('|') {
+                    Some((t, a)) => (t, Some(a)),
+                    None => (inner, None),
+                };
+                let (raw_target, heading) = match target_and_heading.split_once('#') {
+                    Some((t, h)) => (t, Some(h)),
+                    None => (target_and_heading, None),
+                };
+                let trimmed_target = raw_target.trim();
+                let key = trimmed_target.to_lowercase();
+                if let Some(resolved_stem) = stem_by_lower_title.get(&key) {
+                    if !resolved_stem.eq_ignore_ascii_case(trimmed_target) {
+                        out.push_str("[[");
+                        out.push_str(resolved_stem);
+                        if let Some(h) = heading {
+                            out.push('#');
+                            out.push_str(h);
+                        }
+                        if let Some(a) = explicit_alias {
+                            out.push('|');
+                            out.push_str(a);
+                        } else {
+                            out.push('|');
+                            out.push_str(trimmed_target);
+                        }
+                        out.push_str("]]");
+                        i = end + 2;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = content[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+fn allocate_unique_vault_path(
     target_dir: &Path,
     filename: &str,
-    content: &[u8],
     used_keys: &mut HashSet<String>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, String), String> {
     let base = sanitize_filename(filename);
-    let stem = base.strip_suffix(".md").unwrap_or(&base);
+    let base_stem = base.strip_suffix(".md").unwrap_or(&base);
 
     for counter in 1usize..=10_000 {
-        let candidate = if counter == 1 {
-            target_dir.join(&base)
+        let stem = if counter == 1 {
+            base_stem.to_string()
         } else {
-            target_dir.join(format!("{stem} ({counter}).md"))
+            format!("{base_stem} ({counter})")
         };
+        let candidate = target_dir.join(format!("{stem}.md"));
         let key = normalized_key(&candidate);
         if used_keys.contains(&key) {
             continue;
         }
         ensure_not_symlink(&candidate)?;
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(mut file) => {
-                if file.write_all(content).is_err() {
-                    drop(file);
-                    let _ = retry_fs_op(|| fs::remove_file(&candidate));
-                    return Err("No se pudo escribir el archivo Markdown exportado.".to_string());
-                }
-                used_keys.insert(key);
-                return Ok(candidate);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                used_keys.insert(key);
-                continue;
-            }
-            Err(_) => {
-                return Err(
-                    "No se pudo crear el archivo Markdown en la bóveda destino.".to_string()
-                );
-            }
+        if candidate.exists() {
+            used_keys.insert(key);
+            continue;
         }
+        used_keys.insert(key);
+        return Ok((candidate, stem));
     }
 
     Err("No se pudo asignar un nombre único para el archivo exportado.".to_string())
@@ -249,80 +346,201 @@ fn write_single_tsv_checked(target_path: &Path, content: &str) -> Result<String,
     )
 }
 
-pub fn export_vault_to_root(
+struct DbNoteExportRow {
+    title: String,
+    content: String,
+    folder: String,
+    tags: Vec<String>,
+    created_at: String,
+    updated_at: String,
+    item_title: Option<String>,
+    item_author: Option<String>,
+}
+
+fn build_obsidian_markdown_from_row(note: &DbNoteExportRow, rewritten_content: &str) -> String {
+    let title = if note.title.trim().is_empty() {
+        "Nota sin título"
+    } else {
+        note.title.trim()
+    };
+    let mut fm = vec![
+        "---".to_string(),
+        format!("title: {}", escape_yaml_string(title)),
+        format!("created: {}", escape_yaml_string(&note.created_at)),
+        format!("updated: {}", escape_yaml_string(&note.updated_at)),
+    ];
+
+    let safe_folder = sanitize_folder_segments(&note.folder).join("/");
+    if !safe_folder.is_empty() {
+        fm.push(format!("folder: {}", escape_yaml_string(&safe_folder)));
+    }
+    if let Some(ref book) = note.item_title {
+        fm.push(format!("book: {}", escape_yaml_string(book)));
+    }
+    if let Some(ref author) = note.item_author {
+        fm.push(format!("author: {}", escape_yaml_string(author)));
+    }
+    if !note.tags.is_empty() {
+        fm.push("tags:".to_string());
+        for tag in &note.tags {
+            fm.push(format!("  - {}", escape_yaml_string(tag)));
+        }
+    }
+    fm.push("---".to_string());
+    fm.push(String::new());
+
+    let normalized_body = rewritten_content.replace("\r\n", "\n");
+    let trailing = if normalized_body.ends_with('\n') || normalized_body.is_empty() {
+        normalized_body
+    } else {
+        format!("{normalized_body}\n")
+    };
+    format!("{}{trailing}", fm.join("\n"))
+}
+
+fn resolve_validated_dir(
+    canonical_root: &Path,
+    segments: &[String],
+    validated_dirs: &mut HashMap<Vec<String>, PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(cached) = validated_dirs.get(segments) {
+        return Ok(cached.clone());
+    }
+    let mut current = canonical_root.to_path_buf();
+    let mut prefix = Vec::with_capacity(segments.len());
+    for seg in segments {
+        prefix.push(seg.clone());
+        if let Some(cached_prefix) = validated_dirs.get(&prefix) {
+            current = cached_prefix.clone();
+            continue;
+        }
+        current.push(seg);
+        ensure_not_symlink(&current)?;
+        if !current.exists() {
+            fs::create_dir(&current)
+                .map_err(|_| "No se pudo crear la subcarpeta de notas.".to_string())?;
+        }
+        ensure_not_symlink(&current)?;
+        let canonical_seg = fs::canonicalize(&current)
+            .map_err(|_| "No se pudo resolver la subcarpeta de notas.".to_string())?;
+        if !canonical_seg.starts_with(canonical_root) {
+            return Err("La ruta solicitada escapa del directorio permitido.".to_string());
+        }
+        current = canonical_seg;
+        validated_dirs.insert(prefix.clone(), current.clone());
+    }
+    Ok(current)
+}
+
+/// Streams all notes directly from SQLite to an Obsidian vault folder on disk (0 B JSON IPC),
+/// rewriting `[[wikilinks]]` whose target filenames changed via sanitization or collision suffixing.
+pub fn export_obsidian_vault_from_db(
+    pool: &DbState,
     root: &Path,
-    entries: &[VaultExportEntry],
-) -> Result<VaultExportReport, String> {
-    if entries.is_empty() {
-        return Err("No hay notas para exportar.".to_string());
+) -> Result<VaultExportReport, AppError> {
+    let notes: Vec<DbNoteExportRow> = pool.with_read_tx(|tx| {
+        let sql = format!(
+            "SELECT {NOTE_WITH_ITEM_COLUMNS}
+             FROM notes n
+             LEFT JOIN items i ON i.id = n.item_id
+             ORDER BY n.is_pinned DESC, n.updated_at DESC"
+        );
+        let mut stmt = tx
+            .prepare_cached(&sql)
+            .map_err(|err| AppError::from_sqlite("Error consultando notas para exportar", err))?;
+        let rows = stmt
+            .query_map([], |r| {
+                let tags_json: String = r.get(4)?;
+                Ok(DbNoteExportRow {
+                    title: r.get(1)?,
+                    content: r.get(2)?,
+                    folder: r.get(3)?,
+                    tags: parse_tags_json(&tags_json),
+                    created_at: r.get(7)?,
+                    updated_at: r.get(8)?,
+                    item_title: r.get(9)?,
+                    item_author: r.get(10)?,
+                })
+            })
+            .map_err(|err| AppError::from_sqlite("Error leyendo notas para exportar", err))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| AppError::from_sqlite("Error leyendo filas de notas", err))?;
+        Ok(rows)
+    })?;
+
+    if notes.is_empty() {
+        return Err(AppError::validation("No hay notas para exportar."));
     }
-    if entries.len() > MAX_VAULT_ENTRIES {
-        return Err("La exportación excede el límite máximo de notas por lote.".to_string());
-    }
-    let total_bytes: usize = entries
-        .iter()
-        .try_fold(0usize, |acc, e| acc.checked_add(e.content.len()))
-        .ok_or_else(|| {
-            "El tamaño total de la exportación excede el límite permitido.".to_string()
-        })?;
-    if total_bytes > MAX_VAULT_TOTAL_BYTES {
-        return Err("La exportación supera el límite máximo de 200 MB.".to_string());
+    if notes.len() > MAX_VAULT_ENTRIES {
+        return Err(AppError::validation(
+            "La exportación excede el límite máximo de notas por lote.",
+        ));
     }
 
-    reject_unsafe_os_path(root)?;
-    ensure_not_symlink(root)?;
+    reject_unsafe_os_path(root).map_err(AppError::validation)?;
+    ensure_not_symlink(root).map_err(AppError::validation)?;
     fs::create_dir_all(root)
-        .map_err(|_| "No se pudo preparar la carpeta destino de la bóveda.".to_string())?;
-    ensure_not_symlink(root)?;
+        .map_err(|_| AppError::io("No se pudo preparar la carpeta destino de la bóveda."))?;
+    ensure_not_symlink(root).map_err(AppError::validation)?;
 
     let canonical_root = fs::canonicalize(root)
-        .map_err(|_| "No se pudo resolver la carpeta de la bóveda.".to_string())?;
+        .map_err(|_| AppError::io("No se pudo resolver la carpeta de la bóveda."))?;
 
     let mut validated_dirs: HashMap<Vec<String>, PathBuf> = HashMap::new();
     validated_dirs.insert(Vec::new(), canonical_root.clone());
 
     let mut used_keys = HashSet::new();
+    let mut planned_paths: Vec<(PathBuf, usize)> = Vec::with_capacity(notes.len());
+    let mut stem_by_lower_title: HashMap<String, String> = HashMap::with_capacity(notes.len());
+
+    // Pass 1: Allocate unique target paths and record resolved stems for wikilink rewriting.
+    for (idx, note) in notes.iter().enumerate() {
+        let segments = sanitize_folder_segments(&note.folder);
+        let target_dir = resolve_validated_dir(&canonical_root, &segments, &mut validated_dirs)
+            .map_err(AppError::io)?;
+        let (candidate_path, resolved_stem) =
+            allocate_unique_vault_path(&target_dir, &note.title, &mut used_keys)
+                .map_err(AppError::io)?;
+        let title_key = note.title.trim().to_lowercase();
+        if !title_key.is_empty() {
+            stem_by_lower_title
+                .entry(title_key)
+                .or_insert(resolved_stem);
+        }
+        planned_paths.push((candidate_path, idx));
+    }
+
+    // Pass 2: Format Markdown with rewritten wikilinks and write atomically.
+    let mut total_bytes: usize = 0;
     let mut exported_count = 0usize;
+    for (target_path, idx) in planned_paths {
+        let note = &notes[idx];
+        let rewritten_body = rewrite_wikilinks_for_export(&note.content, &stem_by_lower_title);
+        let md = build_obsidian_markdown_from_row(note, &rewritten_body);
+        total_bytes = total_bytes
+            .checked_add(md.len())
+            .ok_or_else(|| AppError::validation("La exportación excede el límite de tamaño."))?;
+        if total_bytes > MAX_VAULT_TOTAL_BYTES {
+            return Err(AppError::validation(
+                "La exportación supera el límite máximo de 200 MB.",
+            ));
+        }
 
-    for entry in entries {
-        let segments = sanitize_folder_segments(&entry.folder);
-        let target_dir = if let Some(cached) = validated_dirs.get(&segments) {
-            cached.clone()
-        } else {
-            let mut current = canonical_root.clone();
-            let mut prefix = Vec::with_capacity(segments.len());
-            for seg in segments {
-                prefix.push(seg);
-                if let Some(cached_prefix) = validated_dirs.get(&prefix) {
-                    current = cached_prefix.clone();
-                    continue;
-                }
-                if let Some(last_seg) = prefix.last() {
-                    current.push(last_seg);
-                }
-                ensure_not_symlink(&current)?;
-                if !current.exists() {
-                    fs::create_dir(&current)
-                        .map_err(|_| "No se pudo crear la subcarpeta de notas.".to_string())?;
-                }
-                ensure_not_symlink(&current)?;
-                let canonical_seg = fs::canonicalize(&current)
-                    .map_err(|_| "No se pudo resolver la subcarpeta de notas.".to_string())?;
-                if !canonical_seg.starts_with(&canonical_root) {
-                    return Err("La ruta solicitada escapa del directorio permitido.".to_string());
-                }
-                current = canonical_seg;
-                validated_dirs.insert(prefix.clone(), current.clone());
-            }
-            current
-        };
-
-        write_unique_vault_file(
-            &target_dir,
-            &entry.filename,
-            entry.content.as_bytes(),
-            &mut used_keys,
-        )?;
+        ensure_not_symlink(&target_path).map_err(AppError::validation)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target_path)
+            .map_err(|_| {
+                AppError::io("No se pudo crear el archivo Markdown en la bóveda destino.")
+            })?;
+        if file.write_all(md.as_bytes()).is_err() {
+            drop(file);
+            let _ = retry_fs_op(|| fs::remove_file(&target_path));
+            return Err(AppError::io(
+                "No se pudo escribir el archivo Markdown exportado.",
+            ));
+        }
         exported_count += 1;
     }
 
@@ -330,6 +548,651 @@ pub fn export_vault_to_root(
         exported_count,
         root_dir: strip_windows_verbatim_prefix(&canonical_root),
     })
+}
+
+pub async fn export_obsidian_vault_from_db_service(
+    app: tauri::AppHandle,
+    pool: DbState,
+) -> Result<Option<VaultExportReport>, AppError> {
+    let has_notes: bool = pool
+        .run_read(|conn| {
+            conn.query_row("SELECT EXISTS(SELECT 1 FROM notes)", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .map(|v| v != 0)
+            .map_err(|err| AppError::from_sqlite("Error verificando notas", err))
+        })
+        .await?;
+    if !has_notes {
+        return Ok(None);
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Seleccionar carpeta para exportar bóveda (Obsidian)")
+            .set_can_create_directories(true)
+            .blocking_pick_folder();
+
+        let Some(folder_path) = picked else {
+            return Ok(None);
+        };
+        let root_path = folder_path.into_path().map_err(|_| {
+            AppError::validation("La carpeta seleccionada no es una ruta local válida.")
+        })?;
+
+        let report = export_obsidian_vault_from_db(&pool, &root_path)?;
+        Ok(Some(report))
+    })
+    .await
+    .map_err(|_| AppError::internal("Error interno durante la exportación de la bóveda."))?
+}
+
+fn escape_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_html_and_breaks(raw: &str) -> String {
+    escape_html(raw)
+        .replace('\t', "    ")
+        .replace("\r\n", "<br>")
+        .replace(['\r', '\n'], "<br>")
+}
+
+/// Normalizes `{{text}}` shorthand to `{{c1::text}}` while keeping `{{cN::text::hint}}` intact.
+pub fn normalize_cloze_for_anki_rust(text: &str) -> String {
+    if !text.contains("{{") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    while cursor < text.len() {
+        let Some(rel_open) = text[cursor..].find("{{") else {
+            out.push_str(&text[cursor..]);
+            break;
+        };
+        let open = cursor + rel_open;
+        out.push_str(&text[cursor..open]);
+        let search_from = open + 2;
+        let Some(rel_close) = text[search_from..].find("}}") else {
+            out.push_str(&text[open..]);
+            break;
+        };
+        let close = search_from + rel_close;
+        if let Some(nested_rel) = text[search_from..close].find("{{") {
+            let nested = search_from + nested_rel;
+            out.push_str(&text[open..nested]);
+            cursor = nested;
+            continue;
+        }
+        let inner = &text[search_from..close];
+        let mut index = 1u32;
+        let mut body = inner;
+        if (inner.starts_with('c') || inner.starts_with('C')) && inner.len() >= 4 {
+            if let Some(colon) = inner[1..].find("::") {
+                let num_part = &inner[1..1 + colon];
+                if !num_part.is_empty() && num_part.bytes().all(|b| b.is_ascii_digit()) {
+                    if let Ok(parsed) = num_part.parse::<u32>() {
+                        if (1..=999).contains(&parsed) {
+                            index = parsed;
+                            body = &inner[1 + colon + 2..];
+                        }
+                    }
+                }
+            }
+        }
+        let (answer, hint) = match body.split_once("::") {
+            Some((a, h)) => (a, Some(h.trim()).filter(|s| !s.is_empty())),
+            None => (body, None),
+        };
+        if answer.trim().is_empty() {
+            out.push_str(&text[open..close + 2]);
+        } else if let Some(h) = hint {
+            out.push_str(&format!("{{{{c{index}::{answer}::{h}}}}}"));
+        } else {
+            out.push_str(&format!("{{{{c{index}::{answer}}}}}"));
+        }
+        cursor = close + 2;
+    }
+    out
+}
+
+fn format_delimited_pair(input: &str, delim: &str, open_tag: &str, close_tag: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    let d_len = delim.len();
+    while cursor < input.len() {
+        let Some(rel_start) = input[cursor..].find(delim) else {
+            out.push_str(&input[cursor..]);
+            break;
+        };
+        let start = cursor + rel_start;
+        let after = start + d_len;
+        let Some(rel_end) = input[after..].find(delim) else {
+            out.push_str(&input[cursor..]);
+            break;
+        };
+        let end = after + rel_end;
+        let inner = &input[after..end];
+        if inner.is_empty() || inner.contains('\n') {
+            out.push_str(&input[cursor..after]);
+            cursor = after;
+            continue;
+        }
+        out.push_str(&input[cursor..start]);
+        out.push_str(open_tag);
+        out.push_str(inner);
+        out.push_str(close_tag);
+        cursor = end + d_len;
+    }
+    out
+}
+
+fn format_single_italic_markers(input: &str, marker: char) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let m_byte = marker as u8;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == m_byte {
+            let prev_is_word = i > 0
+                && input[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            if !prev_is_word {
+                if let Some(rel_close) = input[i + 1..].find(marker) {
+                    let close = i + 1 + rel_close;
+                    let inner = &input[i + 1..close];
+                    let next_is_word = input[close + 1..]
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_');
+                    if !inner.is_empty() && !inner.contains('\n') && !next_is_word {
+                        out.push_str("<em>");
+                        out.push_str(inner);
+                        out.push_str("</em>");
+                        i = close + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn format_inline_markdown_anki(raw_line: &str) -> String {
+    if raw_line.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(raw_line.len());
+    let mut cursor = 0usize;
+    while cursor < raw_line.len() {
+        let Some(rel_tick) = raw_line[cursor..].find('`') else {
+            out.push_str(&format_plain_inline_anki(&raw_line[cursor..]));
+            break;
+        };
+        let tick = cursor + rel_tick;
+        let Some(rel_close) = raw_line[tick + 1..].find('`') else {
+            out.push_str(&format_plain_inline_anki(&raw_line[cursor..]));
+            break;
+        };
+        let close = tick + 1 + rel_close;
+        if tick > cursor {
+            out.push_str(&format_plain_inline_anki(&raw_line[cursor..tick]));
+        }
+        out.push_str("<code>");
+        out.push_str(&escape_html(&raw_line[tick + 1..close]));
+        out.push_str("</code>");
+        cursor = close + 1;
+    }
+    out
+}
+
+fn format_plain_inline_anki(raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    let escaped = escape_html(raw);
+    let bolded = format_delimited_pair(&escaped, "**", "<strong>", "</strong>");
+    let struck = format_delimited_pair(&bolded, "~~", "<del>", "</del>");
+    let italic_star = format_single_italic_markers(&struck, '*');
+    format_single_italic_markers(&italic_star, '_')
+}
+
+fn render_lines_segment_anki(segment: &str) -> String {
+    let lines: Vec<&str> = segment.split('\n').collect();
+    let mut blocks: Vec<String> = Vec::new();
+    let mut i = 0usize;
+
+    let parse_ul = |line: &str| -> Option<&str> {
+        let t = line.trim();
+        t.strip_prefix("- ")
+            .or_else(|| t.strip_prefix("* "))
+            .map(str::trim_start)
+            .filter(|s| !s.is_empty())
+    };
+    let parse_ol = |line: &str| -> Option<&str> {
+        let t = line.trim();
+        let digits = t.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digits > 0 && t[digits..].starts_with(". ") {
+            let rest = t[digits + 2..].trim_start();
+            if !rest.is_empty() {
+                return Some(rest);
+            }
+        }
+        None
+    };
+    let parse_heading = |line: &str| -> Option<&str> {
+        let t = line.trim();
+        let hashes = t.bytes().take_while(|&b| b == b'#').count();
+        if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
+            let rest = t[hashes + 1..].trim_start();
+            if !rest.is_empty() {
+                return Some(rest);
+            }
+        }
+        None
+    };
+
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        if trimmed.is_empty() {
+            i += 1;
+            continue;
+        }
+        if parse_ul(lines[i]).is_some() {
+            let mut items = Vec::new();
+            while i < lines.len() {
+                let Some(body) = parse_ul(lines[i]) else {
+                    break;
+                };
+                items.push(format!("<li>{}</li>", format_inline_markdown_anki(body)));
+                i += 1;
+            }
+            blocks.push(format!("<ul>{}</ul>", items.join("")));
+            continue;
+        }
+        if parse_ol(lines[i]).is_some() {
+            let mut items = Vec::new();
+            while i < lines.len() {
+                let Some(body) = parse_ol(lines[i]) else {
+                    break;
+                };
+                items.push(format!("<li>{}</li>", format_inline_markdown_anki(body)));
+                i += 1;
+            }
+            blocks.push(format!("<ol>{}</ol>", items.join("")));
+            continue;
+        }
+        if trimmed.starts_with('>') {
+            let mut quote_lines = Vec::new();
+            while i < lines.len() {
+                let t = lines[i].trim();
+                let Some(rest) = t.strip_prefix('>') else {
+                    break;
+                };
+                let body = rest.strip_prefix(' ').unwrap_or(rest);
+                quote_lines.push(format_inline_markdown_anki(body));
+                i += 1;
+            }
+            blocks.push(format!(
+                "<blockquote>{}</blockquote>",
+                quote_lines.join("<br>")
+            ));
+            continue;
+        }
+        if let Some(h_body) = parse_heading(lines[i]) {
+            blocks.push(format!(
+                "<strong>{}</strong>",
+                format_inline_markdown_anki(h_body)
+            ));
+            i += 1;
+            continue;
+        }
+        let mut para = Vec::new();
+        while i < lines.len() {
+            let cur = lines[i];
+            let cur_t = cur.trim();
+            if cur_t.is_empty()
+                || parse_ul(cur).is_some()
+                || parse_ol(cur).is_some()
+                || cur_t.starts_with('>')
+                || parse_heading(cur).is_some()
+            {
+                break;
+            }
+            para.push(format_inline_markdown_anki(cur));
+            i += 1;
+        }
+        blocks.push(para.join("<br>"));
+    }
+
+    blocks.join("<br>")
+}
+
+pub fn render_markdown_to_anki_html(raw: &str) -> String {
+    let normalized = raw
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\t', "    ")
+        .trim()
+        .to_string();
+    if normalized.is_empty() {
+        return String::new();
+    }
+
+    let mut html_parts = Vec::new();
+    let mut cursor = 0usize;
+    while cursor < normalized.len() {
+        let Some(rel_start) = normalized[cursor..].find("```") else {
+            let rendered = render_lines_segment_anki(&normalized[cursor..]);
+            if !rendered.is_empty() {
+                html_parts.push(rendered);
+            }
+            break;
+        };
+        let fence_start = cursor + rel_start;
+        let Some(rel_end) = normalized[fence_start + 3..].find("```") else {
+            let rendered = render_lines_segment_anki(&normalized[cursor..]);
+            if !rendered.is_empty() {
+                html_parts.push(rendered);
+            }
+            break;
+        };
+        let fence_end = fence_start + 3 + rel_end;
+        if fence_start > cursor {
+            let rendered = render_lines_segment_anki(&normalized[cursor..fence_start]);
+            if !rendered.is_empty() {
+                html_parts.push(rendered);
+            }
+        }
+        let mut code_body = &normalized[fence_start + 3..fence_end];
+        if let Some(nl) = code_body.find('\n') {
+            let lang = code_body[..nl].trim();
+            if lang.len() <= 24
+                && lang
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-'))
+            {
+                code_body = &code_body[nl + 1..];
+            }
+        }
+        let trimmed_code = code_body.trim_matches('\n');
+        html_parts.push(format!(
+            "<pre><code>{}</code></pre>",
+            escape_html(trimmed_code).replace('\n', "<br>")
+        ));
+        cursor = fence_end + 3;
+    }
+
+    html_parts
+        .join("<br>")
+        .replace(['\r', '\n'], "<br>")
+        .replace('\t', "    ")
+}
+
+fn sanitize_anki_tag_slug(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_underscore = false;
+    for ch in raw.chars() {
+        let folded = match ch {
+            'á' | 'à' | 'ä' | 'â' | 'Á' | 'À' | 'Ä' | 'Â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' | 'É' | 'È' | 'Ë' | 'Ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' | 'Í' | 'Ì' | 'Ï' | 'Î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' | 'Ó' | 'Ò' | 'Ö' | 'Ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' | 'Ú' | 'Ù' | 'Ü' | 'Û' => 'u',
+            'ñ' | 'Ñ' => 'n',
+            _ => ch.to_ascii_lowercase(),
+        };
+        if folded.is_ascii_alphanumeric() {
+            out.push(folded);
+            last_underscore = false;
+        } else if !last_underscore && !out.is_empty() {
+            out.push('_');
+            last_underscore = true;
+        }
+        if out.len() >= 40 {
+            break;
+        }
+    }
+    out.trim_end_matches('_').to_string()
+}
+
+struct DbAnkiCardRow {
+    card_type: String,
+    front_markdown: String,
+    back_markdown: String,
+    source_quote: String,
+    page_number: Option<i64>,
+    item_title: Option<String>,
+    item_author: Option<String>,
+    item_file_format: Option<String>,
+}
+
+fn build_anki_tsv_from_rows(rows: &[DbAnkiCardRow]) -> String {
+    let mut lines = vec![
+        "#separator:tab".to_string(),
+        "#html:true".to_string(),
+        "#notetype column:1".to_string(),
+        "#tags column:4".to_string(),
+    ];
+
+    for card in rows {
+        let notetype = if card.card_type == "cloze" {
+            "Cloze"
+        } else {
+            "Basic"
+        };
+        let raw_front = if card.card_type == "cloze" {
+            normalize_cloze_for_anki_rust(card.front_markdown.trim())
+        } else {
+            card.front_markdown.trim().to_string()
+        };
+        let front_html = render_markdown_to_anki_html(&raw_front);
+
+        let mut back_parts = Vec::new();
+        let trimmed_back = card.back_markdown.trim();
+        if !trimmed_back.is_empty() {
+            back_parts.push(render_markdown_to_anki_html(trimmed_back));
+        }
+
+        let trimmed_quote = card.source_quote.trim();
+        if !trimmed_quote.is_empty()
+            && trimmed_quote != card.front_markdown.trim()
+            && trimmed_quote != trimmed_back
+        {
+            back_parts.push(format!(
+                "<blockquote>{}</blockquote>",
+                render_markdown_to_anki_html(trimmed_quote)
+            ));
+        }
+
+        let has_page = card.page_number.is_some_and(|p| p > 0);
+        if card.item_title.is_some() || has_page {
+            let unit_label = if card.item_file_format.as_deref() == Some("epub") {
+                "cap."
+            } else {
+                "pág."
+            };
+            let title_part = card
+                .item_title
+                .as_deref()
+                .map(escape_html_and_breaks)
+                .unwrap_or_default();
+            let author_part = card
+                .item_author
+                .as_deref()
+                .filter(|a| !a.trim().is_empty())
+                .map(|a| format!(" ({})", escape_html_and_breaks(a)))
+                .unwrap_or_default();
+            let page_part = match card.page_number {
+                Some(p) if p > 0 => {
+                    let prefix = if title_part.is_empty() { "" } else { ", " };
+                    format!("{prefix}{unit_label} {p}")
+                }
+                _ => String::new(),
+            };
+            back_parts.push(format!("<em>{title_part}{author_part}{page_part}</em>"));
+        }
+
+        let back_html = back_parts
+            .join("<br><br>")
+            .replace(['\r', '\n'], "<br>")
+            .replace('\t', "    ");
+
+        let mut tags = vec![
+            "librory".to_string(),
+            format!("librory::{}", card.card_type),
+        ];
+        if let Some(ref title) = card.item_title {
+            let slug = sanitize_anki_tag_slug(title);
+            if !slug.is_empty() {
+                tags.push(format!("book::{slug}"));
+            }
+        }
+        lines.push(format!(
+            "{notetype}\t{front_html}\t{back_html}\t{}",
+            tags.join(" ")
+        ));
+    }
+
+    format!("{}\n", lines.join("\n"))
+}
+
+/// Streams active flashcards directly from SQLite into an Anki-ready `.tsv` file on disk.
+pub fn export_anki_tsv_from_db(
+    pool: &DbState,
+    item_id: Option<&str>,
+    target_path: &Path,
+) -> Result<AnkiExportReport, AppError> {
+    let filter_item_id = match item_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(iid) => {
+            validate_item_id(iid).map_err(AppError::validation)?;
+            Some(iid.to_string())
+        }
+        None => None,
+    };
+
+    let rows: Vec<DbAnkiCardRow> = pool.with_read(|conn| {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT f.card_type, f.front_markdown, f.back_markdown, f.source_quote,
+                        f.page_number, i.title, i.author, i.file_format
+                 FROM flashcards f
+                 LEFT JOIN items i ON i.id = f.item_id
+                 WHERE f.is_suspended = 0
+                   AND (?1 IS NULL OR f.item_id = ?1)
+                 ORDER BY f.due_date ASC, f.updated_at DESC",
+            )
+            .map_err(|err| AppError::from_sqlite("Error preparando exportación Anki", err))?;
+        let collected = stmt
+            .query_map(rusqlite::params![filter_item_id], |r| {
+                Ok(DbAnkiCardRow {
+                    card_type: r.get(0)?,
+                    front_markdown: r.get(1)?,
+                    back_markdown: r.get(2)?,
+                    source_quote: r.get(3)?,
+                    page_number: r.get(4)?,
+                    item_title: r.get(5)?,
+                    item_author: r.get(6)?,
+                    item_file_format: r.get(7)?,
+                })
+            })
+            .map_err(|err| AppError::from_sqlite("Error leyendo flashcards para Anki", err))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| AppError::from_sqlite("Error procesando flashcards para Anki", err))?;
+        Ok(collected)
+    })?;
+
+    if rows.is_empty() {
+        return Err(AppError::validation(
+            "No hay flashcards activas para exportar.",
+        ));
+    }
+
+    let tsv = build_anki_tsv_from_rows(&rows);
+    let written_path = write_single_tsv_checked(target_path, &tsv).map_err(AppError::validation)?;
+    Ok(AnkiExportReport {
+        path: written_path,
+        exported_count: rows.len(),
+    })
+}
+
+pub async fn export_anki_tsv_from_db_service(
+    app: tauri::AppHandle,
+    pool: DbState,
+    item_id: Option<String>,
+    suggested_filename: Option<String>,
+) -> Result<Option<AnkiExportReport>, AppError> {
+    let filter_item_id = item_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref iid) = filter_item_id {
+        validate_item_id(iid).map_err(AppError::validation)?;
+    }
+
+    let check_id = filter_item_id.clone();
+    let has_cards: bool = pool
+        .run_read(move |conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM flashcards WHERE is_suspended = 0 AND (?1 IS NULL OR item_id = ?1))",
+                rusqlite::params![check_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0)
+            .map_err(|err| AppError::from_sqlite("Error verificando flashcards", err))
+        })
+        .await?;
+    if !has_cards {
+        return Ok(None);
+    }
+
+    let safe_name = sanitize_tsv_filename(
+        suggested_filename
+            .as_deref()
+            .unwrap_or("librory-flashcards.tsv"),
+    );
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Exportar flashcards para Anki (.tsv)")
+            .set_file_name(&safe_name)
+            .add_filter("Anki TSV", &["tsv", "txt"])
+            .blocking_save_file();
+
+        let Some(file_path) = picked else {
+            return Ok(None);
+        };
+        let target_path = file_path.into_path().map_err(|_| {
+            AppError::validation("La ruta seleccionada no es una ruta local válida.")
+        })?;
+
+        let report = export_anki_tsv_from_db(&pool, filter_item_id.as_deref(), &target_path)?;
+        Ok(Some(report))
+    })
+    .await
+    .map_err(|_| AppError::internal("Error interno durante la exportación a Anki."))?
 }
 
 pub async fn export_markdown_file_service(
@@ -367,75 +1230,10 @@ pub async fn export_markdown_file_service(
     .map_err(|_| "Error interno durante la exportación Markdown.".to_string())?
 }
 
-pub async fn export_obsidian_vault_service(
-    app: tauri::AppHandle,
-    entries: Vec<VaultExportEntry>,
-) -> Result<Option<VaultExportReport>, String> {
-    if entries.is_empty() {
-        return Ok(None);
-    }
-
-    tauri::async_runtime::spawn_blocking(move || {
-        let picked = app
-            .dialog()
-            .file()
-            .set_title("Seleccionar carpeta para exportar bóveda (Obsidian)")
-            .set_can_create_directories(true)
-            .blocking_pick_folder();
-
-        let Some(folder_path) = picked else {
-            return Ok(None);
-        };
-        let root_path = folder_path
-            .into_path()
-            .map_err(|_| "La carpeta seleccionada no es una ruta local válida.".to_string())?;
-
-        let report = export_vault_to_root(&root_path, &entries)?;
-        Ok(Some(report))
-    })
-    .await
-    .map_err(|_| "Error interno durante la exportación de la bóveda.".to_string())?
-}
-
-pub async fn export_anki_tsv_service(
-    app: tauri::AppHandle,
-    suggested_filename: String,
-    content: String,
-) -> Result<Option<String>, String> {
-    if content.len() > MAX_SINGLE_EXPORT_BYTES {
-        return Err(
-            "El archivo TSV excede el tamaño máximo permitido para exportación (16 MB)."
-                .to_string(),
-        );
-    }
-    let safe_name = sanitize_tsv_filename(&suggested_filename);
-
-    tauri::async_runtime::spawn_blocking(move || {
-        let picked = app
-            .dialog()
-            .file()
-            .set_title("Exportar flashcards para Anki (.tsv)")
-            .set_file_name(&safe_name)
-            .add_filter("Anki TSV", &["tsv", "txt"])
-            .blocking_save_file();
-
-        let Some(file_path) = picked else {
-            return Ok(None);
-        };
-        let target_path = file_path
-            .into_path()
-            .map_err(|_| "La ruta seleccionada no es una ruta local válida.".to_string())?;
-
-        let written = write_single_tsv_checked(&target_path, &content)?;
-        Ok(Some(written))
-    })
-    .await
-    .map_err(|_| "Error interno durante la exportación a Anki.".to_string())?
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::DbPool;
 
     #[test]
     fn sanitizes_filenames_reserved_names_and_folder_traversal() {
@@ -463,51 +1261,106 @@ mod tests {
     }
 
     #[test]
-    fn exports_vault_without_overwriting_existing_or_case_colliding_files() {
+    fn exports_obsidian_vault_from_db_rewriting_sanitized_wikilinks() {
         let unique_dir =
-            std::env::temp_dir().join(format!("librory_vault_test_{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("librory_vault_db_test_{}", uuid::Uuid::new_v4()));
         let sub = unique_dir.join("Lecturas").join("2026");
         fs::create_dir_all(&sub).unwrap();
         let preexisting = sub.join("Ideas.md");
         fs::write(&preexisting, "# Pre-existing user note").unwrap();
 
-        let entries = vec![
-            VaultExportEntry {
-                filename: "Ideas".to_string(),
-                folder: "Lecturas/2026".to_string(),
-                content: "# Ideas 1".to_string(),
-            },
-            VaultExportEntry {
-                filename: "ideas".to_string(),
-                folder: "Lecturas/2026".to_string(),
-                content: "# Ideas 2".to_string(),
-            },
-            VaultExportEntry {
-                filename: "Raiz".to_string(),
-                folder: "../../".to_string(),
-                content: "# Raiz".to_string(),
-            },
-        ];
+        let pool = DbPool::open_in_memory().unwrap();
+        pool.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO items (id, title, author, file_path, file_format)
+                 VALUES ('item-1', 'Sistemas', 'A. Autor', 'books/item-1.pdf', 'pdf')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO notes (id, title, content, folder, tags_json, item_id, is_pinned, created_at, updated_at)
+                 VALUES ('n1', 'C++: Guía / 1', 'Ver [[Ideas#Resumen]] y `[[C++: Guía / 1]]`.', 'Lecturas/2026', '[\"rust\"]', 'item-1', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+                        ('n2', 'Ideas', 'Volver a [[C++: Guía / 1|la guía]] y [[C++: Guía / 1#Intro]].', 'Lecturas/2026', '[]', NULL, 0, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
 
-        let report = export_vault_to_root(&unique_dir, &entries).expect("vault export");
-        assert_eq!(report.exported_count, 3);
+        let report = export_obsidian_vault_from_db(&pool, &unique_dir).expect("db vault export");
+        assert_eq!(report.exported_count, 2);
 
+        // Preexisting file untouched; "Ideas" got collision suffix "Ideas (2).md"
         assert_eq!(
             fs::read_to_string(&preexisting).unwrap(),
             "# Pre-existing user note"
         );
-        assert_eq!(
-            fs::read_to_string(sub.join("Ideas (2).md")).unwrap(),
-            "# Ideas 1"
-        );
-        assert_eq!(
-            fs::read_to_string(sub.join("ideas (3).md")).unwrap(),
-            "# Ideas 2"
-        );
-        assert_eq!(
-            fs::read_to_string(unique_dir.join("Raiz.md")).unwrap(),
-            "# Raiz"
-        );
+        let n1_md = fs::read_to_string(sub.join("C++ Guía 1.md")).unwrap();
+        assert!(n1_md.contains("[[Ideas (2)#Resumen|Ideas]]"));
+        assert!(n1_md.contains("`[[C++: Guía / 1]]`")); // inline code untouched!
+        assert!(n1_md.contains("book: \"Sistemas\""));
+
+        let n2_md = fs::read_to_string(sub.join("Ideas (2).md")).unwrap();
+        assert!(n2_md.contains("[[C++ Guía 1|la guía]]"));
+        assert!(n2_md.contains("[[C++ Guía 1#Intro|C++: Guía / 1]]"));
+
+        let _ = fs::remove_dir_all(&unique_dir);
+    }
+
+    #[test]
+    fn exports_anki_tsv_from_db_with_mixed_notetypes_quotes_and_units() {
+        let unique_dir =
+            std::env::temp_dir().join(format!("librory_anki_db_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&unique_dir).unwrap();
+        let target = unique_dir.join("cards");
+
+        let pool = DbPool::open_in_memory().unwrap();
+        pool.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO items (id, title, author, file_path, file_format)
+                 VALUES ('b-epub', 'Libro EPUB', 'Autor E', 'books/b-epub.epub', 'epub'),
+                        ('b-pdf', 'Paper PDF', 'Autor P', 'books/b-pdf.pdf', 'pdf')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO flashcards (id, item_id, card_type, front_markdown, back_markdown, source_quote, page_number, state, due_date, interval_days, ease_factor, repetitions, lapses, is_suspended)
+                 VALUES ('f1', 'b-epub', 'qa', '**¿Qué es X?**', 'Es **Y**.\r\nSegunda\tlínea <tag>', 'Cita de prueba en libro', 4, 'new', '2026-12-10', 0, 2.5, 0, 0, 0),
+                        ('f2', 'b-pdf', 'cloze', 'El {{algoritmo}} escala **O(n)**.', '', 'El algoritmo escala O(n).', 12, 'new', '2026-12-10', 0, 2.5, 0, 0, 0),
+                        ('f3', 'b-pdf', 'qa', 'Suspendida', 'No exportar', '', 1, 'new', '2026-12-10', 0, 2.5, 0, 0, 1)",
+                [],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+        let report = export_anki_tsv_from_db(&pool, None, &target).expect("anki db export");
+        assert_eq!(report.exported_count, 2);
+        assert!(report.path.ends_with(".tsv"));
+
+        let written = fs::read_to_string(Path::new(&report.path)).unwrap();
+        let lines: Vec<&str> = written.lines().collect();
+        assert_eq!(lines[0], "#separator:tab");
+        assert_eq!(lines[2], "#notetype column:1");
+        assert_eq!(lines[3], "#tags column:4");
+        assert_eq!(lines.len(), 6);
+
+        let cols_f1: Vec<&str> = lines[4].split('\t').collect();
+        assert_eq!(cols_f1.len(), 4);
+        assert_eq!(cols_f1[0], "Basic");
+        assert_eq!(cols_f1[1], "<strong>¿Qué es X?</strong>");
+        assert!(cols_f1[2].contains("<strong>Y</strong>.<br>Segunda"));
+        assert!(cols_f1[2].contains("&lt;tag&gt;"));
+        assert!(cols_f1[2].contains("<blockquote>Cita de prueba en libro</blockquote>"));
+        assert!(cols_f1[2].contains("cap. 4"));
+        assert!(cols_f1[3].contains("librory::qa book::libro_epub"));
+
+        let cols_f2: Vec<&str> = lines[5].split('\t').collect();
+        assert_eq!(cols_f2[0], "Cloze");
+        assert!(cols_f2[1].contains("{{c1::algoritmo}}"));
+        assert!(cols_f2[2].contains("pág. 12"));
 
         let _ = fs::remove_dir_all(&unique_dir);
     }

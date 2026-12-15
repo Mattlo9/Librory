@@ -15,6 +15,8 @@ const ADD_BOOK_CONTENT_FTS_SQL: &str =
     include_str!("../../migrations/008_add_book_content_fts.sql");
 const PHASE2_SCHEMA_AND_INDEXES_SQL: &str =
     include_str!("../../migrations/009_phase2_schema_and_indexes.sql");
+const PHASE3_COMPRESSED_BOOK_CONTENT_SQL: &str =
+    include_str!("../../migrations/010_phase3_compressed_book_content.sql");
 
 pub const WRITER_STMT_CACHE_CAPACITY: usize = 96;
 pub const READER_STMT_CACHE_CAPACITY: usize = 64;
@@ -71,6 +73,11 @@ pub fn migration_specs() -> Vec<MigrationSpec> {
             version: 9,
             description: "phase2_schema_and_indexes",
             sql: PHASE2_SCHEMA_AND_INDEXES_SQL,
+        },
+        MigrationSpec {
+            version: 10,
+            description: "phase3_compressed_book_content",
+            sql: PHASE3_COMPRESSED_BOOK_CONTENT_SQL,
         },
     ]
 }
@@ -223,8 +230,69 @@ pub fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), App
     install_security_authorizer(conn)?;
     conn.set_prepared_statement_cache_capacity(WRITER_STMT_CACHE_CAPACITY);
 
+    // 5. Idempotently compress any legacy uncompressed book_content_sections rows into zstd.
+    compress_legacy_book_content_sections(conn)?;
+
     conn.execute_batch("PRAGMA optimize = 0x10002;")
         .map_err(|err| AppError::from_sqlite("Error optimizando estadísticas SQLite", err))?;
 
+    Ok(())
+}
+
+fn compress_legacy_book_content_sections(conn: &mut Connection) -> Result<(), AppError> {
+    let mut any_compressed = false;
+    loop {
+        let batch: Vec<(i64, String)> = {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT id, content
+                     FROM book_content_sections
+                     WHERE content_zstd IS NULL AND length(content) > 0
+                     LIMIT 100",
+                )
+                .map_err(|err| {
+                    AppError::from_sqlite("Error consultando secciones sin comprimir", err)
+                })?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|err| AppError::from_sqlite("Error leyendo secciones sin comprimir", err))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| {
+                    AppError::from_sqlite("Error iterando secciones sin comprimir", err)
+                })?;
+            rows
+        };
+
+        if batch.is_empty() {
+            break;
+        }
+        any_compressed = true;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| {
+                AppError::from_sqlite("Error iniciando transacción de compresión", err)
+            })?;
+        {
+            let mut stmt_upd = tx
+                .prepare_cached(
+                    "UPDATE book_content_sections
+                     SET content = '', content_zstd = ?1
+                     WHERE id = ?2",
+                )
+                .map_err(|err| AppError::from_sqlite("Error preparando compresión", err))?;
+            for (row_id, content) in batch {
+                let compressed = crate::db::repos::book_content::compress_section_text(&content)?;
+                stmt_upd
+                    .execute(params![compressed, row_id])
+                    .map_err(|err| AppError::from_sqlite("Error comprimiendo sección", err))?;
+            }
+        }
+        tx.commit()
+            .map_err(|err| AppError::from_sqlite("Error confirmando compresión", err))?;
+    }
+
+    if any_compressed {
+        let _ = conn.execute_batch("PRAGMA incremental_vacuum(64);");
+    }
     Ok(())
 }

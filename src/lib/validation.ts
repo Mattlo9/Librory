@@ -45,6 +45,17 @@ export function isSafeAssetUrl(url: string | null | undefined): url is string {
   );
 }
 
+export function isSafeBookProtocolUrl(
+  url: string | null | undefined,
+): url is string {
+  if (!url) return false;
+  return (
+    url.startsWith('librory-book://') ||
+    url.startsWith('http://librory-book.localhost/') ||
+    url.startsWith('https://librory-book.localhost/')
+  );
+}
+
 function parseIpv4TailToWords(quad: string): [number, number] | null {
   const parts = quad.split('.');
   if (parts.length !== 4) return null;

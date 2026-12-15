@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { zipSync } from 'fflate';
 import { clampCoverAspectRatio } from '@/components/ui/cover-image';
 import { parsePomodoroDurationInput } from '@/features/pomodoro/lib/formatTime';
-import { safeUnzipEpubAsync } from '@/lib/safeZip';
 import { collectDescendantShelfIds } from '@/lib/shelfTree';
 import { decorateActivityBuckets } from '@/services/statsRepository';
 import {
@@ -364,7 +362,7 @@ describe('Deduplicating lazy localStorage adapter (DATA-01)', () => {
   });
 });
 
-describe('Shelf descendant BFS & async EPUB safe unzip (DATA-04, DATA-09)', () => {
+describe('Shelf descendant BFS (DATA-04)', () => {
   test('collectDescendantShelfIds traverses deep trees and cycles in O(N)', () => {
     const makeShelf = (id: string, parent_id: string | null): Shelf => ({
       id,
@@ -395,29 +393,5 @@ describe('Shelf descendant BFS & async EPUB safe unzip (DATA-04, DATA-09)', () =
       new Set(['root', 'a', 'b', 'a1', 'a2', 'a1_deep', 'cycle']),
     );
     expect(descendants).not.toContain('other');
-  });
-
-  test('safeUnzipEpubAsync unpacks valid ZIPs and rejects zip bombs identically', async () => {
-    const validZip = zipSync({
-      'META-INF/container.xml': new TextEncoder().encode('<container/>'),
-      '__proto__': new TextEncoder().encode('ignored'),
-    });
-    const map = await safeUnzipEpubAsync(validZip);
-    expect(map.get('meta-inf/container.xml')).toBeInstanceOf(Uint8Array);
-    expect(map.has('__proto__')).toBe(false);
-
-    const bombZip = zipSync({ 'bomb.xhtml': new Uint8Array(512 * 1024) }, { level: 9 });
-    let bombError: unknown = null;
-    try {
-      await safeUnzipEpubAsync(bombZip);
-    } catch (error) {
-      bombError = error;
-    }
-    expect(bombError instanceof Error).toBe(true);
-    expect(
-      /compresión|bomba ZIP/i.test(
-        bombError instanceof Error ? bombError.message : '',
-      ),
-    ).toBe(true);
   });
 });

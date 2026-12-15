@@ -4,16 +4,11 @@ import {
   sanitizeNoteFilename,
   sanitizeNoteFolder,
 } from '@/lib/validation';
+import { exportObsidianVaultFromDb } from '@/services/fileService';
 import type { Highlight, NoteWithItem, VaultExportResult } from '@/types/domain';
 
 export { sanitizeNoteFilename };
 export type { VaultExportResult };
-
-interface VaultExportEntryPayload {
-  filename: string;
-  folder: string;
-  content: string;
-}
 
 /**
  * Formats a note with Obsidian-compatible YAML frontmatter while preserving [[wikilinks]].
@@ -86,22 +81,9 @@ export async function exportSingleNoteToFile(
 }
 
 /**
- * Invokes the Rust-owned native folder picker and exports all notes into a nested Obsidian vault.
+ * Invokes the Rust-owned native folder picker and streams all notes directly from SQLite
+ * into a nested Obsidian vault with collision-free stems and rewritten `[[wikilinks]]`.
  */
-export async function exportNotesVaultToFolder(
-  notes: NoteWithItem[],
-): Promise<VaultExportResult | null> {
-  if (notes.length === 0) {
-    return null;
-  }
-
-  const entries: VaultExportEntryPayload[] = notes.map((note) => ({
-    filename: sanitizeNoteFilename(note.title),
-    folder: sanitizeNoteFolder(note.folder),
-    content: buildObsidianMarkdown(note),
-  }));
-
-  return invokeCommand('export_obsidian_vault', {
-    entries,
-  });
+export async function exportNotesVaultToFolder(): Promise<VaultExportResult | null> {
+  return exportObsidianVaultFromDb();
 }

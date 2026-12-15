@@ -1,30 +1,31 @@
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { localEngine, type LocalEngine } from '@embedpdf/engine';
 import {
   canvasToWebpBytes,
   COVER_MAX_HEIGHT,
   COVER_TARGET_WIDTH,
 } from '@/lib/imageEncoding';
 import { cleanMetadataString } from '@/lib/validation';
-import {
-  joinPdfTextItems,
-  MAX_BOOK_CHARS,
-  MAX_INDEX_SECTIONS,
-  MAX_SECTION_CHARS,
-  type ExtractBookTextOptions,
-} from '@/services/bookTextExtractor';
-import type { BookContentSectionInput, ExtractedDocumentMeta } from '@/types/domain';
+import type {
+  BookContentSectionInput,
+  ExtractedDocumentMeta,
+} from '@/types/domain';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+export const MAX_INDEX_SECTIONS = 2_000;
+export const MAX_SECTION_CHARS = 65_536;
+export const MAX_BOOK_CHARS = 12_000_000;
 
-const MAX_PDF_IMAGE_PIXELS = 16_777_216; // 16 megapixels per embedded PDF image
 const PDF_COVER_RENDER_TIMEOUT_MS = 10_000;
 const PDF_TEXT_YIELD_INTERVAL = 6;
 
+export interface ExtractBookTextOptions {
+  signal?: AbortSignal;
+  onProgress?: (current: number, total: number) => void;
+}
+
 export interface ExtractPdfOptions {
-  /** Optional reusable PDFWorker instance for amortizing worker startup across batch imports. */
-  worker?: pdfjsLib.PDFWorker;
-  /** When true, passes `pdfBytes` directly without cloning (caller must not reuse the buffer). */
+  /** Optional reusable EmbedPDF LocalEngine instance for batch imports. */
+  engine?: LocalEngine;
+  /** Kept for API symmetry when caller gives up ownership of bytes. */
   transferData?: boolean;
 }
 
@@ -32,25 +33,18 @@ export interface ExtractPdfTextOptions
   extends ExtractPdfOptions,
     ExtractBookTextOptions {}
 
-/**
- * Creates a reusable PDF.js worker for batch PDF metadata & cover extraction.
- */
-export function createPdfWorker(): pdfjsLib.PDFWorker {
-  return new pdfjsLib.PDFWorker();
+export function createPdfEngine(): LocalEngine {
+  return localEngine({
+    defaultFallbackFonts: false,
+    encoderWorker: false,
+  });
 }
 
-/**
- * Safely destroys a PDF.js worker created by `createPdfWorker()`.
- */
-export function destroyPdfWorker(
-  worker: pdfjsLib.PDFWorker | null | undefined,
+export function destroyPdfEngine(
+  engine: LocalEngine | null | undefined,
 ): void {
-  if (!worker) return;
-  try {
-    worker.destroy();
-  } catch {
-    // Ignore worker teardown errors.
-  }
+  if (!engine) return;
+  void engine.destroy().catch(() => {});
 }
 
 function cleanPdfMetaString(
@@ -63,7 +57,11 @@ function cleanPdfMetaString(
   if (!trimmed) return null;
 
   const lower = trimmed.toLowerCase();
-  if (lower === 'untitled' || lower === 'sin título' || lower === 'unknown') {
+  if (
+    lower === 'untitled' ||
+    lower === 'sin título' ||
+    lower === 'unknown'
+  ) {
     return null;
   }
 
@@ -79,11 +77,23 @@ function cleanPdfMetaString(
   return trimmed;
 }
 
-function readInfoField(info: unknown, key: string): unknown {
-  if (typeof info !== 'object' || info === null) return undefined;
-  return Object.hasOwn(info, key)
-    ? (info as Record<string, unknown>)[key]
-    : undefined;
+function stripForbiddenSearchChars(text: string): string {
+  if (
+    !text.includes('\0') &&
+    !text.includes('\uE000') &&
+    !text.includes('\uE001')
+  ) {
+    return text;
+  }
+  return text.replace(/[\0\uE000\uE001]/g, '');
+}
+
+function normalizeExtractedPageText(raw: string): string {
+  const withoutForbidden = stripForbiddenSearchChars(raw);
+  const collapsed = withoutForbidden.replace(/\s+/g, ' ').trim();
+  return collapsed.length > MAX_SECTION_CHARS
+    ? collapsed.slice(0, MAX_SECTION_CHARS).trim()
+    : collapsed;
 }
 
 function hasMeaningfulVisualContent(canvas: HTMLCanvasElement): boolean {
@@ -123,95 +133,150 @@ function hasMeaningfulVisualContent(canvas: HTMLCanvasElement): boolean {
   return totalSamples > 0 && differing / totalSamples >= 0.006;
 }
 
+function drawRasterToWhiteCanvas(
+  raster: { width: number; height: number; stride: number; data: ArrayBuffer },
+  targetCanvas: HTMLCanvasElement,
+): boolean {
+  if (raster.width <= 0 || raster.height <= 0) {
+    return false;
+  }
+
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = raster.width;
+  srcCanvas.height = raster.height;
+  const srcCtx = srcCanvas.getContext('2d');
+  if (!srcCtx) {
+    return false;
+  }
+
+  try {
+    const imgData = srcCtx.createImageData(raster.width, raster.height);
+    const srcBytes = new Uint8ClampedArray(raster.data);
+    const rowBytes = raster.width * 4;
+
+    if (raster.stride === rowBytes) {
+      imgData.data.set(srcBytes.subarray(0, rowBytes * raster.height));
+    } else {
+      for (let y = 0; y < raster.height; y += 1) {
+        const srcStart = y * raster.stride;
+        imgData.data.set(
+          srcBytes.subarray(srcStart, srcStart + rowBytes),
+          y * rowBytes,
+        );
+      }
+    }
+    srcCtx.putImageData(imgData, 0, 0);
+
+    targetCanvas.width = Math.max(
+      1,
+      Math.min(COVER_TARGET_WIDTH, raster.width),
+    );
+    targetCanvas.height = Math.max(
+      1,
+      Math.min(COVER_MAX_HEIGHT, raster.height),
+    );
+    const dstCtx = targetCanvas.getContext('2d', { willReadFrequently: true });
+    if (!dstCtx) {
+      return false;
+    }
+    dstCtx.fillStyle = '#ffffff';
+    dstCtx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+    dstCtx.drawImage(
+      srcCanvas,
+      0,
+      0,
+      targetCanvas.width,
+      targetCanvas.height,
+    );
+    return true;
+  } finally {
+    srcCanvas.width = 0;
+    srcCanvas.height = 0;
+  }
+}
+
 /**
- * Extracts PDF metadata, page count, and bounded page-1 WebP thumbnail via pdfjs-dist
- * with hardened parser options (no XFA, no embedded font faces, bounded pixels & timeout).
+ * Extracts PDF metadata, page count, and bounded page-1 WebP thumbnail using
+ * the single EmbedPDF PDFium WASM engine (eliminating `pdfjs-dist` completely).
  */
 export async function extractPdfMetadataAndCover(
   pdfBytes: Uint8Array,
   options?: ExtractPdfOptions,
 ): Promise<ExtractedDocumentMeta> {
-  const loadingTask = pdfjsLib.getDocument({
-    data: options?.transferData ? pdfBytes : pdfBytes.slice(),
-    ...(options?.worker ? { worker: options.worker } : {}),
-    maxImageSize: MAX_PDF_IMAGE_PIXELS,
-    disableFontFace: true,
-    enableXfa: false,
-  });
+  const ownedEngine = !options?.engine;
+  const engine = options?.engine ?? createPdfEngine();
   const canvas = document.createElement('canvas');
-  let pdf: pdfjsLib.PDFDocumentProxy | null = null;
-  let page: pdfjsLib.PDFPageProxy | null = null;
 
+  let doc: Awaited<ReturnType<LocalEngine['open']>> | null = null;
   try {
-    pdf = await loadingTask.promise;
-    const [metaResult, firstPage] = await Promise.all([
-      pdf.getMetadata().catch(() => null),
-      pdf.numPages > 0 ? pdf.getPage(1) : Promise.resolve(null),
+    doc = await engine.open({
+      kind: 'bytes',
+      bytes: options?.transferData ? pdfBytes : pdfBytes.slice(),
+    });
+
+    const [metaResult, pageList] = await Promise.all([
+      doc.metadata.get().catch(() => null),
+      doc.pages.list(),
     ]);
-    page = firstPage;
 
     const title = metaResult
-      ? cleanPdfMetaString(readInfoField(metaResult.info, 'Title'), 512, true)
+      ? cleanPdfMetaString(metaResult.title, 512, true)
       : null;
     const author = metaResult
-      ? cleanPdfMetaString(readInfoField(metaResult.info, 'Author'), 256, false)
+      ? cleanPdfMetaString(metaResult.author, 256, false)
       : null;
 
     let coverWebpBytes: Uint8Array | null = null;
+    const firstPage = pageList.pages[0];
 
-    if (page) {
-      const baseViewport = page.getViewport({ scale: 1 });
-      if (
-        Number.isFinite(baseViewport.width) &&
-        Number.isFinite(baseViewport.height) &&
-        baseViewport.width > 0 &&
-        baseViewport.height > 0
-      ) {
-        // Strictly cap both width and height (no lower scale floor that allows huge MediaBox OOMs).
-        const scale = Math.min(
-          2.5,
-          COVER_TARGET_WIDTH / baseViewport.width,
-          COVER_MAX_HEIGHT / baseViewport.height,
-        );
-        if (scale > 0) {
-          const viewport = page.getViewport({ scale });
-          canvas.width = Math.max(
-            1,
-            Math.min(COVER_TARGET_WIDTH, Math.round(viewport.width)),
-          );
-          canvas.height = Math.max(
-            1,
-            Math.min(COVER_MAX_HEIGHT, Math.round(viewport.height)),
-          );
+    if (
+      firstPage &&
+      Number.isFinite(firstPage.size.width) &&
+      Number.isFinite(firstPage.size.height) &&
+      firstPage.size.width > 0 &&
+      firstPage.size.height > 0
+    ) {
+      const scale = Math.min(
+        2.5,
+        COVER_TARGET_WIDTH / firstPage.size.width,
+        COVER_MAX_HEIGHT / firstPage.size.height,
+      );
+      const renderWidth = Math.max(
+        1,
+        Math.min(
+          COVER_TARGET_WIDTH,
+          Math.round(firstPage.size.width * scale),
+        ),
+      );
+      const renderTask = doc.page(firstPage.ref).render.raw({
+        viewport: { kind: 'width', width: renderWidth },
+        includeAnnotations: false,
+        includeFormFields: false,
+        maxOutputPixels: COVER_TARGET_WIDTH * COVER_MAX_HEIGHT * 2,
+      });
 
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          if (ctx) {
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-          }
-
-          const renderTask = page.render({ canvas, viewport });
-          let timeoutId: number | null = null;
-          try {
-            await Promise.race([
-              renderTask.promise,
-              new Promise<never>((_, reject) => {
-                timeoutId = window.setTimeout(() => {
-                  renderTask.promise.catch(() => {});
-                  renderTask.cancel();
-                  reject(new Error('Tiempo agotado renderizando portada PDF.'));
-                }, PDF_COVER_RENDER_TIMEOUT_MS);
-              }),
-            ]);
-          } finally {
-            if (timeoutId !== null) {
-              window.clearTimeout(timeoutId);
-            }
-          }
-
-          if (hasMeaningfulVisualContent(canvas)) {
-            coverWebpBytes = await canvasToWebpBytes(canvas);
-          }
+      let timeoutId: number | null = null;
+      try {
+        const raster = await Promise.race([
+          renderTask,
+          new Promise<never>((_, reject) => {
+            timeoutId = window.setTimeout(() => {
+              renderTask.abort();
+              reject(new Error('Tiempo agotado renderizando portada PDF.'));
+            }, PDF_COVER_RENDER_TIMEOUT_MS);
+          }),
+        ]);
+        if (
+          drawRasterToWhiteCanvas(raster, canvas) &&
+          hasMeaningfulVisualContent(canvas)
+        ) {
+          coverWebpBytes = await canvasToWebpBytes(canvas);
+        }
+      } catch {
+        coverWebpBytes = null;
+      } finally {
+        if (timeoutId !== null) {
+          window.clearTimeout(timeoutId);
         }
       }
     }
@@ -219,26 +284,24 @@ export async function extractPdfMetadataAndCover(
     return {
       title,
       author,
-      pageCount: pdf.numPages,
+      pageCount: pageList.pageCount,
       coverWebpBytes,
     };
   } finally {
-    try {
-      page?.cleanup();
-    } catch {
-      // Ignore page cleanup errors.
-    }
     canvas.width = 0;
     canvas.height = 0;
-    if (pdf) {
-      await pdf.cleanup().catch(() => {});
+    if (doc) {
+      await doc.close().catch(() => {});
     }
-    await loadingTask.destroy().catch(() => {});
+    if (ownedEngine) {
+      destroyPdfEngine(engine);
+    }
   }
 }
 
 /**
- * Extracts bounded plain-text page sections from a PDF via pdfjs-dist with strict cleanup.
+ * Extracts bounded per-page plain text sections from a PDF via `@embedpdf/engine`
+ * for SQLite FTS5 indexing.
  */
 export async function extractPdfTextSections(
   pdfBytes: Uint8Array,
@@ -248,59 +311,43 @@ export async function extractPdfTextSections(
     throw new DOMException('Indexación cancelada', 'AbortError');
   }
 
-  const loadingTask = pdfjsLib.getDocument({
-    data: options?.transferData ? pdfBytes : pdfBytes.slice(),
-    ...(options?.worker ? { worker: options.worker } : {}),
-    maxImageSize: MAX_PDF_IMAGE_PIXELS,
-    disableFontFace: true,
-    enableXfa: false,
-  });
-
-  let pdf: pdfjsLib.PDFDocumentProxy | null = null;
+  const ownedEngine = !options?.engine;
+  const engine = options?.engine ?? createPdfEngine();
   const sections: BookContentSectionInput[] = [];
+  let doc: Awaited<ReturnType<LocalEngine['open']>> | null = null;
 
   try {
-    pdf = await loadingTask.promise;
-    const total = Math.min(pdf.numPages, MAX_INDEX_SECTIONS);
+    doc = await engine.open({
+      kind: 'bytes',
+      bytes: options?.transferData ? pdfBytes : pdfBytes.slice(),
+    });
+    const pageList = await doc.pages.list();
+    const total = Math.min(pageList.pages.length, MAX_INDEX_SECTIONS);
     let totalChars = 0;
 
-    for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
+    for (let idx = 0; idx < total; idx += 1) {
       if (options?.signal?.aborted) {
         throw new DOMException('Indexación cancelada', 'AbortError');
       }
+
+      const pageNumber = idx + 1;
       options?.onProgress?.(pageNumber, total);
 
-      let page: pdfjsLib.PDFPageProxy | null = null;
-      try {
-        page = await pdf.getPage(pageNumber);
-        const textContent = await page.getTextContent();
-        const rawItems: Array<{ str?: string; hasEOL?: boolean }> = [];
-        for (const item of textContent.items) {
-          if (item && typeof item === 'object' && 'str' in item) {
-            rawItems.push(item as { str?: string; hasEOL?: boolean });
-          }
+      const layout = pageList.pages[idx];
+      if (!layout) continue;
+
+      const snapshot = await doc.page(layout.ref).text.get();
+      const bounded = normalizeExtractedPageText(snapshot.text);
+      if (bounded) {
+        if (totalChars + bounded.length > MAX_BOOK_CHARS) {
+          break;
         }
-        const joined = joinPdfTextItems(rawItems);
-        if (joined) {
-          const bounded = joined.slice(0, MAX_SECTION_CHARS).trim();
-          if (bounded) {
-            if (totalChars + bounded.length > MAX_BOOK_CHARS) {
-              break;
-            }
-            totalChars += bounded.length;
-            sections.push({
-              page_number: pageNumber,
-              section_title: `Página ${pageNumber}`,
-              content: bounded,
-            });
-          }
-        }
-      } finally {
-        try {
-          page?.cleanup();
-        } catch {
-          // Ignorar errores al liberar página.
-        }
+        totalChars += bounded.length;
+        sections.push({
+          page_number: pageNumber,
+          section_title: `Página ${pageNumber}`,
+          content: bounded,
+        });
       }
 
       if (pageNumber % PDF_TEXT_YIELD_INTERVAL === 0) {
@@ -312,9 +359,11 @@ export async function extractPdfTextSections(
 
     return sections;
   } finally {
-    if (pdf) {
-      await pdf.cleanup().catch(() => {});
+    if (doc) {
+      await doc.close().catch(() => {});
     }
-    await loadingTask.destroy().catch(() => {});
+    if (ownedEngine) {
+      destroyPdfEngine(engine);
+    }
   }
 }

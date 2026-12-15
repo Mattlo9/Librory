@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { strToU8, zipSync } from 'fflate';
 import { Window } from 'happy-dom';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -17,11 +16,12 @@ import {
   __setIndexingDepsForTest,
   cancelIndexing,
   enqueueBooks,
+  onItemIndexed,
 } from '@/services/bookIndexingService';
-import { extractEpubTextSections } from '@/services/bookTextExtractor';
 import { useIndexingStore } from '@/store/indexingStore';
 import { useNavigationStore } from '@/store/navigationStore';
 import { useSelectionStore } from '@/store/selectionStore';
+import type { BookIndexStatus } from '@/types/domain';
 
 describe('Date helpers (Phase 1 startup split & calendar guard)', () => {
   test('formatLocalDateKey formats local dates and parseLocalDateKey rejects calendar rollovers', () => {
@@ -40,119 +40,93 @@ describe('Date helpers (Phase 1 startup split & calendar guard)', () => {
   });
 });
 
-describe('Book indexing runGeneration & EPUB ZIP filtering', () => {
+describe('Book indexing runGeneration cancellation', () => {
   afterEach(() => {
     cancelIndexing();
     __setIndexingDepsForTest(null);
   });
 
   test('cancelIndexing + immediate enqueueBooks supersedes stale worker generation cleanly', async () => {
-    let resolveFirstRead!: (bytes: Uint8Array) => void;
+    let resolveFirstIndex!: (status: BookIndexStatus) => void;
     const savedStatuses: Array<{ itemId: string; status: string }> = [];
     let firstStarted!: () => void;
     const firstStartedPromise = new Promise<void>((res) => {
       firstStarted = res;
     });
-
-    __setIndexingDepsForTest({
-      readStoredFileBytes: (path) => {
-        if (path === 'books/book-1.epub') {
-          firstStarted();
-          return new Promise<Uint8Array>((resolve) => {
-            resolveFirstRead = resolve;
-          });
-        }
-        return Promise.resolve(new Uint8Array([1, 2, 3]));
-      },
-      extractEpubTextSections: async () => [
-        { page_number: 1, section_title: 'Cap 1', content: 'Contenido válido.' },
-      ],
-      replaceBookContentIndex: async (input) => {
-        savedStatuses.push({
-          itemId: input.item_id,
-          status: input.status ?? 'indexed',
-        });
-        return {
-          item_id: input.item_id,
-          status: input.status ?? 'indexed',
-          section_count: input.sections.length,
-          word_count: 2,
-          error_message: '',
-          indexed_at: '2026-12-13T00:00:00Z',
-        };
-      },
+    const unsubscribe = onItemIndexed((itemId, status) => {
+      savedStatuses.push({ itemId, status });
     });
 
-    enqueueBooks([
-      {
-        id: 'book-1',
-        title: 'Libro 1',
-        file_path: 'books/book-1.epub',
-        file_format: 'epub',
-        file_size: 1024,
-      },
-    ]);
+    try {
+      __setIndexingDepsForTest({
+        indexEpubBook: (itemId) => {
+          if (itemId === 'book-1') {
+            firstStarted();
+            return new Promise<BookIndexStatus>((resolve) => {
+              resolveFirstIndex = resolve;
+            });
+          }
+          return Promise.resolve({
+            item_id: itemId,
+            status: 'indexed',
+            section_count: 1,
+            word_count: 12,
+            error_message: '',
+            indexed_at: '2026-12-13T00:00:00Z',
+          });
+        },
+      });
 
-    await firstStartedPromise;
-    cancelIndexing();
+      enqueueBooks([
+        {
+          id: 'book-1',
+          title: 'Libro 1',
+          file_path: 'books/book-1.epub',
+          file_format: 'epub',
+          file_size: 1024,
+        },
+      ]);
 
-    // Immediately re-enqueue another book before first worker settles
-    enqueueBooks([
-      {
-        id: 'book-2',
-        title: 'Libro 2',
-        file_path: 'books/book-2.epub',
-        file_format: 'epub',
-        file_size: 1024,
-      },
-    ]);
+      await firstStartedPromise;
+      cancelIndexing();
 
-    // Stale read finally settles after cancel + re-enqueue
-    resolveFirstRead(new Uint8Array([9, 9, 9]));
+      // Immediately re-enqueue another book before first worker settles
+      enqueueBooks([
+        {
+          id: 'book-2',
+          title: 'Libro 2',
+          file_path: 'books/book-2.epub',
+          file_format: 'epub',
+          file_size: 1024,
+        },
+      ]);
 
-    for (let i = 0; i < 40; i += 1) {
-      if (savedStatuses.some((s) => s.itemId === 'book-2') && !useIndexingStore.getState().isRunning) {
-        break;
+      // Stale read finally settles after cancel + re-enqueue
+      resolveFirstIndex({
+        item_id: 'book-1',
+        status: 'indexed',
+        section_count: 1,
+        word_count: 8,
+        error_message: '',
+        indexed_at: '2026-12-13T00:00:00Z',
+      });
+
+      for (let i = 0; i < 40; i += 1) {
+        if (
+          savedStatuses.some((s) => s.itemId === 'book-2') &&
+          !useIndexingStore.getState().isRunning
+        ) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 10));
       }
-      await new Promise((r) => setTimeout(r, 10));
+
+      expect(savedStatuses).toEqual([{ itemId: 'book-2', status: 'indexed' }]);
+      expect(useIndexingStore.getState().isRunning).toBe(false);
+      expect(useIndexingStore.getState().queuedCount).toBe(0);
+    } finally {
+      unsubscribe();
     }
-
-    expect(savedStatuses).toEqual([{ itemId: 'book-2', status: 'indexed' }]);
-    expect(useIndexingStore.getState().isRunning).toBe(false);
-    expect(useIndexingStore.getState().queuedCount).toBe(0);
-  });
-
-  test('extractEpubTextSections skips non-text ZIP assets and parses adversarial NCX linearly', async () => {
-    const entries: Record<string, Uint8Array> = {
-      'META-INF/container.xml': strToU8(
-        `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
-      ),
-      'OEBPS/content.opf': strToU8(
-        `<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine toc="ncx"><itemref idref="ch1"/></spine></package>`,
-      ),
-      'OEBPS/toc.ncx': strToU8(
-        `<ncx><navMap><navPoint id="n1"><navLabel><text>Capítulo de prueba</text></navLabel><content src="ch1.xhtml"/></navPoint>${'<navPoint id="bad"><navLabel><text>Trap'.repeat(5_000)}</navMap></ncx>`,
-      ),
-      'OEBPS/ch1.xhtml': strToU8(
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Epistemología verificada en EPUB ilustrado.</p></body></html>`,
-      ),
-    };
-
-    // Exceed default 2,000-entry limit with binary images that must be skipped pre-decompression
-    const dummyImg = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
-    for (let i = 0; i < 2_100; i += 1) {
-      entries[`OEBPS/images/fig-${i}.png`] = dummyImg;
-    }
-
-    const epubZip = zipSync(entries, { level: 0 });
-    const start = performance.now();
-    const sections = await extractEpubTextSections(epubZip);
-    const elapsed = performance.now() - start;
-
-    expect(sections.length).toBe(1);
-    expect(sections[0]?.section_title).toBe('Capítulo de prueba');
-    expect(sections[0]?.content).toContain('Epistemología verificada');
-    expect(elapsed).toBeLessThan(1_000);
   });
 });
 

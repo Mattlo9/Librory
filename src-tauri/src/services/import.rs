@@ -181,11 +181,13 @@ impl ApprovedImportPaths {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ImportedFileReport {
     pub status: String,
     pub item_id: String,
     pub file_path: String,
     pub file_format: String,
+    #[cfg_attr(test, ts(type = "number"))]
     pub file_size: u64,
     pub file_hash: String,
     pub original_filename: String,

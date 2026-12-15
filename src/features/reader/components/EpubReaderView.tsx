@@ -2,17 +2,13 @@ import './epub-reader.css';
 import {
   ArrowLeft,
   BookOpen,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   ExternalLink,
-  Highlighter,
   List,
-  MessageSquarePlus,
   Minus,
-  NotebookPen,
   Plus,
   TextSearch,
   Type,
@@ -27,7 +23,6 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -41,16 +36,11 @@ import {
 import { EmptyState } from '@/components/ui/empty-state';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ThemeMenu } from '@/components/ui/theme-menu';
-import { PomodoroWidget } from '@/features/pomodoro/components/PomodoroWidget';
 import {
   useCreateHighlight,
   useItemHighlights,
 } from '@/features/highlights/hooks/useHighlights';
-import {
-  useOpenBookExternally,
-  useSaveReadingProgress,
-} from '@/features/library/hooks/useLibraryMutations';
+import { useOpenBookExternally } from '@/features/library/hooks/useLibraryMutations';
 import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import { useItemNotesCount } from '@/features/notes/hooks/useNotes';
 import {
@@ -59,28 +49,36 @@ import {
 } from '@/features/reader/components/ReaderHighlightsPanel';
 import type { ReaderNoteQuoteInsert } from '@/features/reader/components/ReaderNotesSection';
 import {
-  ReaderSidePanel,
-  type ReaderSidePanelTab,
-} from '@/features/reader/components/ReaderSidePanel';
-import { useStoredFileBytes } from '@/features/reader/hooks/useStoredFileBytes';
+  ReaderShell,
+  type ReaderSelectionPromptState,
+} from '@/features/reader/components/ReaderShell';
+import type { ReaderSidePanelTab } from '@/features/reader/components/ReaderSidePanel';
+import { useReaderProgress } from '@/features/reader/hooks/useReaderProgress';
 import {
-  HIGHLIGHT_COLOR_LABELS,
-  HIGHLIGHT_DOT_CLASS,
-} from '@/lib/highlights';
-import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
-import { cn } from '@/lib/utils';
-import {
-  parseEpubBookAsync,
-  type ParsedEpubBook,
-} from '@/services/epubReaderService';
+  captureEpubSelectionAnchor,
+  clearEpubCssHighlights,
+  paintEpubHighlights,
+  parseEpubHighlightAnchor,
+} from '@/features/reader/lib/highlightAnchors';
 import { extractSearchTokens } from '@/features/search/lib/snippet';
-import { openExternalUrl } from '@/services/fileService';
 import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
-import { useNavigationStore } from '@/store/navigationStore';
+import { cn } from '@/lib/utils';
+import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
 import {
-  HIGHLIGHT_COLORS,
-  type HighlightColor,
-  type SaveReadingProgressInput,
+  parseChapterDocument,
+  sanitizeChapterMarkupToHtml,
+} from '@/services/epubSanitizer';
+import {
+  buildEpubAssetUrl,
+  epubGetChapter,
+  epubOpenBook,
+  openExternalUrl,
+} from '@/services/fileService';
+import { useNavigationStore } from '@/store/navigationStore';
+import type {
+  EpubBookManifest,
+  Highlight,
+  HighlightColor,
 } from '@/types/domain';
 
 interface EpubReaderViewProps {
@@ -106,10 +104,15 @@ interface ScrollSnapshot {
   ratio: number;
 }
 
+interface RenderedChapterCacheEntry {
+  title: string;
+  html: string;
+}
+
 const PREFS_STORAGE_KEY = 'librory-epub-prefs-v1';
 const SCROLL_STORAGE_KEY = 'librory-epub-scroll-v1';
 const MAX_SCROLL_SNAPSHOTS = 200;
-const PROGRESS_DEBOUNCE_MS = 1500;
+const MAX_CHAPTER_CACHE_ENTRIES = 8;
 
 const DEFAULT_PREFS: EpubReaderPrefs = {
   fontSize: 18,
@@ -137,6 +140,13 @@ const SURFACE_LABELS: Record<EpubSurface, string> = {
   sepia: 'Sepia cálido',
   dark: 'Nocturno',
 };
+
+const SEARCH_BLOCK_HIGHLIGHT_CLASSES = [
+  'ring-2',
+  'ring-accent-brand/45',
+  'bg-accent-brand/10',
+  'rounded-sm',
+];
 
 let scrollSnapshotCache: Map<string, ScrollSnapshot> | null = null;
 
@@ -221,7 +231,7 @@ function savePrefs(prefs: EpubReaderPrefs): void {
   try {
     window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
   } catch {
-    // Ignorar errores de cuota de almacenamiento local.
+    // Ignorar errores de almacenamiento local.
   }
 }
 
@@ -229,7 +239,6 @@ function loadScrollSnapshot(itemId: string): ScrollSnapshot | null {
   const cache = getScrollSnapshotCache();
   const entry = cache.get(itemId);
   if (!entry) return null;
-  // Refresh LRU recency
   cache.delete(itemId);
   cache.set(itemId, entry);
   return entry;
@@ -252,10 +261,7 @@ function saveScrollSnapshot(
   }
 
   cache.delete(itemId);
-  cache.set(itemId, {
-    chapterIndex,
-    ratio: clampedRatio,
-  });
+  cache.set(itemId, { chapterIndex, ratio: clampedRatio });
 
   while (cache.size > MAX_SCROLL_SNAPSHOTS) {
     const oldestKey = cache.keys().next().value;
@@ -278,20 +284,31 @@ function clampChapterIndex(index: number, totalChapters: number): number {
   return Math.min(totalChapters - 1, Math.max(0, Math.floor(index)));
 }
 
-const SEARCH_BLOCK_HIGHLIGHT_CLASSES = [
-  'ring-2',
-  'ring-accent-brand/45',
-  'bg-accent-brand/10',
-  'rounded-sm',
-];
-
-function applySearchBlockHighlight(el: HTMLElement | null, active: boolean): void {
+function applySearchBlockHighlight(
+  el: HTMLElement | null,
+  active: boolean,
+): void {
   if (!el) return;
   if (active) {
     el.classList.add(...SEARCH_BLOCK_HIGHLIGHT_CLASSES);
   } else {
     el.classList.remove(...SEARCH_BLOCK_HIGHLIGHT_CLASSES);
   }
+}
+
+function scrollRangeIntoContainer(
+  container: HTMLElement,
+  range: Range,
+): void {
+  const rect = range.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) return;
+  const containerRect = container.getBoundingClientRect();
+  const targetTop =
+    container.scrollTop + (rect.top - containerRect.top) - container.clientHeight * 0.3;
+  container.scrollTo({
+    top: Math.max(0, targetTop),
+    behavior: 'smooth',
+  });
 }
 
 export function EpubReaderView({
@@ -303,7 +320,6 @@ export function EpubReaderView({
   const detailQuery = useItemDetail(itemId);
   const highlightsQuery = useItemHighlights(itemId);
   const notesCountQuery = useItemNotesCount(itemId);
-  const saveReadingProgress = useSaveReadingProgress();
   const createHighlight = useCreateHighlight();
   const openBookExternally = useOpenBookExternally();
 
@@ -313,17 +329,14 @@ export function EpubReaderView({
       item.file_format === 'epub' &&
       isSafeStoredBookPath(item.file_path),
   );
-
-  const bytesState = useStoredFileBytes(
-    isReadableEpub && item ? item.file_path : null,
-  );
   const highlights = highlightsQuery.data ?? [];
   const bookNotesCount = notesCountQuery.data ?? 0;
 
   const [prefs, setPrefs] = useState<EpubReaderPrefs>(loadPrefs);
-  const [book, setBook] = useState<ParsedEpubBook | null>(null);
-  const [parsingBook, setParsingBook] = useState(false);
-  const [parseError, setParseError] = useState<string | null>(null);
+  const [manifest, setManifest] = useState<EpubBookManifest | null>(null);
+  const [loadingManifest, setLoadingManifest] = useState(false);
+  const [loadingChapter, setLoadingChapter] = useState(false);
+  const [bookError, setBookError] = useState<string | null>(null);
   const [chapterIndex, setChapterIndex] = useState<number>(() =>
     Math.max(
       0,
@@ -331,6 +344,8 @@ export function EpubReaderView({
         1,
     ),
   );
+  const [chapterContent, setChapterContent] =
+    useState<RenderedChapterCacheEntry | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
   const [sidePanelTab, setSidePanelTab] =
     useState<ReaderSidePanelTab | null>(null);
@@ -338,70 +353,50 @@ export function EpubReaderView({
     useState<ReaderHighlightDraft | null>(null);
   const [pendingNoteQuote, setPendingNoteQuote] =
     useState<ReaderNoteQuoteInsert | null>(null);
-  const [selectionPrompt, setSelectionPrompt] = useState<{
-    quote: string;
-    pageNumber: number;
-  } | null>(null);
+  const [selectionPrompt, setSelectionPrompt] =
+    useState<ReaderSelectionPromptState | null>(null);
   const [quickToast, setQuickToast] = useState<string | null>(null);
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
+    null,
+  );
   const [activeSearchQuery, setActiveSearchQuery] = useState(
     () => initialSearchQuery?.trim() ?? '',
   );
   const [searchMatchTotal, setSearchMatchTotal] = useState(0);
   const [searchMatchIndex, setSearchMatchIndex] = useState(0);
 
+  const chapterCacheRef = useRef<Map<number, RenderedChapterCacheEntry>>(
+    new Map(),
+  );
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const proseRef = useRef<HTMLElement | null>(null);
   const matchBlocksRef = useRef<HTMLElement[]>([]);
   const activeMatchBlockRef = useRef<HTMLElement | null>(null);
   const pendingAnchorRef = useRef<string | null>(null);
+  const pendingHighlightJumpRef = useRef<string | null>(null);
   const pendingInitialScrollRef = useRef<boolean>(true);
   const initialRestoreDoneRef = useRef<boolean>(false);
   const lastInitialPageRef = useRef<number | undefined>(initialPage);
-  const saveTimerRef = useRef<number | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const activeHighlightTimerRef = useRef<number | null>(null);
   const pendingScrollRef = useRef<{
     itemId: string;
     chapterIndex: number;
     ratio: number;
   } | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
-  const saveMutateRef = useRef(saveReadingProgress.mutate);
-  const persistedProgressRef = useRef<{
-    itemId: string;
-    page: number;
-    pageCount: number;
-  } | null>(
-    item && item.last_opened_at !== null && item.page_count > 0
-      ? {
-          itemId: item.id,
-          page: item.current_page,
-          pageCount: item.page_count,
-        }
-      : null,
-  );
-  const pendingProgressRef = useRef<SaveReadingProgressInput | null>(null);
 
-  useEffect(() => {
-    saveMutateRef.current = saveReadingProgress.mutate;
-  }, [saveReadingProgress.mutate]);
+  const totalChapters = manifest?.chapterCount ?? item?.page_count ?? 0;
+  const currentChapterNumber = chapterIndex + 1;
 
-  // Seed persistedProgressRef on item load so opening an already-started EPUB avoids
-  // a redundant reading-progress write.
-  useEffect(() => {
-    if (
-      item &&
-      item.last_opened_at !== null &&
-      item.page_count > 0 &&
-      (persistedProgressRef.current === null ||
-        persistedProgressRef.current.itemId !== item.id)
-    ) {
-      persistedProgressRef.current = {
-        itemId: item.id,
-        page: item.current_page,
-        pageCount: item.page_count,
-      };
-    }
-  }, [item]);
+  const { isSavingProgress, flushPendingProgress, toggleFinished } =
+    useReaderProgress({
+      item,
+      enabled: isReadableEpub,
+      ready: Boolean(manifest && initialRestoreDoneRef.current),
+      currentPage: currentChapterNumber,
+      pageCount: manifest?.chapterCount ?? 0,
+    });
 
   useEffect(() => {
     savePrefs(prefs);
@@ -424,71 +419,85 @@ export function EpubReaderView({
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      if (activeHighlightTimerRef.current !== null) {
+        window.clearTimeout(activeHighlightTimerRef.current);
+      }
       flushPendingScroll();
+      clearEpubCssHighlights();
     };
   }, [flushPendingScroll]);
 
-  // Parsear archivo EPUB de forma asíncrona y liberar blob URLs al desmontar o cambiar libro.
+  const chapterIndexByPath = useMemo(() => {
+    const map = new Map<string, number>();
+    if (manifest) {
+      for (const ch of manifest.chapters) {
+        const key = ch.zipPath.replace(/\\/g, '/').toLowerCase();
+        if (!map.has(key)) {
+          map.set(key, ch.index);
+        }
+      }
+    }
+    return map;
+  }, [manifest]);
+
+  // Load EPUB manifest from Rust (without transferring raw ZIP bytes over IPC).
   useEffect(() => {
-    const bytes = bytesState.bytes;
-    if (!bytes) {
-      setBook(null);
-      setParseError(null);
-      setParsingBook(false);
+    const filePath = item?.file_path;
+    if (!isReadableEpub || !filePath) {
+      setManifest(null);
+      setChapterContent(null);
+      setBookError(null);
+      setLoadingManifest(false);
       return;
     }
 
     let cancelled = false;
-    let parsedBook: ParsedEpubBook | null = null;
-    setParsingBook(true);
-    setParseError(null);
+    chapterCacheRef.current.clear();
+    initialRestoreDoneRef.current = false;
+    setLoadingManifest(true);
+    setBookError(null);
 
-    void parseEpubBookAsync(bytes)
-      .then((parsed) => {
-        if (cancelled) {
-          parsed.dispose();
-          return;
-        }
-        parsedBook = parsed;
-        setBook(parsed);
-        setParseError(null);
-        setParsingBook(false);
+    void epubOpenBook(filePath)
+      .then((loaded) => {
+        if (cancelled) return;
+        setManifest(loaded);
+        setLoadingManifest(false);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setBook(null);
-        setParseError(
+        setManifest(null);
+        setBookError(
           err instanceof Error
             ? err.message
             : 'No se pudo abrir el archivo EPUB.',
         );
-        setParsingBook(false);
+        setLoadingManifest(false);
       });
 
     return () => {
       cancelled = true;
-      parsedBook?.dispose();
     };
-  }, [bytesState.bytes]);
+  }, [isReadableEpub, item?.file_path]);
 
-  // Restaurar capítulo inicial una vez que el EPUB y el registro del libro están cargados.
+  // Restore initial chapter once manifest + library record arrive.
   useEffect(() => {
-    if (!book || !item || initialRestoreDoneRef.current) return;
-
+    if (!manifest || !item || initialRestoreDoneRef.current) return;
     const targetPage =
       initialPage ?? (item.current_page > 0 ? item.current_page : 1);
-    const clampedIndex = clampChapterIndex(targetPage - 1, book.chapters.length);
+    const clampedIndex = clampChapterIndex(
+      targetPage - 1,
+      manifest.chapterCount,
+    );
     setChapterIndex(clampedIndex);
     lastInitialPageRef.current = initialPage;
     initialRestoreDoneRef.current = true;
     pendingInitialScrollRef.current = initialPage === undefined;
-  }, [book, item, initialPage]);
+  }, [manifest, item, initialPage]);
 
-  // Permitir saltar a un capítulo si `initialPage` cambia con el lector abierto.
   useEffect(() => {
     if (
       !initialRestoreDoneRef.current ||
-      !book ||
+      !manifest ||
       initialPage === undefined ||
       initialPage === lastInitialPageRef.current
     ) {
@@ -502,22 +511,122 @@ export function EpubReaderView({
       scrollTimerRef.current = null;
     }
     pendingScrollRef.current = null;
-    setChapterIndex(clampChapterIndex(initialPage - 1, book.chapters.length));
-  }, [book, initialPage]);
+    setChapterIndex(clampChapterIndex(initialPage - 1, manifest.chapterCount));
+  }, [manifest, initialPage]);
 
-  const chapterContent = useMemo(
-    () => (book ? book.renderChapterHtml(chapterIndex) : null),
-    [book, chapterIndex],
+  const fetchAndSanitizeChapter = useCallback(
+    async (
+      filePath: string,
+      targetIndex: number,
+    ): Promise<RenderedChapterCacheEntry> => {
+      const cached = chapterCacheRef.current.get(targetIndex);
+      if (cached) {
+        chapterCacheRef.current.delete(targetIndex);
+        chapterCacheRef.current.set(targetIndex, cached);
+        return cached;
+      }
+
+      const payload = await epubGetChapter(filePath, targetIndex);
+      const doc = parseChapterDocument(payload.rawMarkup);
+      const html = sanitizeChapterMarkupToHtml(doc, payload.zipPath, (imgZip) =>
+        buildEpubAssetUrl(filePath, imgZip),
+      );
+      const rendered = { title: payload.title, html };
+      chapterCacheRef.current.set(targetIndex, rendered);
+      while (chapterCacheRef.current.size > MAX_CHAPTER_CACHE_ENTRIES) {
+        const oldest = chapterCacheRef.current.keys().next().value;
+        if (oldest === undefined) break;
+        chapterCacheRef.current.delete(oldest);
+      }
+      return rendered;
+    },
+    [],
   );
+
+  // Stream only the active chapter (+ background prefetch of the next chapter).
+  useEffect(() => {
+    const filePath = item?.file_path;
+    if (!manifest || !filePath || !initialRestoreDoneRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    const cached = chapterCacheRef.current.get(chapterIndex);
+    if (cached) {
+      setChapterContent(cached);
+      setLoadingChapter(false);
+    } else {
+      setLoadingChapter(true);
+    }
+
+    void fetchAndSanitizeChapter(filePath, chapterIndex)
+      .then((rendered) => {
+        if (cancelled) return;
+        setChapterContent(rendered);
+        setBookError(null);
+        setLoadingChapter(false);
+
+        const nextIdx = chapterIndex + 1;
+        if (
+          nextIdx < manifest.chapterCount &&
+          !chapterCacheRef.current.has(nextIdx)
+        ) {
+          void fetchAndSanitizeChapter(filePath, nextIdx).catch(() => {});
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setBookError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo leer el capítulo solicitado.',
+        );
+        setLoadingChapter(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chapterIndex, fetchAndSanitizeChapter, item?.file_path, manifest]);
 
   useEffect(() => {
     setActiveSearchQuery(initialSearchQuery?.trim() ?? '');
   }, [initialSearchQuery]);
 
-  // Restaurar scroll o ancla tras renderizar el capítulo.
+  const flashHighlight = useCallback((highlightId: string) => {
+    setActiveHighlightId(highlightId);
+    if (activeHighlightTimerRef.current !== null) {
+      window.clearTimeout(activeHighlightTimerRef.current);
+    }
+    activeHighlightTimerRef.current = window.setTimeout(() => {
+      setActiveHighlightId(null);
+      activeHighlightTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  // Paint persisted CSS highlights + restore scroll/anchor/search/highlight jump.
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
-    if (!container || !chapterContent) return;
+    const proseEl = proseRef.current;
+    if (!container || !proseEl || !chapterContent) return;
+
+    const rangeMap = paintEpubHighlights(
+      proseEl,
+      currentChapterNumber,
+      highlights,
+      activeHighlightId,
+    );
+
+    const jumpHlId = pendingHighlightJumpRef.current;
+    if (jumpHlId) {
+      pendingHighlightJumpRef.current = null;
+      pendingInitialScrollRef.current = false;
+      const targetRange = rangeMap.get(jumpHlId);
+      if (targetRange) {
+        scrollRangeIntoContainer(container, targetRange);
+        return;
+      }
+    }
 
     applySearchBlockHighlight(activeMatchBlockRef.current, false);
     activeMatchBlockRef.current = null;
@@ -533,9 +642,7 @@ export function EpubReaderView({
         typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
           ? CSS.escape(anchorId)
           : anchorId.replace(/"/g, '\\"');
-      const targetEl = proseRef.current?.querySelector(
-        `[data-epub-id="${escaped}"]`,
-      );
+      const targetEl = proseEl.querySelector(`[data-epub-id="${escaped}"]`);
       if (targetEl instanceof HTMLElement) {
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
@@ -558,12 +665,9 @@ export function EpubReaderView({
     const tokens = activeSearchQuery
       ? extractSearchTokens(activeSearchQuery)
       : [];
-    if (tokens.length > 0 && proseRef.current) {
+    if (tokens.length > 0) {
       const candidateBlocks = new Set<HTMLElement>();
-      const walker = document.createTreeWalker(
-        proseRef.current,
-        NodeFilter.SHOW_TEXT,
-      );
+      const walker = document.createTreeWalker(proseEl, NodeFilter.SHOW_TEXT);
       while (true) {
         const node = walker.nextNode();
         if (node === null) break;
@@ -608,7 +712,15 @@ export function EpubReaderView({
     }
 
     container.scrollTop = 0;
-  }, [chapterContent, chapterIndex, itemId, activeSearchQuery]);
+  }, [
+    chapterContent,
+    chapterIndex,
+    currentChapterNumber,
+    highlights,
+    activeHighlightId,
+    itemId,
+    activeSearchQuery,
+  ]);
 
   const jumpToSearchMatch = useCallback((delta: number) => {
     const blocks = matchBlocksRef.current;
@@ -633,155 +745,73 @@ export function EpubReaderView({
     setActiveSearchQuery('');
   }, []);
 
-  const totalChapters = book?.chapters.length ?? item?.page_count ?? 0;
-  const currentChapterNumber = chapterIndex + 1;
-
-  // Guardar progreso de lectura en SQLite con debounce y flush al salir.
-  useEffect(() => {
-    if (!item || !isReadableEpub || !book || !initialRestoreDoneRef.current) {
-      return;
-    }
-    const pageCount = book.chapters.length;
-    if (pageCount <= 0) return;
-
-    if (
-      item.last_opened_at !== null &&
-      item.page_count > 0 &&
-      (persistedProgressRef.current === null ||
-        persistedProgressRef.current.itemId !== item.id)
-    ) {
-      persistedProgressRef.current = {
-        itemId: item.id,
-        page: item.current_page,
-        pageCount: item.page_count,
-      };
-    }
-
-    const needsImmediateSync =
-      item.last_opened_at === null ||
-      item.page_count !== pageCount ||
-      item.status === 'inbox' ||
-      item.status === 'to_read';
-
-    const payload: SaveReadingProgressInput = {
-      itemId: item.id,
-      currentPage: currentChapterNumber,
-      pageCount,
-    };
-
-    const persisted = persistedProgressRef.current;
-    const alreadySaved =
-      persisted !== null &&
-      persisted.itemId === item.id &&
-      persisted.page === currentChapterNumber &&
-      persisted.pageCount === pageCount &&
-      !needsImmediateSync;
-
-    if (alreadySaved) {
-      pendingProgressRef.current = null;
-      return;
-    }
-
-    pendingProgressRef.current = payload;
-
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-
-    const flushNow = () => {
-      const pending = pendingProgressRef.current;
-      if (!pending) return;
-      saveMutateRef.current(pending);
-      persistedProgressRef.current = {
-        itemId: pending.itemId,
-        page: pending.currentPage,
-        pageCount: pending.pageCount ?? pageCount,
-      };
-      pendingProgressRef.current = null;
-    };
-
-    if (needsImmediateSync) {
-      flushNow();
-      return;
-    }
-
-    saveTimerRef.current = window.setTimeout(() => {
-      saveTimerRef.current = null;
-      flushNow();
-    }, PROGRESS_DEBOUNCE_MS);
-
-    return () => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-    };
-  }, [item, isReadableEpub, book, currentChapterNumber]);
-
-  // Flush final al desmontar.
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      const pending = pendingProgressRef.current;
-      if (pending) {
-        saveMutateRef.current(pending);
-        pendingProgressRef.current = null;
-      }
-    };
-  }, []);
-
   const handleClose = useCallback(() => {
     flushPendingScroll();
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    const pending = pendingProgressRef.current;
-    if (pending) {
-      saveMutateRef.current(pending);
-      pendingProgressRef.current = null;
-    }
+    flushPendingProgress();
     onClose();
-  }, [flushPendingScroll, onClose]);
+  }, [flushPendingProgress, flushPendingScroll, onClose]);
 
   const navigateToChapter = useCallback(
     (nextIndex: number, anchorId: string | null = null) => {
-      if (!book) return;
+      if (!manifest) return;
       if (scrollTimerRef.current !== null) {
         window.clearTimeout(scrollTimerRef.current);
         scrollTimerRef.current = null;
       }
       pendingScrollRef.current = null;
-      const clamped = clampChapterIndex(nextIndex, book.chapters.length);
+      const clamped = clampChapterIndex(nextIndex, manifest.chapterCount);
       pendingAnchorRef.current = anchorId;
       pendingInitialScrollRef.current = false;
       setSelectionPrompt(null);
       window.getSelection()?.removeAllRanges();
       setChapterIndex(clamped);
     },
-    [book],
+    [manifest],
   );
 
-  const handleJumpFromHighlight = useCallback(
-    (pageNumber: number) => {
-      navigateToChapter(pageNumber - 1);
+  const handleJumpToHighlight = useCallback(
+    (entry: Highlight) => {
+      const parsed = parseEpubHighlightAnchor(entry.location_cfi);
+      const targetChapter = parsed?.chapter ?? entry.page_number ?? currentChapterNumber;
+      const targetIndex = clampChapterIndex(
+        targetChapter - 1,
+        Math.max(1, totalChapters),
+      );
+      flashHighlight(entry.id);
+
+      if (targetIndex === chapterIndex && proseRef.current && scrollContainerRef.current) {
+        const rangeMap = paintEpubHighlights(
+          proseRef.current,
+          currentChapterNumber,
+          highlights,
+          entry.id,
+        );
+        const range = rangeMap.get(entry.id);
+        if (range) {
+          scrollRangeIntoContainer(scrollContainerRef.current, range);
+        }
+        return;
+      }
+
+      pendingHighlightJumpRef.current = entry.id;
+      navigateToChapter(targetIndex);
     },
-    [navigateToChapter],
+    [
+      chapterIndex,
+      currentChapterNumber,
+      flashHighlight,
+      highlights,
+      navigateToChapter,
+      totalChapters,
+    ],
   );
 
-  const handleConsumeQuoteInsert = useCallback(() => {
-    setPendingNoteQuote(null);
+  const handleDismissSelection = useCallback(() => {
+    window.getSelection()?.removeAllRanges();
+    setSelectionPrompt(null);
   }, []);
 
-  const handleCloseSidePanel = useCallback(() => {
-    setSidePanelTab(null);
-  }, []);
-
-  // Atajos del lector EPUB.
+  // Keyboard shortcuts.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (useNavigationStore.getState().commandPaletteOpen) return;
@@ -791,8 +821,7 @@ export function EpubReaderView({
 
       if (event.key === 'Escape') {
         if (selectionPrompt) {
-          window.getSelection()?.removeAllRanges();
-          setSelectionPrompt(null);
+          handleDismissSelection();
           return;
         }
         event.preventDefault();
@@ -809,13 +838,11 @@ export function EpubReaderView({
         );
         return;
       }
-
       if (event.key.toLowerCase() === 'n') {
         event.preventDefault();
         setSidePanelTab((prev) => (prev === 'notes' ? null : 'notes'));
         return;
       }
-
       if (event.key.toLowerCase() === 't') {
         event.preventDefault();
         setTocOpen((prev) => !prev);
@@ -843,12 +870,13 @@ export function EpubReaderView({
   }, [
     chapterIndex,
     handleClose,
+    handleDismissSelection,
     navigateToChapter,
     selectionPrompt,
     totalChapters,
   ]);
 
-  function showToastMessage(message: string) {
+  const showToastMessage = useCallback((message: string) => {
     setQuickToast(message);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -857,11 +885,11 @@ export function EpubReaderView({
       setQuickToast(null);
       toastTimerRef.current = null;
     }, 2400);
-  }
+  }, []);
 
   function handleProseMouseUp() {
     const selection = window.getSelection();
-    if (!selection || selection.isCollapsed) {
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
       setSelectionPrompt(null);
       return;
     }
@@ -876,11 +904,21 @@ export function EpubReaderView({
     }
 
     const normalized = selection.toString().replace(/\s+/g, ' ').trim();
-    setSelectionPrompt(
-      normalized.length >= 3
-        ? { quote: normalized, pageNumber: currentChapterNumber }
-        : null,
-    );
+    if (normalized.length < 3) {
+      setSelectionPrompt(null);
+      return;
+    }
+
+    const range = selection.getRangeAt(0);
+    const locationCfi =
+      captureEpubSelectionAnchor(proseEl, range, currentChapterNumber) ??
+      `chapter:${currentChapterNumber}`;
+
+    setSelectionPrompt({
+      quote: normalized,
+      pageNumber: currentChapterNumber,
+      locationCfi,
+    });
   }
 
   function handleProseClick(event: ReactMouseEvent<HTMLElement>) {
@@ -889,7 +927,6 @@ export function EpubReaderView({
     const anchor = target.closest('a');
     if (!anchor) return;
 
-    // Unconditionally prevent native WebView navigation for all links inside untrusted EPUB prose.
     event.preventDefault();
 
     if (anchor.dataset.epubExternal === 'true') {
@@ -901,9 +938,11 @@ export function EpubReaderView({
     }
 
     const targetPath = anchor.dataset.epubPath;
-    if (targetPath && book) {
-      const targetIndex = book.resolveChapterByPath(targetPath);
-      if (targetIndex >= 0) {
+    if (targetPath) {
+      const targetIndex = chapterIndexByPath.get(
+        targetPath.replace(/\\/g, '/').toLowerCase(),
+      );
+      if (targetIndex !== undefined) {
         navigateToChapter(targetIndex, anchor.dataset.epubHash ?? null);
       }
     }
@@ -911,7 +950,7 @@ export function EpubReaderView({
 
   function handleReaderScroll() {
     const container = scrollContainerRef.current;
-    if (!container || !book) return;
+    if (!container || !manifest) return;
     const maxScroll = container.scrollHeight - container.clientHeight;
     const ratio = maxScroll > 0 ? container.scrollTop / maxScroll : 0;
 
@@ -930,62 +969,64 @@ export function EpubReaderView({
     }, 250);
   }
 
-  async function handleQuickHighlight(
-    quote: string,
-    pageNumber: number,
-    color: HighlightColor,
-  ) {
-    if (!item) return;
-    setSelectionPrompt(null);
-    window.getSelection()?.removeAllRanges();
+  const handleQuickHighlight = useCallback(
+    async (prompt: ReaderSelectionPromptState, color: HighlightColor) => {
+      if (!item) return;
+      setSelectionPrompt(null);
+      window.getSelection()?.removeAllRanges();
 
-    try {
-      await createHighlight.mutateAsync({
-        item_id: item.id,
-        quote_text: quote,
+      try {
+        await createHighlight.mutateAsync({
+          item_id: item.id,
+          quote_text: prompt.quote,
+          color,
+          page_number: prompt.pageNumber,
+          location_cfi: prompt.locationCfi ?? `chapter:${prompt.pageNumber}`,
+        });
+        showToastMessage('Subrayado guardado en Highlights');
+      } catch (err) {
+        showToastMessage(
+          err instanceof Error ? err.message : 'No se pudo guardar el subrayado.',
+        );
+      }
+    },
+    [createHighlight, item, showToastMessage],
+  );
+
+  const handleHighlightWithNote = useCallback(
+    (prompt: ReaderSelectionPromptState, color: HighlightColor) => {
+      setSelectionPrompt(null);
+      window.getSelection()?.removeAllRanges();
+      setComposerDraft({
+        id: createHighlightDraftId(),
+        quote_text: prompt.quote,
         color,
-        page_number: pageNumber,
-        location_cfi: `chapter:${pageNumber}`,
+        page_number: prompt.pageNumber,
+        location_cfi: prompt.locationCfi ?? `chapter:${prompt.pageNumber}`,
       });
-      showToastMessage('Subrayado guardado en Highlights');
-    } catch (err) {
-      showToastMessage(
-        err instanceof Error ? err.message : 'No se pudo guardar el subrayado.',
-      );
-    }
-  }
+      setSidePanelTab('highlights');
+    },
+    [],
+  );
 
-  function handleHighlightWithNote(
-    quote: string,
-    pageNumber: number,
-    color: HighlightColor,
-  ) {
-    setSelectionPrompt(null);
-    window.getSelection()?.removeAllRanges();
-    setComposerDraft({
-      id: createHighlightDraftId(),
-      quote_text: quote,
-      color,
-      page_number: pageNumber,
-    });
-    setSidePanelTab('highlights');
-  }
-
-  function handleSendSelectionToNote(quote: string, pageNumber: number) {
-    setSelectionPrompt(null);
-    window.getSelection()?.removeAllRanges();
-    setPendingNoteQuote({
-      id: Date.now(),
-      quote,
-      pageNumber,
-    });
-    setSidePanelTab('notes');
-  }
+  const handleSendSelectionToNote = useCallback(
+    (prompt: ReaderSelectionPromptState) => {
+      setSelectionPrompt(null);
+      window.getSelection()?.removeAllRanges();
+      setPendingNoteQuote({
+        id: Date.now(),
+        quote: prompt.quote,
+        pageNumber: prompt.pageNumber,
+      });
+      setSidePanelTab('notes');
+    },
+    [],
+  );
 
   if (detailQuery.isLoading) {
     return (
       <div className="flex h-screen w-screen flex-col bg-background">
-        <div className="flex h-12 items-center justify-between border-b border-border bg-sidebar px-4">
+        <div className="flex h-11 items-center justify-between border-b border-border bg-sidebar px-4">
           <Skeleton className="h-6 w-36" />
           <Skeleton className="h-6 w-48" />
           <Skeleton className="h-6 w-28" />
@@ -1000,20 +1041,16 @@ export function EpubReaderView({
   if (!item || !isReadableEpub) {
     return (
       <div className="flex h-screen w-screen flex-col bg-background">
-        <header className="flex h-12 items-center border-b border-border bg-sidebar px-4">
-          <Button type="button" variant="ghost" size="sm" onClick={handleClose}>
-            <ArrowLeft className="size-4" />
+        <header className="flex h-11 items-center border-b border-border bg-sidebar px-4">
+          <Button type="button" variant="ghost" size="xs" onClick={handleClose}>
+            <ArrowLeft className="size-3.5" />
             Volver a la biblioteca
           </Button>
         </header>
         <div className="flex flex-1 items-center justify-center p-6">
           <EmptyState
             icon={<BookOpen className="size-5" />}
-            title={
-              !item
-                ? 'No se encontró el recurso'
-                : 'Elemento sin archivo EPUB local'
-            }
+            title={!item ? 'No se encontró el recurso' : 'Elemento sin archivo EPUB local'}
             description={
               !item
                 ? 'Es posible que el elemento haya sido eliminado de tu biblioteca.'
@@ -1031,633 +1068,371 @@ export function EpubReaderView({
     );
   }
 
-  const progressPercent =
-    totalChapters > 0
-      ? Math.min(100, Math.round((currentChapterNumber / totalChapters) * 100))
-      : 0;
-  const isFinished = item.status === 'finished';
+  const headerControls = (
+    <div className="flex items-center gap-1.5">
+      <Button
+        type="button"
+        variant={tocOpen ? 'secondary' : 'outline'}
+        size="xs"
+        aria-pressed={tocOpen}
+        title="Índice de capítulos (T)"
+        onClick={() => setTocOpen((prev) => !prev)}
+        className="gap-1.5"
+      >
+        <List className="size-3.5" />
+        <span className="hidden sm:inline">Índice</span>
+      </Button>
 
-  return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-sidebar px-3.5">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="xs"
-            onClick={handleClose}
-            className="shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-3.5" />
-            <span>Biblioteca</span>
-          </Button>
-
-          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
-
-          <div className="flex min-w-0 items-baseline gap-2">
-            <p className="truncate font-sans text-xs font-medium tracking-tight text-foreground">
-              {item.title}
-            </p>
-            {item.author ? (
-              <p className="hidden truncate font-serif text-[11px] italic text-muted-foreground md:block">
-                — {item.author}
-              </p>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          {totalChapters > 0 ? (
-            <div
-              title={`Capítulo ${currentChapterNumber} de ${totalChapters} (${progressPercent}%)`}
-              className="hidden items-center gap-2 md:flex"
-            >
-              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                cap. {currentChapterNumber} / {totalChapters}
-              </span>
-              <div className="h-1.5 w-16 overflow-hidden rounded-full bg-secondary">
-                <div
-                  className="h-full rounded-full bg-accent-brand transition-[width] duration-200"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-              <span className="w-8 font-mono text-[11px] tabular-nums text-muted-foreground">
-                {progressPercent}%
-              </span>
-            </div>
-          ) : null}
-
-          <Button
-            type="button"
-            variant={tocOpen ? 'secondary' : 'outline'}
-            size="xs"
-            aria-pressed={tocOpen}
-            title="Índice de capítulos (T)"
-            onClick={() => setTocOpen((prev) => !prev)}
+            title="Ajustes de tipografía"
             className="gap-1.5"
           >
-            <List className="size-3.5" />
-            <span className="hidden sm:inline">Índice</span>
+            <Type className="size-3.5" />
+            <span className="hidden lg:inline">Tipografía</span>
           </Button>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                title="Ajustes de tipografía"
-                className="gap-1.5"
-              >
-                <Type className="size-3.5" />
-                <span className="hidden lg:inline">Tipografía</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60">
-              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                Tamaño de texto
-              </DropdownMenuLabel>
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="flex items-center justify-between px-2 py-1.5"
-              >
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  aria-label="Reducir tamaño de texto"
-                  disabled={prefs.fontSize <= 14}
-                  onClick={() =>
-                    setPrefs((p) => ({
-                      ...p,
-                      fontSize: Math.max(14, p.fontSize - 1),
-                    }))
-                  }
-                >
-                  <Minus className="size-3" />
-                </Button>
-                <span className="font-mono text-xs tabular-nums text-foreground">
-                  {prefs.fontSize} px
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  aria-label="Aumentar tamaño de texto"
-                  disabled={prefs.fontSize >= 24}
-                  onClick={() =>
-                    setPrefs((p) => ({
-                      ...p,
-                      fontSize: Math.min(24, p.fontSize + 1),
-                    }))
-                  }
-                >
-                  <Plus className="size-3" />
-                </Button>
-              </div>
-
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                Fuente
-              </DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={prefs.fontFamily}
-                onValueChange={(value) =>
-                  setPrefs((p) => ({
-                    ...p,
-                    fontFamily: value as EpubFontFamily,
-                  }))
-                }
-              >
-                <DropdownMenuRadioItem value="serif" className="text-xs">
-                  Editorial (Newsreader)
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="sans" className="text-xs">
-                  Moderna (Geist Sans)
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                Ancho de columna
-              </DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={prefs.maxWidth}
-                onValueChange={(value) =>
-                  setPrefs((p) => ({
-                    ...p,
-                    maxWidth: value as EpubMaxWidth,
-                  }))
-                }
-              >
-                <DropdownMenuRadioItem value="narrow" className="text-xs">
-                  Estrecho (600px)
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="medium" className="text-xs">
-                  Medio (720px)
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="wide" className="text-xs">
-                  Ancho (860px)
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                Fondo de lectura
-              </DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={prefs.surface}
-                onValueChange={(value) =>
-                  setPrefs((p) => ({
-                    ...p,
-                    surface: value as EpubSurface,
-                  }))
-                }
-              >
-                {(['auto', 'paper', 'sepia', 'dark'] as const).map((mode) => (
-                  <DropdownMenuRadioItem
-                    key={mode}
-                    value={mode}
-                    className="text-xs"
-                  >
-                    {SURFACE_LABELS[mode]}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <Button
-            type="button"
-            variant={isFinished ? 'secondary' : 'outline'}
-            size="xs"
-            disabled={saveReadingProgress.isPending || totalChapters === 0}
-            onClick={() => {
-              if (saveTimerRef.current !== null) {
-                window.clearTimeout(saveTimerRef.current);
-                saveTimerRef.current = null;
-              }
-              pendingProgressRef.current = null;
-              persistedProgressRef.current = {
-                itemId: item.id,
-                page: currentChapterNumber,
-                pageCount: totalChapters,
-              };
-              saveReadingProgress.mutate({
-                itemId: item.id,
-                currentPage: currentChapterNumber,
-                pageCount: totalChapters,
-                markFinished: !isFinished,
-              });
-            }}
-            className={cn(
-              isFinished
-                ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
-                : '',
-            )}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+            Tamaño de texto
+          </DropdownMenuLabel>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center justify-between px-2 py-1.5"
           >
-            <CheckCircle2 className="size-3.5" />
-            <span className="hidden lg:inline">
-              {isFinished ? 'Terminado' : 'Marcar terminado'}
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-xs"
+              aria-label="Reducir tamaño de texto"
+              disabled={prefs.fontSize <= 14}
+              onClick={() =>
+                setPrefs((p) => ({
+                  ...p,
+                  fontSize: Math.max(14, p.fontSize - 1),
+                }))
+              }
+            >
+              <Minus className="size-3" />
+            </Button>
+            <span className="font-mono text-xs tabular-nums text-foreground">
+              {prefs.fontSize} px
             </span>
-          </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-xs"
+              aria-label="Aumentar tamaño de texto"
+              disabled={prefs.fontSize >= 24}
+              onClick={() =>
+                setPrefs((p) => ({
+                  ...p,
+                  fontSize: Math.min(24, p.fontSize + 1),
+                }))
+              }
+            >
+              <Plus className="size-3" />
+            </Button>
+          </div>
 
-          <PomodoroWidget variant="reader" />
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+            Fuente
+          </DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={prefs.fontFamily}
+            onValueChange={(value) =>
+              setPrefs((p) => ({ ...p, fontFamily: value as EpubFontFamily }))
+            }
+          >
+            <DropdownMenuRadioItem value="serif" className="text-xs">
+              Editorial (Newsreader)
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="sans" className="text-xs">
+              Moderna (Geist Sans)
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
 
-          <ThemeMenu variant="ghost" size="icon-xs" />
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+            Ancho de columna
+          </DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={prefs.maxWidth}
+            onValueChange={(value) =>
+              setPrefs((p) => ({ ...p, maxWidth: value as EpubMaxWidth }))
+            }
+          >
+            <DropdownMenuRadioItem value="narrow" className="text-xs">
+              Estrecho (600px)
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="medium" className="text-xs">
+              Medio (720px)
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="wide" className="text-xs">
+              Ancho (860px)
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
 
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+            Fondo de lectura
+          </DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={prefs.surface}
+            onValueChange={(value) =>
+              setPrefs((p) => ({ ...p, surface: value as EpubSurface }))
+            }
+          >
+            {(['auto', 'paper', 'sepia', 'dark'] as const).map((mode) => (
+              <DropdownMenuRadioItem key={mode} value={mode} className="text-xs">
+                {SURFACE_LABELS[mode]}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+
+  const leftDrawer =
+    tocOpen && manifest ? (
+      <aside
+        aria-label="Índice de capítulos"
+        className="flex h-full w-72 shrink-0 flex-col border-r border-border bg-sidebar"
+      >
+        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          <span className="text-xs font-semibold tracking-tight text-foreground">
+            Índice ({manifest.chapterCount} caps.)
+          </span>
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label="Abrir EPUB en aplicación externa"
-            title="Abrir en aplicación externa"
-            onClick={() => void openBookExternally.mutateAsync(item)}
+            aria-label="Cerrar índice"
+            onClick={() => setTocOpen(false)}
           >
-            <ExternalLink className="size-3.5" />
-          </Button>
-
-          <Button
-            type="button"
-            variant={sidePanelTab === 'notes' ? 'secondary' : 'outline'}
-            size="xs"
-            aria-pressed={sidePanelTab === 'notes'}
-            title="Notas del libro (N)"
-            onClick={() =>
-              setSidePanelTab((prev) => (prev === 'notes' ? null : 'notes'))
-            }
-            className="gap-1.5"
-          >
-            <NotebookPen className="size-3.5 text-accent-brand" />
-            <span className="hidden sm:inline">Notas</span>
-            <Badge
-              variant="secondary"
-              className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
-            >
-              {bookNotesCount}
-            </Badge>
-          </Button>
-
-          <Button
-            type="button"
-            variant={sidePanelTab === 'highlights' ? 'secondary' : 'outline'}
-            size="xs"
-            aria-pressed={sidePanelTab === 'highlights'}
-            title="Subrayados (H)"
-            onClick={() =>
-              setSidePanelTab((prev) =>
-                prev === 'highlights' ? null : 'highlights',
-              )
-            }
-            className="gap-1.5"
-          >
-            <Highlighter className="size-3.5 text-accent-brand" />
-            <span className="hidden sm:inline">Subrayados</span>
-            <Badge
-              variant="secondary"
-              className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
-            >
-              {highlights.length}
-            </Badge>
+            <X className="size-3.5" />
           </Button>
         </div>
-      </header>
-
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {tocOpen && book ? (
-          <aside
-            aria-label="Índice de capítulos"
-            className="flex h-full w-72 shrink-0 flex-col border-r border-border bg-sidebar"
-          >
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
-              <span className="text-xs font-semibold tracking-tight text-foreground">
-                Índice ({book.chapters.length} caps.)
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Cerrar índice"
-                onClick={() => setTocOpen(false)}
-              >
-                <X className="size-3.5" />
-              </Button>
-            </div>
-            <ScrollArea className="min-h-0 flex-1">
-              <ul className="space-y-0.5 p-2">
-                {book.toc.map((entry) => {
-                  const isActive = entry.chapterIndex === chapterIndex;
-                  return (
-                    <li key={entry.id}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          navigateToChapter(entry.chapterIndex, entry.anchorId)
-                        }
-                        style={{
-                          paddingLeft: `${10 + Math.min(3, entry.depth) * 14}px`,
-                        }}
-                        className={cn(
-                          'w-full truncate rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                          isActive
-                            ? 'bg-sidebar-accent font-medium text-accent-brand'
-                            : 'text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
-                        )}
-                      >
-                        {entry.label}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </ScrollArea>
-          </aside>
-        ) : null}
-
-        {bytesState.loading || parsingBook ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-4 bg-background p-8">
-            <Skeleton className="h-[72vh] w-[680px] max-w-full rounded-md" />
-            <p className="font-mono text-xs text-muted-foreground">
-              Cargando EPUB local...
-            </p>
-          </div>
-        ) : bytesState.error || parseError ? (
-          <div className="flex flex-1 items-center justify-center bg-background p-6">
-            <EmptyState
-              icon={<BookOpen className="size-5" />}
-              title="No se pudo leer el archivo EPUB"
-              description={
-                bytesState.error ??
-                parseError ??
-                'Error inesperado al abrir el archivo EPUB.'
-              }
-              actions={
-                <>
-                  <Button type="button" size="sm" onClick={handleClose}>
-                    Volver
-                  </Button>
-                  <Button
+        <ScrollArea className="min-h-0 flex-1">
+          <ul className="space-y-0.5 p-2">
+            {manifest.toc.map((entry) => {
+              const isActive = entry.chapterIndex === chapterIndex;
+              return (
+                <li key={entry.id}>
+                  <button
                     type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void openBookExternally.mutateAsync(item)}
+                    onClick={() =>
+                      navigateToChapter(entry.chapterIndex, entry.anchorId)
+                    }
+                    style={{
+                      paddingLeft: `${10 + Math.min(3, entry.depth) * 14}px`,
+                    }}
+                    className={cn(
+                      'w-full truncate rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      isActive
+                        ? 'bg-sidebar-accent font-medium text-accent-brand'
+                        : 'text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
+                    )}
                   >
-                    <ExternalLink className="size-4" />
-                    Abrir externo
-                  </Button>
-                </>
-              }
-            />
-          </div>
-        ) : book && chapterContent ? (
-          <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-            {activeSearchQuery ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="absolute top-3 right-4 z-30 flex items-center gap-1.5 rounded-full border border-border bg-popover/95 px-3 py-1 text-xs text-foreground shadow-lg backdrop-blur-md"
-              >
-                <TextSearch className="size-3.5 shrink-0 text-accent-brand" />
-                <span className="max-w-[180px] truncate font-medium">
-                  «{activeSearchQuery}»
-                </span>
-                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                  {searchMatchTotal > 0
-                    ? `${searchMatchIndex + 1}/${searchMatchTotal}`
-                    : 'cap. actual'}
-                </span>
-                {searchMatchTotal > 1 ? (
-                  <>
-                    <button
-                      type="button"
-                      aria-label="Coincidencia anterior"
-                      onClick={() => jumpToSearchMatch(-1)}
-                      className="rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                    >
-                      <ChevronUp className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Siguiente coincidencia"
-                      onClick={() => jumpToSearchMatch(1)}
-                      className="rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                    >
-                      <ChevronDown className="size-3.5" />
-                    </button>
-                  </>
-                ) : null}
-                <button
-                  type="button"
-                  aria-label="Cerrar indicador de búsqueda"
-                  onClick={clearSearchMatchBanner}
-                  className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </button>
-              </div>
-            ) : null}
+                    {entry.label}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </ScrollArea>
+      </aside>
+    ) : null;
 
+  return (
+    <ReaderShell
+      item={item}
+      unitLabel="cap."
+      currentPage={currentChapterNumber}
+      totalPages={totalChapters}
+      headerControls={headerControls}
+      leftDrawer={leftDrawer}
+      sidePanelTab={sidePanelTab}
+      onSidePanelTabChange={setSidePanelTab}
+      highlights={highlights}
+      notesCount={bookNotesCount}
+      draft={composerDraft}
+      onDraftChange={setComposerDraft}
+      onJumpToPage={(pageNumber) => navigateToChapter(pageNumber - 1)}
+      onJumpToHighlight={handleJumpToHighlight}
+      pendingNoteQuote={pendingNoteQuote}
+      onConsumeQuoteInsert={() => setPendingNoteQuote(null)}
+      selectionPrompt={selectionPrompt}
+      onQuickHighlight={handleQuickHighlight}
+      onHighlightWithNote={handleHighlightWithNote}
+      onSendSelectionToNote={handleSendSelectionToNote}
+      onDismissSelection={handleDismissSelection}
+      quickToast={quickToast}
+      onDismissQuickToastToPanel={() => {
+        setSidePanelTab('highlights');
+        setQuickToast(null);
+      }}
+      isSavingProgress={isSavingProgress}
+      onToggleFinished={toggleFinished}
+      onOpenExternal={() => void openBookExternally.mutateAsync(item)}
+      externalActionLabel="Abrir EPUB en aplicación externa"
+      onClose={handleClose}
+    >
+      {loadingManifest || (loadingChapter && !chapterContent) ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 bg-background p-8">
+          <Skeleton className="h-[72vh] w-[680px] max-w-full rounded-md" />
+          <p className="font-mono text-xs text-muted-foreground">
+            Cargando EPUB local...
+          </p>
+        </div>
+      ) : bookError ? (
+        <div className="flex flex-1 items-center justify-center bg-background p-6">
+          <EmptyState
+            icon={<BookOpen className="size-5" />}
+            title="No se pudo leer el archivo EPUB"
+            description={bookError}
+            actions={
+              <>
+                <Button type="button" size="sm" onClick={handleClose}>
+                  Volver
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void openBookExternally.mutateAsync(item)}
+                >
+                  <ExternalLink className="size-4" />
+                  Abrir externo
+                </Button>
+              </>
+            }
+          />
+        </div>
+      ) : manifest && chapterContent ? (
+        <>
+          {activeSearchQuery ? (
             <div
-              ref={scrollContainerRef}
-              onScroll={handleReaderScroll}
+              role="status"
+              aria-live="polite"
+              className="absolute top-3 right-4 z-30 flex items-center gap-1.5 rounded-full border border-border bg-popover/95 px-3 py-1 text-xs text-foreground shadow-lg backdrop-blur-md"
+            >
+              <TextSearch className="size-3.5 shrink-0 text-accent-brand" />
+              <span className="max-w-[180px] truncate font-medium">
+                «{activeSearchQuery}»
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {searchMatchTotal > 0
+                  ? `${searchMatchIndex + 1}/${searchMatchTotal}`
+                  : 'cap. actual'}
+              </span>
+              {searchMatchTotal > 1 ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Coincidencia anterior"
+                    onClick={() => jumpToSearchMatch(-1)}
+                    className="rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  >
+                    <ChevronUp className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Siguiente coincidencia"
+                    onClick={() => jumpToSearchMatch(1)}
+                    className="rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  >
+                    <ChevronDown className="size-3.5" />
+                  </button>
+                </>
+              ) : null}
+              <button
+                type="button"
+                aria-label="Cerrar indicador de búsqueda"
+                onClick={clearSearchMatchBanner}
+                className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          ) : null}
+
+          <div
+            ref={scrollContainerRef}
+            onScroll={handleReaderScroll}
+            className={cn(
+              'scrollbar-subtle min-h-0 flex-1 overflow-y-auto transition-colors duration-200',
+              SURFACE_CLASS[prefs.surface],
+            )}
+          >
+            <div
               className={cn(
-                'scrollbar-subtle min-h-0 flex-1 overflow-y-auto transition-colors duration-200',
-                SURFACE_CLASS[prefs.surface],
+                'mx-auto w-full px-6 py-10 sm:px-10',
+                WIDTH_CLASS[prefs.maxWidth],
               )}
             >
-              <div
+              <div className="mb-6 flex items-center justify-between border-b border-current/10 pb-3 text-[11px] opacity-60">
+                <span className="truncate font-medium">
+                  {chapterContent.title}
+                </span>
+                <span className="shrink-0 font-mono tabular-nums">
+                  Capítulo {currentChapterNumber} de {manifest.chapterCount}
+                </span>
+              </div>
+
+              <article
+                ref={proseRef}
+                onMouseUp={handleProseMouseUp}
+                onClick={handleProseClick}
                 className={cn(
-                  'mx-auto w-full px-6 py-10 sm:px-10',
-                  WIDTH_CLASS[prefs.maxWidth],
+                  'epub-prose [contain:layout_style_paint] selection:bg-accent-brand/25',
+                  prefs.fontFamily === 'serif' ? 'font-serif' : 'font-sans',
                 )}
-              >
-                <div className="mb-6 flex items-center justify-between border-b border-current/10 pb-3 text-[11px] opacity-60">
-                  <span className="truncate font-medium">
-                    {chapterContent.title}
-                  </span>
-                  <span className="shrink-0 font-mono tabular-nums">
-                    Capítulo {currentChapterNumber} de {book.chapters.length}
-                  </span>
-                </div>
+                style={{ fontSize: `${prefs.fontSize}px` }}
+                // HTML reconstruido con lista blanca estricta en epubSanitizer.ts.
+                // biome-ignore lint/security/noDangerouslySetInnerHtml: Output is produced by allowlist DOM sanitizer sanitizeChapterMarkupToHtml.
+                dangerouslySetInnerHTML={{ __html: chapterContent.html }}
+              />
 
-                <article
-                  ref={proseRef}
-                  onMouseUp={handleProseMouseUp}
-                  onClick={handleProseClick}
-                  className={cn(
-                    'epub-prose [contain:layout_style_paint] selection:bg-accent-brand/25',
-                    prefs.fontFamily === 'serif' ? 'font-serif' : 'font-sans',
-                  )}
-                  style={{ fontSize: `${prefs.fontSize}px` }}
-                  // HTML reconstruido con lista blanca estricta en epubReaderService.ts.
-                  // biome-ignore lint/security/noDangerouslySetInnerHtml: Output is produced by allowlist DOM sanitizer sanitizeChapterMarkupToHtml.
-                  dangerouslySetInnerHTML={{ __html: chapterContent.html }}
-                />
+              <footer className="mt-14 flex items-center justify-between border-t border-current/15 pt-6">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={chapterIndex <= 0}
+                  onClick={() => navigateToChapter(chapterIndex - 1)}
+                  className="gap-1.5"
+                >
+                  <ChevronLeft className="size-4" />
+                  <span>Capítulo anterior</span>
+                </Button>
 
-                <footer className="mt-14 flex items-center justify-between border-t border-current/15 pt-6">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={chapterIndex <= 0}
-                    onClick={() => navigateToChapter(chapterIndex - 1)}
-                    className="gap-1.5"
-                  >
-                    <ChevronLeft className="size-4" />
-                    <span>Capítulo anterior</span>
-                  </Button>
+                <span className="font-mono text-xs tabular-nums opacity-65">
+                  cap. {currentChapterNumber} / {manifest.chapterCount}
+                </span>
 
-                  <span className="font-mono text-xs tabular-nums opacity-65">
-                    cap. {currentChapterNumber} / {book.chapters.length}
-                  </span>
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={chapterIndex >= book.chapters.length - 1}
-                    onClick={() => navigateToChapter(chapterIndex + 1)}
-                    className="gap-1.5"
-                  >
-                    <span>Siguiente capítulo</span>
-                    <ChevronRight className="size-4" />
-                  </Button>
-                </footer>
-              </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={chapterIndex >= manifest.chapterCount - 1}
+                  onClick={() => navigateToChapter(chapterIndex + 1)}
+                  className="gap-1.5"
+                >
+                  <span>Siguiente capítulo</span>
+                  <ChevronRight className="size-4" />
+                </Button>
+              </footer>
             </div>
-
-            {selectionPrompt ? (
-              <div
-                role="toolbar"
-                aria-label="Guardar selección en Highlights"
-                className="absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-popover/95 px-3 py-1.5 shadow-2xl backdrop-blur-md"
-              >
-                <span className="max-w-[160px] truncate pr-1 font-serif text-[11.5px] italic text-muted-foreground">
-                  &ldquo;{selectionPrompt.quote}&rdquo;
-                </span>
-
-                <span className="hidden text-[11px] font-medium text-foreground sm:inline">
-                  Guardar:
-                </span>
-
-                {HIGHLIGHT_COLORS.map((color) => (
-                  <button
-                    key={color}
-                    type="button"
-                    title={`Subrayar en ${HIGHLIGHT_COLOR_LABELS[color]}`}
-                    aria-label={`Guardar subrayado en ${HIGHLIGHT_COLOR_LABELS[color]}`}
-                    onClick={() =>
-                      void handleQuickHighlight(
-                        selectionPrompt.quote,
-                        selectionPrompt.pageNumber,
-                        color,
-                      )
-                    }
-                    className="flex size-5 items-center justify-center rounded-full border border-transparent outline-none transition-transform hover:scale-110 hover:border-foreground/50 focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'size-3 rounded-full',
-                        HIGHLIGHT_DOT_CLASS[color],
-                      )}
-                    />
-                  </button>
-                ))}
-
-                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
-
-                <button
-                  type="button"
-                  title="Guardar subrayado con comentario"
-                  onClick={() =>
-                    handleHighlightWithNote(
-                      selectionPrompt.quote,
-                      selectionPrompt.pageNumber,
-                      'amber',
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent-brand hover:text-primary-foreground"
-                >
-                  <MessageSquarePlus className="size-3" />
-                  <span>+ Nota</span>
-                </button>
-
-                <button
-                  type="button"
-                  title="Enviar cita a una nota Markdown del libro"
-                  onClick={() =>
-                    handleSendSelectionToNote(
-                      selectionPrompt.quote,
-                      selectionPrompt.pageNumber,
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent-brand hover:text-primary-foreground"
-                >
-                  <NotebookPen className="size-3" />
-                  <span>Enviar a nota</span>
-                </button>
-
-                <button
-                  type="button"
-                  aria-label="Descartar selección"
-                  onClick={() => {
-                    window.getSelection()?.removeAllRanges();
-                    setSelectionPrompt(null);
-                  }}
-                  className="ml-0.5 rounded-full p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </button>
-              </div>
-            ) : null}
-
-            {quickToast ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-border bg-popover/95 px-4 py-1.5 text-xs text-foreground shadow-xl backdrop-blur-md"
-              >
-                <Highlighter className="size-3.5 text-accent-brand" />
-                <span>{quickToast}</span>
-                {!sidePanelTab ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSidePanelTab('highlights');
-                      setQuickToast(null);
-                    }}
-                    className="font-medium text-accent-brand hover:underline"
-                  >
-                    Ver panel
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
           </div>
-        ) : null}
-
-        {sidePanelTab ? (
-          <ReaderSidePanel
-            activeTab={sidePanelTab}
-            onTabChange={setSidePanelTab}
-            itemId={item.id}
-            itemTitle={item.title}
-            itemAuthor={item.author}
-            currentPage={currentChapterNumber}
-            numPages={totalChapters}
-            unitLabel="cap."
-            highlights={highlights}
-            notesCount={bookNotesCount}
-            draft={composerDraft}
-            onDraftChange={setComposerDraft}
-            onJumpToPage={handleJumpFromHighlight}
-            pendingQuoteInsert={pendingNoteQuote}
-            onConsumeQuoteInsert={handleConsumeQuoteInsert}
-            onClose={handleCloseSidePanel}
-          />
-        ) : null}
-      </div>
-    </div>
+        </>
+      ) : null}
+    </ReaderShell>
   );
 }

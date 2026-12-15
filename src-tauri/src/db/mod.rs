@@ -351,7 +351,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
             // Redundant indexes dropped in 009 must be gone
             let dropped_count: i64 = conn
@@ -474,19 +474,55 @@ mod tests {
                 )
                 .unwrap();
             }
+
+            conn.execute(
+                "INSERT INTO items (id, title, author, file_path, file_format)
+                 VALUES ('legacy-1', 'Libro Legacy', 'Autor', 'books/legacy-1.pdf', 'pdf')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
+                 VALUES ('legacy-1', 1, 'Cap 1', 'Contenido legacy sobre epistemología distribuida.')",
+                [],
+            )
+            .unwrap();
         }
 
-        // Opening with DbPool must accept legacy checksums and apply migration 9 cleanly.
+        // Opening with DbPool must accept legacy checksums, apply 9..=10, and compress legacy rows.
         let pool = DbPool::open_file(&db_path, 2).expect("legacy db must upgrade cleanly");
-        pool.with_read(|conn| {
-            let applied: Vec<i64> = conn
+        pool.with_read_tx(|tx| {
+            let applied: Vec<i64> = tx
                 .prepare("SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version")
                 .unwrap()
                 .query_map([], |r| r.get(0))
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+            let (raw_len, zstd_len): (i64, i64) = tx
+                .query_row(
+                    "SELECT length(content), length(content_zstd)
+                     FROM book_content_sections WHERE item_id = 'legacy-1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(raw_len, 0);
+            assert!(zstd_len > 0);
+
+            let res = repos::book_content::search_book_content_fts(
+                tx,
+                "epistemologia",
+                None,
+                None,
+                None,
+                Some(10),
+                Some(0),
+            )?;
+            assert_eq!(res.total_hits, 1);
+            assert!(res.hits[0].snippet.contains('\u{E000}'));
             Ok(())
         })
         .unwrap();
@@ -559,10 +595,28 @@ mod tests {
                 [],
             )
             .unwrap();
+            // 010 validation trigger: both content and content_zstd empty must fail
+            assert!(conn
+                .execute(
+                    "INSERT INTO book_content_sections (item_id, page_number, section_title, content, content_zstd)
+                     VALUES ('i1', 1, 'Empty', '', NULL)",
+                    [],
+                )
+                .is_err());
+
+            let compressed =
+                repos::book_content::compress_section_text("Epistemología aplicada").unwrap();
             conn.execute(
-                "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
-                 VALUES ('i1', 1, 'Cap 1', 'Epistemología aplicada')",
-                [],
+                "INSERT INTO book_content_sections (item_id, page_number, section_title, content, content_zstd)
+                 VALUES ('i1', 1, 'Cap 1', '', ?1)",
+                rusqlite::params![compressed],
+            )
+            .unwrap();
+            let sec_rowid = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO book_content_fts (rowid, section_title, content)
+                 VALUES (?1, 'Cap 1', 'Epistemología aplicada')",
+                rusqlite::params![sec_rowid],
             )
             .unwrap();
 

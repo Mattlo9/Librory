@@ -8,15 +8,22 @@ import {
 } from '@/ipc/client';
 import {
   isSafeAssetUrl,
+  isSafeBookProtocolUrl,
   isSafeHttpUrl,
   isSafeItemId,
   isSafeStoredBookPath,
   isSafeStoredCoverPath,
 } from '@/lib/validation';
 import type {
+  AnkiExportReport,
+  BackupReport,
+  EpubBookManifest,
+  EpubChapterPayload,
+  EpubMetadataReport,
   GcReport,
   RustImportReport,
   StorageDiagnostics,
+  VaultExportResult,
 } from '@/types/domain';
 
 export const BOOKS_DIR = 'books';
@@ -228,4 +235,110 @@ export async function openExternalUrl(rawUrl: string): Promise<void> {
     return;
   }
   window.open(rawUrl.trim(), '_blank', 'noopener,noreferrer');
+}
+
+function sanitizeProtocolZipPath(rawZipPath: string): string | null {
+  const normalized = rawZipPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!normalized || normalized.includes('\0')) {
+    return null;
+  }
+  const parts = normalized.split('/');
+  if (parts.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    return null;
+  }
+  const lower = normalized.toLowerCase();
+  if (lower.endsWith('.svg') || lower.endsWith('.svgz')) {
+    return null;
+  }
+  return normalized;
+}
+
+/**
+ * Builds a `librory-book://` streaming URL for a validated stored PDF/EPUB (`books/<id>.(pdf|epub)`).
+ */
+export function buildBookProtocolUrl(
+  relativePath: string | null | undefined,
+): string | null {
+  if (!isSafeStoredBookPath(relativePath)) {
+    return null;
+  }
+  const url = convertFileSrc(relativePath, 'librory-book');
+  return isSafeBookProtocolUrl(url) ? url : null;
+}
+
+/**
+ * Builds a `librory-book://` streaming URL for a validated raster asset inside a stored EPUB.
+ */
+export function buildEpubAssetUrl(
+  relativeEpubPath: string | null | undefined,
+  zipPath: string,
+): string | null {
+  if (!isSafeStoredBookPath(relativeEpubPath) || !relativeEpubPath.endsWith('.epub')) {
+    return null;
+  }
+  const cleanZipPath = sanitizeProtocolZipPath(zipPath);
+  if (!cleanZipPath) {
+    return null;
+  }
+  const stem = relativeEpubPath.slice('books/'.length, -'.epub'.length);
+  const url = convertFileSrc(`epub/${stem}/asset/${cleanZipPath}`, 'librory-book');
+  return isSafeBookProtocolUrl(url) ? url : null;
+}
+
+export async function backupDatabase(): Promise<BackupReport | null> {
+  return invokeCommand('backup_database');
+}
+
+export async function exportObsidianVaultFromDb(): Promise<VaultExportResult | null> {
+  return invokeCommand('export_obsidian_vault_from_db');
+}
+
+export async function exportAnkiTsvFromDb(options?: {
+  itemId?: string | null;
+  suggestedFilename?: string | null;
+}): Promise<AnkiExportReport | null> {
+  return invokeCommand('export_anki_tsv_from_db', {
+    itemId: options?.itemId ?? null,
+    suggestedFilename: options?.suggestedFilename ?? null,
+  });
+}
+
+export async function epubExtractMetadata(
+  relativePath: string,
+): Promise<EpubMetadataReport> {
+  if (!isSafeStoredBookPath(relativePath) || !relativePath.endsWith('.epub')) {
+    throw new Error('Ruta de archivo EPUB inválida.');
+  }
+  return invokeCommand('epub_extract_metadata', { relativePath });
+}
+
+export async function epubReadCoverImage(
+  relativePath: string,
+): Promise<Uint8Array | null> {
+  if (!isSafeStoredBookPath(relativePath) || !relativePath.endsWith('.epub')) {
+    throw new Error('Ruta de archivo EPUB inválida.');
+  }
+  const buffer = await invokeBinaryRead('epub_read_cover_image', {
+    relativePath,
+  });
+  return buffer.byteLength > 0 ? new Uint8Array(buffer) : null;
+}
+
+export async function epubOpenBook(
+  relativePath: string,
+): Promise<EpubBookManifest> {
+  if (!isSafeStoredBookPath(relativePath) || !relativePath.endsWith('.epub')) {
+    throw new Error('Ruta de archivo EPUB inválida.');
+  }
+  return invokeCommand('epub_open_book', { relativePath });
+}
+
+export async function epubGetChapter(
+  relativePath: string,
+  chapterIndex: number,
+): Promise<EpubChapterPayload> {
+  if (!isSafeStoredBookPath(relativePath) || !relativePath.endsWith('.epub')) {
+    throw new Error('Ruta de archivo EPUB inválida.');
+  }
+  return invokeCommand('epub_get_chapter', { relativePath, chapterIndex });
 }

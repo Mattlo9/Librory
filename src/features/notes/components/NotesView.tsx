@@ -42,7 +42,6 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { queryKeys } from '@/query/keys';
 import {
   getNoteById,
-  listNotesWithItems,
   normalizeNoteTags,
 } from '@/services/noteRepository';
 import type {
@@ -649,14 +648,12 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
 
   const handleExportVault = useCallback(async () => {
     await flushPendingSave();
-    const allFullNotes = await listNotesWithItems();
-    const notesSnapshot = allFullNotes.map((note) => resolveNoteSnapshot(note));
-    if (notesSnapshot.length === 0) {
+    if (allNotes.length === 0) {
       showFeedback('No hay notas para exportar.');
       return;
     }
     try {
-      const report = await exportNotesVaultToFolder(notesSnapshot);
+      const report = await exportNotesVaultToFolder();
       if (report) {
         showFeedback(
           `Bóveda exportada: ${report.exportedCount} ${report.exportedCount === 1 ? 'nota' : 'notas'} en ${report.rootDir}`,
@@ -669,7 +666,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
           : 'No se pudo exportar la bóveda.',
       );
     }
-  }, [flushPendingSave, resolveNoteSnapshot, showFeedback]);
+  }, [allNotes.length, flushPendingSave, showFeedback]);
 
   const handleAddTag = useCallback(
     (rawValue: string) => {

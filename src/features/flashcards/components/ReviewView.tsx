@@ -127,14 +127,14 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
     if (cardsForAnkiExport.length === 0 || isExporting) return;
     setIsExporting(true);
     try {
-      const savedPath = await exportFlashcardsToAnkiTsv(
-        cardsForAnkiExport,
-        'librory-flashcards.tsv',
-      );
-      if (savedPath) {
+      const report = await exportFlashcardsToAnkiTsv({
+        itemId: selectedItemId ?? null,
+        suggestedFilename: 'librory-flashcards.tsv',
+      });
+      if (report) {
         showNotice(
           'success',
-          `Exportadas ${cardsForAnkiExport.length} flashcards a formato Anki (.tsv).`,
+          `Exportadas ${report.exportedCount} flashcards a formato Anki (${report.path}).`,
         );
       }
     } catch (err) {
@@ -142,7 +142,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
     } finally {
       setIsExporting(false);
     }
-  }, [cardsForAnkiExport, isExporting, showNotice]);
+  }, [cardsForAnkiExport.length, isExporting, selectedItemId, showNotice]);
 
   const dueCountForTab = selectedItemId
     ? dueCards.length

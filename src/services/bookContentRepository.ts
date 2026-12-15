@@ -21,6 +21,13 @@ export async function replaceBookContentIndex(
   return invokeCommand('db_replace_book_content_index', { input });
 }
 
+export async function indexEpubBook(
+  itemId: string,
+  relativePath: string,
+): Promise<BookIndexStatus> {
+  return invokeCommand('db_index_epub_book', { itemId, relativePath });
+}
+
 export async function searchBookContentFts(
   filter: BookContentSearchFilter,
 ): Promise<BookContentSearchResponse> {

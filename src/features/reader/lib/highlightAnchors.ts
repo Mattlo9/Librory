@@ -1,0 +1,559 @@
+import {
+  HIGHLIGHT_COLORS,
+  type Highlight as DomainHighlight,
+  type HighlightColor,
+} from '@/types/domain';
+
+export interface NormalizedPdfRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PdfHighlightAnchor {
+  v: 1;
+  kind: 'pdf';
+  page: number;
+  rects: NormalizedPdfRect[];
+}
+
+export interface EpubHighlightAnchor {
+  v: 1;
+  kind: 'epub';
+  chapter: number;
+  start: number;
+  end: number;
+  prefix: string;
+  suffix: string;
+}
+
+export interface LegacyEpubHighlightAnchor {
+  legacy: true;
+  chapter: number;
+}
+
+export type ParsedEpubHighlightAnchor =
+  | EpubHighlightAnchor
+  | LegacyEpubHighlightAnchor;
+
+const MAX_PDF_ANCHOR_RECTS = 48;
+const MAX_EPUB_CONTEXT_CHARS = 32;
+const LEGACY_CHAPTER_RE = /^chapter:(\d+)$/;
+
+interface CssHighlightBucket {
+  add: (range: AbstractRange) => void;
+  clear: () => void;
+}
+
+interface CssHighlightRegistry {
+  set: (name: string, highlight: CssHighlightBucket) => void;
+  delete: (name: string) => void;
+}
+
+type HighlightConstructor = new (...ranges: AbstractRange[]) => CssHighlightBucket;
+
+export const EPUB_CSS_HIGHLIGHT_ACTIVE_NAME = 'librory-hl-active';
+
+export function getEpubCssHighlightName(color: HighlightColor): string {
+  return `librory-hl-${color}`;
+}
+
+function round4(value: number): number {
+  return Math.round(value * 10_000) / 10_000;
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}
+
+export function serializePdfHighlightAnchor(
+  pageNumber: number,
+  rects: ReadonlyArray<{ x: number; y: number; width: number; height: number }>,
+  pageSize: { width: number; height: number },
+): string | null {
+  if (
+    !Number.isInteger(pageNumber) ||
+    pageNumber <= 0 ||
+    pageSize.width <= 0 ||
+    pageSize.height <= 0 ||
+    rects.length === 0
+  ) {
+    return null;
+  }
+
+  const normalized: NormalizedPdfRect[] = [];
+  for (const r of rects) {
+    if (normalized.length >= MAX_PDF_ANCHOR_RECTS) break;
+    if (
+      !Number.isFinite(r.x) ||
+      !Number.isFinite(r.y) ||
+      !Number.isFinite(r.width) ||
+      !Number.isFinite(r.height)
+    ) {
+      continue;
+    }
+    const x1 = clamp01(r.x / pageSize.width);
+    const y1 = clamp01(r.y / pageSize.height);
+    const x2 = clamp01((r.x + r.width) / pageSize.width);
+    const y2 = clamp01((r.y + r.height) / pageSize.height);
+    const w = round4(x2 - x1);
+    const h = round4(y2 - y1);
+    if (w > 0 && h > 0) {
+      normalized.push({
+        x: round4(x1),
+        y: round4(y1),
+        w,
+        h,
+      });
+    }
+  }
+
+  if (normalized.length === 0) {
+    return null;
+  }
+
+  const payload: PdfHighlightAnchor = {
+    v: 1,
+    kind: 'pdf',
+    page: pageNumber,
+    rects: normalized,
+  };
+  return JSON.stringify(payload);
+}
+
+export function parsePdfHighlightAnchor(
+  raw: string | null | undefined,
+): PdfHighlightAnchor | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return null;
+
+  try {
+    const parsed = JSON.parse(trimmed) as Partial<PdfHighlightAnchor>;
+    if (
+      !parsed ||
+      parsed.v !== 1 ||
+      parsed.kind !== 'pdf' ||
+      typeof parsed.page !== 'number' ||
+      !Number.isInteger(parsed.page) ||
+      parsed.page <= 0 ||
+      !Array.isArray(parsed.rects) ||
+      parsed.rects.length === 0
+    ) {
+      return null;
+    }
+
+    const rects: NormalizedPdfRect[] = [];
+    for (const item of parsed.rects.slice(0, MAX_PDF_ANCHOR_RECTS)) {
+      if (!item || typeof item !== 'object') continue;
+      const x = Number(item.x);
+      const y = Number(item.y);
+      const w = Number(item.w);
+      const h = Number(item.h);
+      if (
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        Number.isFinite(w) &&
+        Number.isFinite(h) &&
+        x >= 0 &&
+        x <= 1 &&
+        y >= 0 &&
+        y <= 1 &&
+        w > 0 &&
+        h > 0
+      ) {
+        rects.push({ x, y, w: Math.min(1 - x, w), h: Math.min(1 - y, h) });
+      }
+    }
+
+    return rects.length > 0
+      ? { v: 1, kind: 'pdf', page: parsed.page, rects }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function serializeEpubHighlightAnchor(
+  anchor: Omit<EpubHighlightAnchor, 'v' | 'kind'>,
+): string {
+  const payload: EpubHighlightAnchor = {
+    v: 1,
+    kind: 'epub',
+    chapter: Math.max(1, Math.floor(anchor.chapter)),
+    start: Math.max(0, Math.floor(anchor.start)),
+    end: Math.max(0, Math.floor(anchor.end)),
+    prefix: anchor.prefix.slice(-MAX_EPUB_CONTEXT_CHARS),
+    suffix: anchor.suffix.slice(0, MAX_EPUB_CONTEXT_CHARS),
+  };
+  return JSON.stringify(payload);
+}
+
+export function parseEpubHighlightAnchor(
+  raw: string | null | undefined,
+): ParsedEpubHighlightAnchor | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const legacyMatch = LEGACY_CHAPTER_RE.exec(trimmed);
+  if (legacyMatch) {
+    const ch = Number.parseInt(legacyMatch[1] ?? '0', 10);
+    if (Number.isInteger(ch) && ch > 0) {
+      return { legacy: true, chapter: ch };
+    }
+    return null;
+  }
+  if (!trimmed.startsWith('{')) return null;
+
+  try {
+    const parsed = JSON.parse(trimmed) as Partial<EpubHighlightAnchor>;
+    if (
+      !parsed ||
+      parsed.v !== 1 ||
+      parsed.kind !== 'epub' ||
+      typeof parsed.chapter !== 'number' ||
+      !Number.isInteger(parsed.chapter) ||
+      parsed.chapter <= 0 ||
+      typeof parsed.start !== 'number' ||
+      typeof parsed.end !== 'number' ||
+      !Number.isInteger(parsed.start) ||
+      !Number.isInteger(parsed.end) ||
+      parsed.start < 0 ||
+      parsed.end <= parsed.start
+    ) {
+      return null;
+    }
+
+    return {
+      v: 1,
+      kind: 'epub',
+      chapter: parsed.chapter,
+      start: parsed.start,
+      end: parsed.end,
+      prefix: typeof parsed.prefix === 'string' ? parsed.prefix : '',
+      suffix: typeof parsed.suffix === 'string' ? parsed.suffix : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+interface TextSegmentEntry {
+  node: Text;
+  start: number;
+  end: number;
+}
+
+function collectTextSegments(container: HTMLElement): {
+  segments: TextSegmentEntry[];
+  fullText: string;
+} {
+  const doc = container.ownerDocument;
+  const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const segments: TextSegmentEntry[] = [];
+  const chunks: string[] = [];
+  let cursor = 0;
+
+  while (true) {
+    const current = walker.nextNode();
+    if (!current) break;
+    const textNode = current as Text;
+    const len = textNode.data.length;
+    if (len === 0) continue;
+    segments.push({ node: textNode, start: cursor, end: cursor + len });
+    chunks.push(textNode.data);
+    cursor += len;
+  }
+
+  return { segments, fullText: chunks.join('') };
+}
+
+function buildRangeFromOffsets(
+  doc: Document,
+  segments: TextSegmentEntry[],
+  startOffset: number,
+  endOffset: number,
+): Range | null {
+  if (startOffset < 0 || endOffset <= startOffset || segments.length === 0) {
+    return null;
+  }
+
+  let startSeg: TextSegmentEntry | null = null;
+  let endSeg: TextSegmentEntry | null = null;
+
+  for (const seg of segments) {
+    if (!startSeg && startOffset >= seg.start && startOffset <= seg.end) {
+      startSeg = seg;
+    }
+    if (endOffset >= seg.start && endOffset <= seg.end) {
+      endSeg = seg;
+      break;
+    }
+  }
+
+  if (!startSeg || !endSeg) return null;
+
+  try {
+    const range = doc.createRange();
+    range.setStart(
+      startSeg.node,
+      Math.min(startSeg.node.data.length, startOffset - startSeg.start),
+    );
+    range.setEnd(
+      endSeg.node,
+      Math.min(endSeg.node.data.length, endOffset - endSeg.start),
+    );
+    return range;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeWs(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim();
+}
+
+export function captureEpubSelectionAnchor(
+  container: HTMLElement,
+  range: Range,
+  chapterNumber: number,
+): string | null {
+  const { segments, fullText } = collectTextSegments(container);
+  if (segments.length === 0) return null;
+
+  const findContainerOffset = (
+    targetNode: Node,
+    targetOffset: number,
+  ): number | null => {
+    for (const seg of segments) {
+      if (seg.node === targetNode) {
+        return seg.start + Math.min(seg.node.data.length, targetOffset);
+      }
+    }
+    return null;
+  };
+
+  let start = findContainerOffset(range.startContainer, range.startOffset);
+  let end = findContainerOffset(range.endContainer, range.endOffset);
+
+  if (start === null || end === null || end <= start) {
+    const doc = container.ownerDocument;
+    for (const seg of segments) {
+      try {
+        if (start === null && range.intersectsNode(seg.node)) {
+          const cmpStart = doc.createRange();
+          cmpStart.selectNodeContents(seg.node);
+          if (range.compareBoundaryPoints(Range.START_TO_START, cmpStart) <= 0) {
+            start = seg.start;
+          } else {
+            start = seg.start + Math.min(seg.node.data.length, range.startOffset);
+          }
+        }
+        if (range.intersectsNode(seg.node)) {
+          const cmpEnd = doc.createRange();
+          cmpEnd.selectNodeContents(seg.node);
+          if (range.compareBoundaryPoints(Range.END_TO_END, cmpEnd) >= 0) {
+            end = seg.end;
+          } else {
+            end = seg.start + Math.min(seg.node.data.length, range.endOffset);
+          }
+        }
+      } catch {
+        // Ignore boundary comparison edge cases across detached nodes.
+      }
+    }
+  }
+
+  if (start === null || end === null || end <= start) {
+    return null;
+  }
+
+  const prefix = fullText.slice(
+    Math.max(0, start - MAX_EPUB_CONTEXT_CHARS),
+    start,
+  );
+  const suffix = fullText.slice(end, end + MAX_EPUB_CONTEXT_CHARS);
+
+  return serializeEpubHighlightAnchor({
+    chapter: chapterNumber,
+    start,
+    end,
+    prefix,
+    suffix,
+  });
+}
+
+export function resolveEpubAnchorRange(
+  container: HTMLElement,
+  anchor: EpubHighlightAnchor | null,
+  quoteText: string,
+): Range | null {
+  const cleanQuote = normalizeWs(quoteText);
+  if (!cleanQuote) return null;
+
+  const { segments, fullText } = collectTextSegments(container);
+  if (!fullText) return null;
+
+  const doc = container.ownerDocument;
+
+  if (anchor && anchor.end <= fullText.length) {
+    const slice = normalizeWs(fullText.slice(anchor.start, anchor.end));
+    if (slice === cleanQuote || slice.includes(cleanQuote)) {
+      const exactRange = buildRangeFromOffsets(
+        doc,
+        segments,
+        anchor.start,
+        anchor.end,
+      );
+      if (exactRange) return exactRange;
+    }
+  }
+
+  // Fallback fuzzy match when HTML offsets shift slightly across revisions:
+  // search exact quote_text or prefix/suffix disambiguation.
+  const searchNeedle = quoteText.trim();
+  if (searchNeedle.length >= 2) {
+    let bestStart = -1;
+    let bestScore = -1;
+    let searchFrom = 0;
+
+    while (searchFrom < fullText.length) {
+      const found = fullText.indexOf(searchNeedle, searchFrom);
+      if (found < 0) break;
+
+      let score = 1;
+      if (anchor) {
+        const candPrefix = fullText.slice(
+          Math.max(0, found - MAX_EPUB_CONTEXT_CHARS),
+          found,
+        );
+        const candSuffix = fullText.slice(
+          found + searchNeedle.length,
+          found + searchNeedle.length + MAX_EPUB_CONTEXT_CHARS,
+        );
+        if (anchor.prefix && candPrefix.endsWith(anchor.prefix.slice(-12))) {
+          score += 4;
+        }
+        if (anchor.suffix && candSuffix.startsWith(anchor.suffix.slice(0, 12))) {
+          score += 4;
+        }
+        const distancePenalty =
+          Math.abs(found - anchor.start) / Math.max(1, fullText.length);
+        score -= distancePenalty;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestStart = found;
+      }
+      searchFrom = found + Math.max(1, searchNeedle.length);
+    }
+
+    if (bestStart >= 0) {
+      return buildRangeFromOffsets(
+        doc,
+        segments,
+        bestStart,
+        bestStart + searchNeedle.length,
+      );
+    }
+  }
+
+  return null;
+}
+
+function getCssHighlightRegistry(): {
+  registry: CssHighlightRegistry;
+  Ctor: HighlightConstructor;
+} | null {
+  if (typeof CSS === 'undefined' || !('highlights' in CSS)) {
+    return null;
+  }
+  const ctor = (
+    globalThis as unknown as { Highlight?: HighlightConstructor }
+  ).Highlight;
+  const registry = (
+    CSS as unknown as { highlights?: CssHighlightRegistry }
+  ).highlights;
+  if (!registry || typeof ctor !== 'function') {
+    return null;
+  }
+  return { registry, Ctor: ctor };
+}
+
+export function clearEpubCssHighlights(): void {
+  const api = getCssHighlightRegistry();
+  if (!api) return;
+  for (const color of HIGHLIGHT_COLORS) {
+    api.registry.delete(getEpubCssHighlightName(color));
+  }
+  api.registry.delete(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME);
+}
+
+/**
+ * Resolves DOM ranges for persisted highlights in the current EPUB chapter and registers them
+ * in the CSS Custom Highlight API (`::highlight(librory-hl-*)`). Returns resolved ranges by ID.
+ */
+export function paintEpubHighlights(
+  container: HTMLElement,
+  chapterNumber: number,
+  highlights: readonly DomainHighlight[],
+  activeHighlightId?: string | null,
+): Map<string, Range> {
+  const resolved = new Map<string, Range>();
+  const rangesByColor: Record<HighlightColor, Range[]> = {
+    amber: [],
+    sage: [],
+    clay: [],
+    slate: [],
+  };
+  let activeRange: Range | null = null;
+
+  for (const entry of highlights) {
+    const parsedAnchor = parseEpubHighlightAnchor(entry.location_cfi);
+    const belongsToChapter =
+      parsedAnchor !== null
+        ? parsedAnchor.chapter === chapterNumber
+        : entry.page_number === chapterNumber;
+    if (!belongsToChapter) continue;
+
+    const fullAnchor =
+      parsedAnchor && !('legacy' in parsedAnchor) ? parsedAnchor : null;
+    const range = resolveEpubAnchorRange(
+      container,
+      fullAnchor,
+      entry.quote_text,
+    );
+    if (!range) continue;
+
+    resolved.set(entry.id, range);
+    rangesByColor[entry.color].push(range);
+    if (activeHighlightId && entry.id === activeHighlightId) {
+      activeRange = range;
+    }
+  }
+
+  const api = getCssHighlightRegistry();
+  if (api) {
+    for (const color of HIGHLIGHT_COLORS) {
+      const name = getEpubCssHighlightName(color);
+      const list = rangesByColor[color];
+      if (list.length > 0) {
+        api.registry.set(name, new api.Ctor(...list));
+      } else {
+        api.registry.delete(name);
+      }
+    }
+    if (activeRange) {
+      api.registry.set(
+        EPUB_CSS_HIGHLIGHT_ACTIVE_NAME,
+        new api.Ctor(activeRange),
+      );
+    } else {
+      api.registry.delete(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME);
+    }
+  }
+
+  return resolved;
+}

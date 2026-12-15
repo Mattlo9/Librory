@@ -1,4 +1,8 @@
-use crate::db::dto::SeedSampleLibraryPayload;
+use crate::db::dto::{
+    SeedSampleContentSectionPayload, SeedSampleFlashcardPayload, SeedSampleHighlightPayload,
+    SeedSampleItemPayload, SeedSampleLibraryPayload, SeedSampleShelfPayload, SeedSampleTagPayload,
+};
+use crate::db::repos::book_content::compress_section_text;
 use crate::db::repos::{
     clean_book_content_text, validate_file_format, validate_flashcard_type,
     validate_highlight_color, validate_item_status, validate_item_type, validate_shelf_category,
@@ -10,6 +14,368 @@ use crate::time;
 use crate::validation::{validate_hex_color, validate_iso_date_key, validate_item_file_path};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn days_ago_iso(days: u64) -> String {
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let target_secs = now_secs.saturating_sub(days.saturating_mul(86_400));
+    time::format_unix_millis_iso(target_secs, 0)
+}
+
+pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibraryPayload {
+    let shelves = vec![
+        SeedSampleShelfPayload {
+            key: "projects".to_string(),
+            name: "Projects".to_string(),
+            parent_key: None,
+            category: "project".to_string(),
+            sort_order: 1,
+        },
+        SeedSampleShelfPayload {
+            key: "areas".to_string(),
+            name: "Areas".to_string(),
+            parent_key: None,
+            category: "area".to_string(),
+            sort_order: 2,
+        },
+        SeedSampleShelfPayload {
+            key: "authors".to_string(),
+            name: "Authors".to_string(),
+            parent_key: None,
+            category: "author".to_string(),
+            sort_order: 3,
+        },
+        SeedSampleShelfPayload {
+            key: "dialogic".to_string(),
+            name: "Dialogic Studio".to_string(),
+            parent_key: Some("projects".to_string()),
+            category: "project".to_string(),
+            sort_order: 1,
+        },
+        SeedSampleShelfPayload {
+            key: "flowstate".to_string(),
+            name: "Flowstate".to_string(),
+            parent_key: Some("projects".to_string()),
+            category: "project".to_string(),
+            sort_order: 2,
+        },
+        SeedSampleShelfPayload {
+            key: "systems".to_string(),
+            name: "Design & Systems".to_string(),
+            parent_key: Some("areas".to_string()),
+            category: "area".to_string(),
+            sort_order: 1,
+        },
+        SeedSampleShelfPayload {
+            key: "philosophy".to_string(),
+            name: "Philosophy".to_string(),
+            parent_key: Some("areas".to_string()),
+            category: "area".to_string(),
+            sort_order: 2,
+        },
+        SeedSampleShelfPayload {
+            key: "baldwin".to_string(),
+            name: "James Baldwin".to_string(),
+            parent_key: Some("authors".to_string()),
+            category: "author".to_string(),
+            sort_order: 1,
+        },
+        SeedSampleShelfPayload {
+            key: "meadows".to_string(),
+            name: "Donella Meadows".to_string(),
+            parent_key: Some("authors".to_string()),
+            category: "author".to_string(),
+            sort_order: 2,
+        },
+    ];
+
+    let tags = vec![
+        SeedSampleTagPayload {
+            key: "local-first".to_string(),
+            name: "local-first".to_string(),
+            color: "#d4a373".to_string(),
+        },
+        SeedSampleTagPayload {
+            key: "architecture".to_string(),
+            name: "architecture".to_string(),
+            color: "#7d9b76".to_string(),
+        },
+        SeedSampleTagPayload {
+            key: "strategy".to_string(),
+            name: "strategy".to_string(),
+            color: "#6d8aa6".to_string(),
+        },
+        SeedSampleTagPayload {
+            key: "essays".to_string(),
+            name: "essays".to_string(),
+            color: "#b57468".to_string(),
+        },
+    ];
+
+    let items = vec![
+        SeedSampleItemPayload {
+            slug: "agile-strategy-guide".to_string(),
+            title: "Agile Strategy Guide".to_string(),
+            author: "Dialogic Press".to_string(),
+            item_type: "summary".to_string(),
+            status: "reference".to_string(),
+            file_format: "pdf".to_string(),
+            page_count: 42,
+            current_page: 42,
+            notes: "Síntesis práctica sobre decisiones estratégicas iterativas y posicionamiento."
+                .to_string(),
+            opened_at: Some(days_ago_iso(2)),
+            shelves: vec!["dialogic".to_string()],
+            tags: vec!["strategy".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "anduril-comms-strategy".to_string(),
+            title: "Anduril Comms Strategy: 18 Rules".to_string(),
+            author: "Lulu Cheng Meservey".to_string(),
+            item_type: "article".to_string(),
+            status: "reading".to_string(),
+            file_format: "pdf".to_string(),
+            page_count: 14,
+            current_page: 8,
+            notes: "Reglas directas de narrativa y comunicación estratégica sin fricción."
+                .to_string(),
+            opened_at: Some(days_ago_iso(1)),
+            shelves: vec!["dialogic".to_string()],
+            tags: vec!["strategy".to_string(), "essays".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "artists-struggle-for-integrity".to_string(),
+            title: "The Artist's Struggle for Integrity".to_string(),
+            author: "James Baldwin".to_string(),
+            item_type: "article".to_string(),
+            status: "finished".to_string(),
+            file_format: "pdf".to_string(),
+            page_count: 19,
+            current_page: 19,
+            notes: "Sobre la responsabilidad del creador frente a su propio oficio.".to_string(),
+            opened_at: None,
+            shelves: vec![
+                "dialogic".to_string(),
+                "baldwin".to_string(),
+                "philosophy".to_string(),
+            ],
+            tags: vec!["essays".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "effectual-entrepreneurship".to_string(),
+            title: "Effectual Entrepreneurship".to_string(),
+            author: "Stuart Read".to_string(),
+            item_type: "book".to_string(),
+            status: "reading".to_string(),
+            file_format: "epub".to_string(),
+            page_count: 268,
+            current_page: 112,
+            notes:
+                "Principios de efectuación: partir de los medios disponibles en lugar de predecir."
+                    .to_string(),
+            opened_at: Some(days_ago_iso(3)),
+            shelves: vec!["dialogic".to_string()],
+            tags: vec!["strategy".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "strategic-independent".to_string(),
+            title: "Strategic Independent".to_string(),
+            author: "Tom Critchlow".to_string(),
+            item_type: "book".to_string(),
+            status: "to_read".to_string(),
+            file_format: "epub".to_string(),
+            page_count: 184,
+            current_page: 0,
+            notes: "Modelo mental para consultoría independiente y pensamiento sistémico."
+                .to_string(),
+            opened_at: None,
+            shelves: vec!["dialogic".to_string(), "systems".to_string()],
+            tags: vec!["strategy".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "pip-decks-storyteller".to_string(),
+            title: "PIP Decks: Storyteller Tactics".to_string(),
+            author: "Charles Burdett".to_string(),
+            item_type: "course".to_string(),
+            status: "reference".to_string(),
+            file_format: "pdf".to_string(),
+            page_count: 54,
+            current_page: 21,
+            notes: "Baraja visual de estructuras narrativas para presentaciones y ensayos."
+                .to_string(),
+            opened_at: None,
+            shelves: vec!["dialogic".to_string()],
+            tags: vec!["strategy".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "pip-decks-brand-tactics".to_string(),
+            title: "PIP Decks: Brand Tactics".to_string(),
+            author: "Jarek Durnian".to_string(),
+            item_type: "course".to_string(),
+            status: "reference".to_string(),
+            file_format: "pdf".to_string(),
+            page_count: 54,
+            current_page: 10,
+            notes: "Sistema táctico de posicionamiento y coherencia visual.".to_string(),
+            opened_at: None,
+            shelves: vec!["dialogic".to_string()],
+            tags: vec!["strategy".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "thinking-in-systems".to_string(),
+            title: "Thinking in Systems: A Primer".to_string(),
+            author: "Donella H. Meadows".to_string(),
+            item_type: "book".to_string(),
+            status: "finished".to_string(),
+            file_format: "epub".to_string(),
+            page_count: 240,
+            current_page: 240,
+            notes: "Stocks, flujos, bucles de retroalimentación y puntos de apalancamiento."
+                .to_string(),
+            opened_at: Some(days_ago_iso(5)),
+            shelves: vec!["meadows".to_string(), "systems".to_string()],
+            tags: vec!["architecture".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "local-first-software".to_string(),
+            title: "Local-First Software: You Own Your Data".to_string(),
+            author: "Martin Kleppmann et al.".to_string(),
+            item_type: "paper".to_string(),
+            status: "reference".to_string(),
+            file_format: "pdf".to_string(),
+            page_count: 25,
+            current_page: 25,
+            notes: "Manifiesto fundacional sobre CRDTs, propiedad de datos y apps sin nube."
+                .to_string(),
+            opened_at: Some(days_ago_iso(0)),
+            shelves: vec!["systems".to_string(), "flowstate".to_string()],
+            tags: vec!["local-first".to_string(), "architecture".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "sqlite-fts5-internals".to_string(),
+            title: "SQLite FTS5 Extension & Ranking Notes".to_string(),
+            author: "D. Richard Hipp".to_string(),
+            item_type: "paper".to_string(),
+            status: "to_read".to_string(),
+            file_format: "pdf".to_string(),
+            page_count: 32,
+            current_page: 0,
+            notes: "Notas técnicas sobre BM25, tokenización unicode61 y tablas externas."
+                .to_string(),
+            opened_at: None,
+            shelves: vec!["systems".to_string()],
+            tags: vec!["local-first".to_string(), "architecture".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "phenomenology-of-the-hand".to_string(),
+            title: "Phenomenology of the Hand".to_string(),
+            author: "Helena Vance".to_string(),
+            item_type: "paper".to_string(),
+            status: "inbox".to_string(),
+            file_format: "pdf".to_string(),
+            page_count: 28,
+            current_page: 0,
+            notes: "Por clasificar dentro del proyecto Flowstate.".to_string(),
+            opened_at: None,
+            shelves: vec!["flowstate".to_string(), "philosophy".to_string()],
+            tags: vec!["essays".to_string()],
+        },
+        SeedSampleItemPayload {
+            slug: "reading-notes-inbox-draft".to_string(),
+            title: "Apuntes sobre Arquitectura Minimalista".to_string(),
+            author: "Borrador personal".to_string(),
+            item_type: "unsorted".to_string(),
+            status: "inbox".to_string(),
+            file_format: "pdf".to_string(),
+            page_count: 9,
+            current_page: 0,
+            notes: "Recién ingresado a Inbox para etiquetar y mover a una estantería.".to_string(),
+            opened_at: None,
+            shelves: vec![],
+            tags: vec!["architecture".to_string()],
+        },
+    ];
+
+    SeedSampleLibraryPayload {
+        shelves,
+        tags,
+        items,
+        highlights: vec![
+            SeedSampleHighlightPayload {
+                item_slug: "local-first-software".to_string(),
+                quote_text: "In local-first software, the availability of your data does not depend on any server remaining online.".to_string(),
+                note_markdown: "Principio base de Librory: el disco local y SQLite son la única fuente de verdad.".to_string(),
+                page_number: 4,
+                color: "amber".to_string(),
+            },
+            SeedSampleHighlightPayload {
+                item_slug: "thinking-in-systems".to_string(),
+                quote_text: "Purposes are deduced from behavior, not from rhetoric or stated goals.".to_string(),
+                note_markdown: "Observar cómo se navega realmente la biblioteca importa más que la taxonomía teórica.".to_string(),
+                page_number: 14,
+                color: "sage".to_string(),
+            },
+        ],
+        flashcards: vec![
+            SeedSampleFlashcardPayload {
+                item_slug: "local-first-software".to_string(),
+                highlight_index: Some(0),
+                card_type: "cloze".to_string(),
+                front_markdown: "In local-first software, the {{availability of your data}} does not depend on {{any server remaining online}}.".to_string(),
+                back_markdown: "Principio base de Librory: el disco local y SQLite son la única fuente de verdad.".to_string(),
+                source_quote: "In local-first software, the availability of your data does not depend on any server remaining online.".to_string(),
+                page_number: Some(4),
+                highlight_color: Some("amber".to_string()),
+            },
+            SeedSampleFlashcardPayload {
+                item_slug: "thinking-in-systems".to_string(),
+                highlight_index: Some(1),
+                card_type: "qa".to_string(),
+                front_markdown: "Según Donella Meadows, ¿a partir de qué se deduce el propósito real de un sistema?".to_string(),
+                back_markdown: "A partir de su comportamiento observable en la práctica, no de su retórica ni de los objetivos declarados.".to_string(),
+                source_quote: "Purposes are deduced from behavior, not from rhetoric or stated goals.".to_string(),
+                page_number: Some(14),
+                highlight_color: Some("sage".to_string()),
+            },
+        ],
+        content_sections: vec![
+            SeedSampleContentSectionPayload {
+                item_slug: "local-first-software".to_string(),
+                page_number: 4,
+                section_title: "Seven Ideals for Local-First Software".to_string(),
+                content: "In local-first software, the availability of your data does not depend on any server remaining online. Full-text indexing stays on your own machine with zero cloud lock-in and instant offline search.".to_string(),
+            },
+            SeedSampleContentSectionPayload {
+                item_slug: "local-first-software".to_string(),
+                page_number: 12,
+                section_title: "Ownership and Long-Term Preservation".to_string(),
+                content: "Unlike SaaS silos where your archive can vanish when a startup pivots, storing EPUB, PDF, and SQLite databases locally guarantees agency over your personal library for decades.".to_string(),
+            },
+            SeedSampleContentSectionPayload {
+                item_slug: "thinking-in-systems".to_string(),
+                page_number: 14,
+                section_title: "Chapter 1: The Basics — Stocks, Flows, and Feedback".to_string(),
+                content: "Purposes are deduced from behavior, not from rhetoric or stated goals. A balancing feedback loop seeks equilibrium and resists sudden shocks inside complex adaptive systems.".to_string(),
+            },
+            SeedSampleContentSectionPayload {
+                item_slug: "sqlite-fts5-internals".to_string(),
+                page_number: 9,
+                section_title: "External Content Tables and BM25 Ranking".to_string(),
+                content: "An external-content FTS5 virtual table uses content_rowid to mirror paragraphs without duplicating raw document pages inside internal shadow storage, ranking matches with BM25.".to_string(),
+            },
+            SeedSampleContentSectionPayload {
+                item_slug: "effectual-entrepreneurship".to_string(),
+                page_number: 38,
+                section_title: "Bird-in-Hand and Affordable Loss".to_string(),
+                content: "Expert entrepreneurs start with who they are, what they know, and whom they know, iterating collaboratively with committed stakeholders rather than waiting for predictive forecasts.".to_string(),
+            },
+        ],
+        local_date,
+    }
+}
 
 pub fn validate_seed_payload(payload: &SeedSampleLibraryPayload) -> Result<Vec<String>, AppError> {
     for shelf in &payload.shelves {
@@ -326,10 +692,16 @@ pub fn seed_sample_library(
     if !payload.content_sections.is_empty() {
         let mut stmt_insert_sec = tx
             .prepare_cached(
-                "INSERT INTO book_content_sections (item_id, page_number, section_title, content)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO book_content_sections (item_id, page_number, section_title, content, content_zstd)
+                 VALUES (?1, ?2, ?3, '', ?4)",
             )
             .map_err(|err| AppError::from_sqlite("Error preparando sección demo", err))?;
+        let mut stmt_insert_fts = tx
+            .prepare_cached(
+                "INSERT INTO book_content_fts (rowid, section_title, content)
+                 VALUES (?1, ?2, ?3)",
+            )
+            .map_err(|err| AppError::from_sqlite("Error preparando FTS demo", err))?;
         let mut stmt_upsert_status = tx
             .prepare_cached(
                 "INSERT INTO book_index_status (
@@ -344,13 +716,19 @@ pub fn seed_sample_library(
                 let clean_title = clean_book_content_text(sec.section_title.trim(), 256);
                 let clean_body =
                     clean_book_content_text(sec.content.trim(), MAX_BOOK_CONTENT_SECTION_CHARS);
-                if clean_body.trim().is_empty() {
+                let body_trimmed = clean_body.trim();
+                if body_trimmed.is_empty() {
                     continue;
                 }
-                let words = clean_body.split_whitespace().count() as i64;
+                let compressed = compress_section_text(body_trimmed)?;
+                let words = body_trimmed.split_whitespace().count() as i64;
                 stmt_insert_sec
-                    .execute(params![item_id, sec.page_number, clean_title, clean_body])
+                    .execute(params![item_id, sec.page_number, clean_title, compressed])
                     .map_err(|err| AppError::from_sqlite("Error insertando sección demo", err))?;
+                let rowid = tx.last_insert_rowid();
+                stmt_insert_fts
+                    .execute(params![rowid, clean_title, body_trimmed])
+                    .map_err(|err| AppError::from_sqlite("Error indexando sección demo", err))?;
                 let entry = stats_by_item.entry(item_id.clone()).or_insert((0, 0));
                 entry.0 += 1;
                 entry.1 += words;
@@ -412,6 +790,33 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(remaining, 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn default_rust_sample_seed_populates_compressed_searchable_content() {
+        let pool = DbPool::open_in_memory().unwrap();
+        let payload = default_sample_seed_payload(Some("2026-12-15".to_string()));
+        let item_paths = validate_seed_payload(&payload).unwrap();
+        assert_eq!(item_paths.len(), 12);
+
+        pool.with_write_tx(|tx| seed_sample_library(tx, &payload, &item_paths))
+            .unwrap();
+
+        pool.with_read_tx(|tx| {
+            let hits = crate::db::repos::book_content::search_book_content_fts(
+                tx,
+                "cloud",
+                None,
+                None,
+                None,
+                Some(10),
+                Some(0),
+            )?;
+            assert_eq!(hits.total_hits, 1);
+            assert!(hits.hits[0].snippet.contains('\u{E000}'));
             Ok(())
         })
         .unwrap();

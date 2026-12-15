@@ -1,11 +1,12 @@
-import type { PDFWorker } from 'pdfjs-dist';
+import type { LocalEngine } from '@embedpdf/engine';
 import { isSafeStoredBookPath } from '@/lib/validation';
 import {
+  indexEpubBook,
   listUnindexedLocalBooks,
   replaceBookContentIndex,
 } from '@/services/bookContentRepository';
-import type { ExtractBookTextOptions } from '@/services/bookTextExtractor';
 import { readStoredFileBytes } from '@/services/fileService';
+import type { ExtractPdfTextOptions } from '@/services/pdfProcessor';
 import type {
   BookContentSectionInput,
   BookIndexState,
@@ -37,16 +38,18 @@ type IndexedListener = (itemId: string, status: BookIndexState) => void;
 export interface IndexingServiceDeps {
   listUnindexedLocalBooks: typeof listUnindexedLocalBooks;
   replaceBookContentIndex: typeof replaceBookContentIndex;
+  indexEpubBook: typeof indexEpubBook;
   readStoredFileBytes: typeof readStoredFileBytes;
-  extractEpubTextSections?: (
+  extractPdfTextSections?: (
     bytes: Uint8Array,
-    options?: ExtractBookTextOptions,
+    options?: ExtractPdfTextOptions,
   ) => Promise<BookContentSectionInput[]>;
 }
 
 const defaultDeps: IndexingServiceDeps = {
   listUnindexedLocalBooks,
   replaceBookContentIndex,
+  indexEpubBook,
   readStoredFileBytes,
 };
 
@@ -174,28 +177,34 @@ function ensureWorkerLoop(): Promise<void> {
   activeLoopToken = loopToken;
 
   const loopPromise: Promise<void> = (async () => {
-    const pdfWorkerState: {
-      worker: PDFWorker | null;
-      destroy: ((worker: PDFWorker | null | undefined) => void) | null;
+    const pdfEngineState: {
+      engine: LocalEngine | null;
+      destroy: ((engine: LocalEngine | null | undefined) => void) | null;
       extract:
         | typeof import('@/services/pdfProcessor')['extractPdfTextSections']
         | null;
     } = {
-      worker: null,
+      engine: null,
       destroy: null,
       extract: null,
     };
 
     const getPdfHelpers = async () => {
-      if (!pdfWorkerState.extract) {
+      if (activeDeps.extractPdfTextSections) {
+        return {
+          extractPdfTextSections: activeDeps.extractPdfTextSections,
+          engine: undefined,
+        };
+      }
+      if (!pdfEngineState.extract) {
         const mod = await import('@/services/pdfProcessor');
-        pdfWorkerState.extract = mod.extractPdfTextSections;
-        pdfWorkerState.destroy = mod.destroyPdfWorker;
-        pdfWorkerState.worker = mod.createPdfWorker();
+        pdfEngineState.extract = mod.extractPdfTextSections;
+        pdfEngineState.destroy = mod.destroyPdfEngine;
+        pdfEngineState.engine = mod.createPdfEngine();
       }
       return {
-        extractPdfTextSections: pdfWorkerState.extract,
-        worker: pdfWorkerState.worker ?? undefined,
+        extractPdfTextSections: pdfEngineState.extract,
+        engine: pdfEngineState.engine ?? undefined,
       };
     };
 
@@ -239,60 +248,66 @@ function ensureWorkerLoop(): Promise<void> {
             );
           }
 
-          const bytes = await activeDeps.readStoredFileBytes(candidate.file_path);
-          if (myGeneration !== runGeneration) {
-            break;
-          }
-          if (controller.signal.aborted) {
-            continue;
-          }
+          if (candidate.file_format === 'epub') {
+            const savedStatus = await activeDeps.indexEpubBook(
+              candidate.id,
+              candidate.file_path,
+            );
+            if (myGeneration !== runGeneration) {
+              break;
+            }
+            if (controller.signal.aborted) {
+              continue;
+            }
+            notifyItemIndexed(candidate.id, savedStatus.status);
+            if (myGeneration === runGeneration) {
+              completedInBatch += 1;
+            }
+          } else {
+            const bytes = await activeDeps.readStoredFileBytes(
+              candidate.file_path,
+            );
+            if (myGeneration !== runGeneration) {
+              break;
+            }
+            if (controller.signal.aborted) {
+              continue;
+            }
 
-          const onProgress = (current: number, total: number) => {
-            if (controller.signal.aborted || myGeneration !== runGeneration) return;
-            updateSnapshot({
-              currentUnit: current,
-              totalUnits: total,
+            const onProgress = (current: number, total: number) => {
+              if (controller.signal.aborted || myGeneration !== runGeneration) {
+                return;
+              }
+              updateSnapshot({
+                currentUnit: current,
+                totalUnits: total,
+              });
+            };
+
+            const { extractPdfTextSections, engine } = await getPdfHelpers();
+            const sections = await extractPdfTextSections(bytes, {
+              engine,
+              transferData: true,
+              signal: controller.signal,
+              onProgress,
             });
-          };
 
-          const sections =
-            candidate.file_format === 'epub'
-              ? await (async () => {
-                  const extractEpub =
-                    activeDeps.extractEpubTextSections ??
-                    (await import('@/services/bookTextExtractor'))
-                      .extractEpubTextSections;
-                  return extractEpub(bytes, {
-                    signal: controller.signal,
-                    onProgress,
-                  });
-                })()
-              : await (async () => {
-                  const { extractPdfTextSections, worker } =
-                    await getPdfHelpers();
-                  return extractPdfTextSections(bytes, {
-                    worker,
-                    transferData: true,
-                    signal: controller.signal,
-                    onProgress,
-                  });
-                })();
+            if (myGeneration !== runGeneration) {
+              break;
+            }
+            if (controller.signal.aborted) {
+              continue;
+            }
 
-          if (myGeneration !== runGeneration) {
-            break;
-          }
-          if (controller.signal.aborted) {
-            continue;
-          }
-
-          const savedStatus = await activeDeps.replaceBookContentIndex({
-            item_id: candidate.id,
-            sections,
-            status: 'indexed',
-          });
-          notifyItemIndexed(candidate.id, savedStatus.status);
-          if (myGeneration === runGeneration) {
-            completedInBatch += 1;
+            const savedStatus = await activeDeps.replaceBookContentIndex({
+              item_id: candidate.id,
+              sections,
+              status: 'indexed',
+            });
+            notifyItemIndexed(candidate.id, savedStatus.status);
+            if (myGeneration === runGeneration) {
+              completedInBatch += 1;
+            }
           }
         } catch (err) {
           const isAbort =
@@ -331,10 +346,10 @@ function ensureWorkerLoop(): Promise<void> {
         }
       }
     } finally {
-      if (pdfWorkerState.destroy && pdfWorkerState.worker) {
-        pdfWorkerState.destroy(pdfWorkerState.worker);
+      if (pdfEngineState.destroy && pdfEngineState.engine) {
+        pdfEngineState.destroy(pdfEngineState.engine);
       }
-      pdfWorkerState.worker = null;
+      pdfEngineState.engine = null;
 
       if (activeLoopToken === loopToken) {
         workerPromise = null;

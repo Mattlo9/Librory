@@ -33,6 +33,7 @@ interface ReaderSidePanelProps {
     fromSelection: boolean,
   ) => void | Promise<void>;
   onJumpToPage: (page: number) => void;
+  onJumpToHighlight?: (entry: Highlight) => void;
   pendingQuoteInsert: ReaderNoteQuoteInsert | null;
   onConsumeQuoteInsert: () => void;
   onClose: () => void;
@@ -58,6 +59,7 @@ export function ReaderSidePanel({
   onDraftChange,
   onHighlightCreated,
   onJumpToPage,
+  onJumpToHighlight,
   pendingQuoteInsert,
   onConsumeQuoteInsert,
   onClose,
@@ -158,6 +160,7 @@ export function ReaderSidePanel({
           onDraftChange={onDraftChange}
           onHighlightCreated={onHighlightCreated}
           onJumpToPage={onJumpToPage}
+          onJumpToHighlight={onJumpToHighlight}
           onClose={onClose}
         />
       </div>

@@ -1,6 +1,8 @@
 import type {
   ActivityRange,
   ActivityStatsSqlPayload,
+  AnkiExportReport,
+  BackupReport,
   BookContentSearchResponse,
   BookIndexStatus,
   BookIndexSummary,
@@ -12,6 +14,9 @@ import type {
   CreateShelfInput,
   CreateStudySessionInput,
   CreateTagInput,
+  EpubBookManifest,
+  EpubChapterPayload,
+  EpubMetadataReport,
   FileFormat,
   FlashcardStatsSummary,
   FlashcardType,
@@ -57,39 +62,6 @@ import type {
   VaultExportResult,
 } from '@/types/domain';
 
-export interface SeedSampleLibraryPayload {
-  shelves: Array<{
-    key: string;
-    name: string;
-    parent_key: string | null;
-    category: string;
-    sort_order: number;
-  }>;
-  tags: Array<{
-    key: string;
-    name: string;
-    color: string;
-  }>;
-  items: Array<{
-    slug: string;
-    title: string;
-    author: string;
-    type: ItemType;
-    status: ItemStatus;
-    file_format: FileFormat;
-    page_count: number;
-    current_page: number;
-    notes: string;
-    opened_at: string | null;
-    shelves: string[];
-    tags: string[];
-  }>;
-  highlights: unknown[];
-  flashcards: unknown[];
-  content_sections: unknown[];
-  local_date: string;
-}
-
 export interface IpcCommandMap {
   // Files & OS Integration
   ensure_storage_directories: { args: void; result: StorageDiagnostics };
@@ -107,13 +79,29 @@ export interface IpcCommandMap {
     args: { suggestedFilename: string; content: string };
     result: string | null;
   };
-  export_obsidian_vault: {
-    args: { entries: Array<{ filename: string; folder: string; content: string }> };
+  export_obsidian_vault_from_db: {
+    args: void;
     result: VaultExportResult | null;
   };
-  export_anki_tsv: {
-    args: { suggestedFilename: string; content: string };
-    result: string | null;
+  export_anki_tsv_from_db: {
+    args: { itemId?: string | null; suggestedFilename?: string | null };
+    result: AnkiExportReport | null;
+  };
+  backup_database: {
+    args: void;
+    result: BackupReport | null;
+  };
+  epub_extract_metadata: {
+    args: { relativePath: string };
+    result: EpubMetadataReport;
+  };
+  epub_open_book: {
+    args: { relativePath: string };
+    result: EpubBookManifest;
+  };
+  epub_get_chapter: {
+    args: { relativePath: string; chapterIndex: number };
+    result: EpubChapterPayload;
   };
 
   // Library Items
@@ -228,7 +216,7 @@ export interface IpcCommandMap {
 
   // Seed
   db_seed_sample_library: {
-    args: { payload: SeedSampleLibraryPayload };
+    args: { localDate?: string | null };
     result: void;
   };
   db_clear_sample_library: { args: void; result: string[] };
@@ -333,6 +321,10 @@ export interface IpcCommandMap {
   // Book Content Search & Indexing
   db_replace_book_content_index: {
     args: { input: ReplaceBookContentInput };
+    result: BookIndexStatus;
+  };
+  db_index_epub_book: {
+    args: { itemId: string; relativePath: string };
     result: BookIndexStatus;
   };
   db_search_book_content_fts: {

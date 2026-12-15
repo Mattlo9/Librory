@@ -1,4 +1,5 @@
-import type { PDFWorker } from 'pdfjs-dist';
+import type { LocalEngine } from '@embedpdf/engine';
+import { encodeRasterBytesToWebp } from '@/lib/imageEncoding';
 import { cleanMetadataString, isSafeStoredBookPath } from '@/lib/validation';
 import {
   bulkDeleteItems,
@@ -7,6 +8,8 @@ import {
 } from '@/services/bookRepository';
 import {
   copyExternalBookToLibrary,
+  epubExtractMetadata,
+  epubReadCoverImage,
   openStoredBook,
   readStoredFileBytes,
   removeStoredFile,
@@ -118,20 +121,38 @@ export function inferInitialItemType(
 async function extractDocumentMetadata(
   relativePath: string,
   format: FileFormat,
-  pdfWorker?: PDFWorker,
+  pdfEngine?: LocalEngine,
 ): Promise<ExtractedDocumentMeta> {
-  const bytes = await readStoredFileBytes(relativePath);
-
   if (format === 'pdf') {
-    const { extractPdfMetadataAndCover } = await import('@/services/pdfProcessor');
+    const bytes = await readStoredFileBytes(relativePath);
+    const { extractPdfMetadataAndCover } = await import(
+      '@/services/pdfProcessor'
+    );
     return extractPdfMetadataAndCover(bytes, {
-      worker: pdfWorker,
+      engine: pdfEngine,
       transferData: true,
     });
   }
 
-  const { extractEpubMetadataAndCover } = await import('@/services/epubProcessor');
-  return extractEpubMetadataAndCover(bytes);
+  const meta = await epubExtractMetadata(relativePath);
+  let coverWebpBytes: Uint8Array | null = null;
+  if (meta.hasCover) {
+    try {
+      const coverRaw = await epubReadCoverImage(relativePath);
+      if (coverRaw) {
+        coverWebpBytes = await encodeRasterBytesToWebp(coverRaw);
+      }
+    } catch {
+      coverWebpBytes = null;
+    }
+  }
+
+  return {
+    title: meta.title,
+    author: meta.author,
+    pageCount: meta.pageCount,
+    coverWebpBytes,
+  };
 }
 
 export async function importLocalFiles(
@@ -153,25 +174,27 @@ export async function importLocalFiles(
   const total = sourcePaths.length;
   let startedCount = 0;
 
-  const pdfWorkerState: {
-    promise: Promise<PDFWorker> | null;
-    worker: PDFWorker | null;
-    destroy: ((worker: PDFWorker | null | undefined) => void) | null;
+  const pdfEngineState: {
+    promise: Promise<LocalEngine> | null;
+    engine: LocalEngine | null;
+    destroy: ((engine: LocalEngine | null | undefined) => void) | null;
   } = {
     promise: null,
-    worker: null,
+    engine: null,
     destroy: null,
   };
 
-  const getSharedPdfWorker = (): Promise<PDFWorker> => {
-    if (!pdfWorkerState.promise) {
-      pdfWorkerState.promise = import('@/services/pdfProcessor').then((mod) => {
-        pdfWorkerState.destroy = mod.destroyPdfWorker;
-        pdfWorkerState.worker = mod.createPdfWorker();
-        return pdfWorkerState.worker;
-      });
+  const getSharedPdfEngine = (): Promise<LocalEngine> => {
+    if (!pdfEngineState.promise) {
+      pdfEngineState.promise = import('@/services/pdfProcessor').then(
+        (mod) => {
+          pdfEngineState.destroy = mod.destroyPdfEngine;
+          pdfEngineState.engine = mod.createPdfEngine();
+          return pdfEngineState.engine;
+        },
+      );
     }
-    return pdfWorkerState.promise;
+    return pdfEngineState.promise;
   };
 
   try {
@@ -231,14 +254,14 @@ export async function importLocalFiles(
 
           if (report.fileSize <= MAX_METADATA_EXTRACT_BYTES) {
             try {
-              const pdfWorker =
+              const pdfEngine =
                 report.fileFormat === 'pdf'
-                  ? await getSharedPdfWorker()
+                  ? await getSharedPdfEngine()
                   : undefined;
               extracted = await extractDocumentMetadata(
                 report.filePath,
                 report.fileFormat,
-                pdfWorker,
+                pdfEngine,
               );
             } catch (metaError) {
               // Reject structural archive bombs cleanly; allow benign cover-thumbnail failures to fall back.
@@ -303,11 +326,11 @@ export async function importLocalFiles(
       },
     );
   } finally {
-    if (pdfWorkerState.promise) {
-      await pdfWorkerState.promise.catch(() => null);
+    if (pdfEngineState.promise) {
+      await pdfEngineState.promise.catch(() => null);
     }
-    pdfWorkerState.destroy?.(pdfWorkerState.worker);
-    pdfWorkerState.worker = null;
+    pdfEngineState.destroy?.(pdfEngineState.engine);
+    pdfEngineState.engine = null;
   }
 
   onProgress?.({

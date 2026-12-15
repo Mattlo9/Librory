@@ -1,6 +1,8 @@
 export const COVER_TARGET_WIDTH = 640;
 export const COVER_MAX_HEIGHT = 1280;
 export const COVER_WEBP_QUALITY = 0.9;
+const MAX_RASTER_COVER_BYTES = 15 * 1024 * 1024;
+const MAX_RASTER_COVER_PIXELS = 25_000_000;
 
 /**
  * Downscales an image source to target dimensions using progressive 2x halving passes
@@ -77,4 +79,67 @@ export async function canvasToWebpBytes(
 
   const buffer = await blob.arrayBuffer();
   return new Uint8Array(buffer);
+}
+
+/**
+ * Decodes an untrusted raster image buffer (JPEG/PNG/WebP/GIF/AVIF/BMP), bounds its
+ * pixel dimensions, downscales cleanly via 2x halving, and re-encodes as WebP.
+ */
+export async function encodeRasterBytesToWebp(
+  imageBytes: Uint8Array,
+): Promise<Uint8Array | null> {
+  if (
+    imageBytes.byteLength === 0 ||
+    imageBytes.byteLength > MAX_RASTER_COVER_BYTES
+  ) {
+    return null;
+  }
+
+  const blob = new Blob([imageBytes as Uint8Array<ArrayBuffer>]);
+  let bitmap: ImageBitmap | null = null;
+  let canvas: HTMLCanvasElement | null = null;
+
+  try {
+    bitmap = await createImageBitmap(blob);
+    if (
+      bitmap.width === 0 ||
+      bitmap.height === 0 ||
+      bitmap.width * bitmap.height > MAX_RASTER_COVER_PIXELS
+    ) {
+      return null;
+    }
+
+    const scale = Math.min(
+      1,
+      COVER_TARGET_WIDTH / bitmap.width,
+      COVER_MAX_HEIGHT / bitmap.height,
+    );
+    const targetWidth = Math.max(
+      1,
+      Math.min(COVER_TARGET_WIDTH, Math.round(bitmap.width * scale)),
+    );
+    const targetHeight = Math.max(
+      1,
+      Math.min(COVER_MAX_HEIGHT, Math.round(bitmap.height * scale)),
+    );
+
+    canvas = drawImageHighQuality(
+      bitmap,
+      bitmap.width,
+      bitmap.height,
+      targetWidth,
+      targetHeight,
+    );
+    if (!canvas) return null;
+
+    return await canvasToWebpBytes(canvas);
+  } catch {
+    return null;
+  } finally {
+    bitmap?.close();
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
 }

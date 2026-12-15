@@ -97,8 +97,14 @@ jobs:
       - name: Frontend unit tests
         run: bun test
 
+      - name: Verify IPC contract
+        run: node scripts/verify-ipc-contract.mjs
+
       - name: Frontend production build
         run: bun run build:vite
+
+      - name: Verify production dist bundle
+        run: node scripts/smoke-dist.mjs dist generic
 
   rust:
     needs: changes

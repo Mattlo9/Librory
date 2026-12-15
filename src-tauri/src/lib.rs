@@ -43,6 +43,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
+        .register_asynchronous_uri_scheme_protocol("librory-book", |ctx, request, responder| {
+            let app_handle = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let response =
+                    services::book_protocol::handle_book_protocol_request(&app_handle, &request);
+                responder.respond(response);
+            });
+        })
         .manage(services::import::ApprovedImportPaths::default())
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
@@ -65,8 +73,13 @@ pub fn run() {
             commands::files::pick_importable_files,
             commands::files::import_book_file,
             commands::files::export_markdown_file,
-            commands::files::export_obsidian_vault,
-            commands::files::export_anki_tsv,
+            commands::files::export_obsidian_vault_from_db,
+            commands::files::export_anki_tsv_from_db,
+            commands::files::backup_database,
+            commands::files::epub_extract_metadata,
+            commands::files::epub_read_cover_image,
+            commands::files::epub_open_book,
+            commands::files::epub_get_chapter,
             // Library, Shelves, Tags & Highlights commands
             commands::library::db_list_items,
             commands::library::db_list_items_with_relations,
@@ -133,6 +146,7 @@ pub fn run() {
             commands::study::db_get_study_evolution_stats,
             // Book Full-Text Search & Indexing commands
             commands::search::db_replace_book_content_index,
+            commands::search::db_index_epub_book,
             commands::search::db_search_book_content_fts,
             commands::search::db_get_book_index_summary,
             commands::search::db_get_item_index_status,
@@ -203,10 +217,12 @@ mod tests {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
             .expect("valid tauri.conf.json");
         let security = &conf["app"]["security"];
-        // `@embedpdf/viewer` bundles Preact, whose VNode cloning throws TypeError if Object.prototype is frozen.
-        assert_eq!(security["freezePrototype"], serde_json::Value::Bool(false));
+        // Phase 3 removed @embedpdf/viewer (Preact), restoring freezePrototype hardening.
+        assert_eq!(security["freezePrototype"], serde_json::Value::Bool(true));
         let csp = security["csp"].as_str().expect("csp string");
         assert!(csp.contains("worker-src 'self' blob:"));
         assert!(csp.contains("'wasm-unsafe-eval'"));
+        assert!(csp.contains("librory-book:"));
+        assert!(csp.contains("http://librory-book.localhost"));
     }
 }

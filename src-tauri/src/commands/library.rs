@@ -1,9 +1,8 @@
 use crate::db::dto::{
     CreateHighlightInput, CreateItemInput, CreateShelfInput, CreateTagInput, FtsSearchResult,
     Highlight, HighlightWithItem, ItemFilePathsRow, ItemFilter, LibraryItem,
-    LibraryItemWithRelations, NavigationCounts, SaveReadingProgressInput, SeedSampleLibraryPayload,
-    Shelf, ShelfWithCount, Tag, TagWithCount, UpdateHighlightInput, UpdateItemInput,
-    UpdateShelfInput, UpdateTagInput,
+    LibraryItemWithRelations, NavigationCounts, SaveReadingProgressInput, Shelf, ShelfWithCount,
+    Tag, TagWithCount, UpdateHighlightInput, UpdateItemInput, UpdateShelfInput, UpdateTagInput,
 };
 use crate::db::{repos, DbState};
 use crate::error::AppError;
@@ -418,8 +417,9 @@ pub async fn db_delete_highlight(
 #[tauri::command]
 pub async fn db_seed_sample_library(
     state: tauri::State<'_, DbState>,
-    payload: SeedSampleLibraryPayload,
+    local_date: Option<String>,
 ) -> Result<(), AppError> {
+    let payload = repos::seed::default_sample_seed_payload(local_date);
     let item_paths = repos::seed::validate_seed_payload(&payload)?;
     state
         .run_write_tx(move |tx| repos::seed::seed_sample_library(tx, &payload, &item_paths))
