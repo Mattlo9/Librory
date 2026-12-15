@@ -781,16 +781,16 @@ fn render_lines_segment_anki(segment: &str) -> String {
     let mut blocks: Vec<String> = Vec::new();
     let mut i = 0usize;
 
-    let parse_ul = |line: &str| -> Option<&str> {
+    fn parse_ul(line: &str) -> Option<&str> {
         let t = line.trim();
         t.strip_prefix("- ")
             .or_else(|| t.strip_prefix("* "))
             .map(str::trim_start)
             .filter(|s| !s.is_empty())
-    };
-    let parse_ol = |line: &str| -> Option<&str> {
+    }
+    fn parse_ol(line: &str) -> Option<&str> {
         let t = line.trim();
-        let digits = t.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let digits = t.bytes().take_while(u8::is_ascii_digit).count();
         if digits > 0 && t[digits..].starts_with(". ") {
             let rest = t[digits + 2..].trim_start();
             if !rest.is_empty() {
@@ -798,8 +798,8 @@ fn render_lines_segment_anki(segment: &str) -> String {
             }
         }
         None
-    };
-    let parse_heading = |line: &str| -> Option<&str> {
+    }
+    fn parse_heading(line: &str) -> Option<&str> {
         let t = line.trim();
         let hashes = t.bytes().take_while(|&b| b == b'#').count();
         if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
@@ -809,7 +809,7 @@ fn render_lines_segment_anki(segment: &str) -> String {
             }
         }
         None
-    };
+    }
 
     while i < lines.len() {
         let trimmed = lines[i].trim();
