@@ -252,7 +252,8 @@ fn validate_target_save_path(
         ));
     }
     ensure_not_symlink(parent).map_err(AppError::validation)?;
-    Ok((resolved, parent.to_path_buf()))
+    let parent_buf = parent.to_path_buf();
+    Ok((resolved, parent_buf))
 }
 
 fn open_readonly_sqlite(db_path: &Path) -> Result<Connection, AppError> {
@@ -842,7 +843,7 @@ pub fn backup_full_library_to_path(
         zip.write_all(&manifest_json)
             .map_err(|_| AppError::io("Error escribiendo manifest.json al archivo .zip."))?;
 
-        let mut finished_file = zip
+        let finished_file = zip
             .finish()
             .map_err(|_| AppError::io("Error finalizando el archivo .zip de respaldo."))?;
         finished_file

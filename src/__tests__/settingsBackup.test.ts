@@ -185,6 +185,16 @@ describe('Settings preference sections', () => {
       win.document.body.appendChild(container);
       const root = createRoot(container as unknown as Element);
 
+      const prevState = usePreferencesStore.getState();
+      const prevSnapshot = {
+        groupByShelf: prevState.groupByShelf,
+        sortBy: prevState.sortBy,
+        focusMinutes: prevState.focusMinutes,
+        shortBreakMinutes: prevState.shortBreakMinutes,
+        longBreakMinutes: prevState.longBreakMinutes,
+        soundEnabled: prevState.soundEnabled,
+        autoStartNext: prevState.autoStartNext,
+      };
       usePreferencesStore.setState({
         groupByShelf: true,
         sortBy: 'created_desc',
@@ -195,45 +205,49 @@ describe('Settings preference sections', () => {
         autoStartNext: false,
       });
 
-      await act(async () => {
-        root.render(
-          createElement(
-            'div',
-            null,
-            createElement(AppearanceSettingsSection),
-            createElement(PomodoroSettingsSection),
-          ),
+      try {
+        await act(async () => {
+          root.render(
+            createElement(
+              'div',
+              null,
+              createElement(AppearanceSettingsSection),
+              createElement(PomodoroSettingsSection),
+            ),
+          );
+        });
+
+        const sortSelect = container.querySelector('#settings-sort-select');
+        expect(sortSelect).not.toBeNull();
+
+        await act(async () => {
+          if (sortSelect) {
+            (sortSelect as unknown as HTMLSelectElement).value = 'title_asc';
+            sortSelect.dispatchEvent(new win.Event('change', { bubbles: true }));
+          }
+        });
+        expect(usePreferencesStore.getState().sortBy).toBe('title_asc');
+
+        const presetBtn = Array.from(container.querySelectorAll('button')).find(
+          (b) => b.textContent?.trim() === '50 / 10',
         );
-      });
+        expect(presetBtn).not.toBeUndefined();
 
-      const sortSelect = container.querySelector('#settings-sort-select');
-      expect(sortSelect).not.toBeNull();
+        await act(async () => {
+          presetBtn?.dispatchEvent(
+            new win.MouseEvent('click', { bubbles: true }),
+          );
+        });
+        expect(usePreferencesStore.getState().focusMinutes).toBe(50);
+        expect(usePreferencesStore.getState().shortBreakMinutes).toBe(10);
+        expect(usePreferencesStore.getState().longBreakMinutes).toBe(20);
 
-      await act(async () => {
-        if (sortSelect) {
-          (sortSelect as unknown as HTMLSelectElement).value = 'title_asc';
-          sortSelect.dispatchEvent(new win.Event('change', { bubbles: true }));
-        }
-      });
-      expect(usePreferencesStore.getState().sortBy).toBe('title_asc');
-
-      const presetBtn = Array.from(container.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === '50 / 10',
-      );
-      expect(presetBtn).not.toBeUndefined();
-
-      await act(async () => {
-        presetBtn?.dispatchEvent(
-          new win.MouseEvent('click', { bubbles: true }),
-        );
-      });
-      expect(usePreferencesStore.getState().focusMinutes).toBe(50);
-      expect(usePreferencesStore.getState().shortBreakMinutes).toBe(10);
-      expect(usePreferencesStore.getState().longBreakMinutes).toBe(20);
-
-      await act(async () => {
-        root.unmount();
-      });
+        await act(async () => {
+          root.unmount();
+        });
+      } finally {
+        usePreferencesStore.setState(prevSnapshot);
+      }
     }),
   );
 });

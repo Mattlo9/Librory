@@ -172,12 +172,14 @@ pub fn verify_migration_compatibility(conn: &Connection) -> Result<i64, AppError
             .map_err(|err| {
                 AppError::from_sqlite("Error consultando migraciones del respaldo", err)
             })?;
-        stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
-        })
-        .map_err(|err| AppError::from_sqlite("Error leyendo migraciones del respaldo", err))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| AppError::from_sqlite("Error iterando migraciones del respaldo", err))?
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })
+            .map_err(|err| AppError::from_sqlite("Error leyendo migraciones del respaldo", err))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| AppError::from_sqlite("Error iterando migraciones del respaldo", err))?;
+        rows
     };
 
     if applied.is_empty() {
