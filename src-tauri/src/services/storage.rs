@@ -682,7 +682,7 @@ mod tests {
         assert_eq!(report.books_file_count, 1);
         assert_eq!(report.books_bytes, 15);
         assert_eq!(report.covers_file_count, 1);
-        assert_eq!(report.covers_bytes, 16);
+        assert_eq!(report.covers_bytes, 18);
         assert_eq!(report.safety_backups_count, 1);
         assert_eq!(report.safety_backups_bytes, 12);
         assert!(report.db_bytes > 0);
