@@ -2214,7 +2214,7 @@ dependencies = [
 
 [[package]]
 name = "librory"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "hex",
  "quick-xml",
