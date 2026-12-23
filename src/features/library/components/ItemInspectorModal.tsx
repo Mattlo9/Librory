@@ -11,6 +11,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { InspectorCoverPanel } from '@/features/library/components/InspectorCoverPanel';
 import { InspectorMetadataForm } from '@/features/library/components/InspectorMetadataForm';
+import { InspectorNotesSection } from '@/features/library/components/InspectorNotesSection';
 import { InspectorRelationsSection } from '@/features/library/components/InspectorRelationsSection';
 import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import type {
@@ -110,6 +111,8 @@ export const ItemInspectorModal = memo(function ItemInspectorModal({
                 shelves={shelves}
                 tags={tags}
               />
+              <Separator />
+              <InspectorNotesSection item={activeItem} />
             </div>
           ) : itemId ? (
             <p className="px-5 py-10 text-center text-xs text-muted-foreground">

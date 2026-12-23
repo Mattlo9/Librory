@@ -1,8 +1,10 @@
 import {
   Check,
   Copy,
+  FileText,
   Highlighter,
   Layers,
+  Loader2,
   Pencil,
   Plus,
   Trash2,
@@ -32,6 +34,7 @@ import {
   useDeleteHighlight,
   useUpdateHighlight,
 } from '@/features/highlights/hooks/useHighlights';
+import { useCompileHighlightsToNote } from '@/features/notes/hooks/useCompileHighlightsToNote';
 import {
   formatHighlightAsMarkdown,
   HIGHLIGHT_BORDER_CLASS,
@@ -229,6 +232,11 @@ export function ReaderHighlightsPanel({
   const updateHighlight = useUpdateHighlight();
   const deleteHighlight = useDeleteHighlight();
   const { idSet: flashcardHighlightIds } = useFlashcardHighlightIds(true);
+  const {
+    compileToNote,
+    isPending: isCompilingNote,
+    error: compileNoteError,
+  } = useCompileHighlightsToNote();
 
   const [scope, setScope] = useState<'all' | 'page'>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -467,6 +475,38 @@ export function ReaderHighlightsPanel({
           </div>
         </>
       )}
+
+      {highlights.length > 0 ? (
+        <div className="border-b border-border/60 bg-secondary/25 px-4 py-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={isCompilingNote}
+            onClick={() => {
+              void compileToNote({
+                itemId,
+                title: itemTitle,
+                author: itemAuthor,
+                highlights,
+              });
+            }}
+            className="w-full justify-center gap-1.5 text-[11px]"
+          >
+            {isCompilingNote ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <FileText className="size-3 text-accent-brand" />
+            )}
+            <span>Compilar en nota ({highlights.length})</span>
+          </Button>
+          {compileNoteError ? (
+            <p role="alert" className="mt-1 text-[11px] text-destructive">
+              {compileNoteError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-3 p-4">

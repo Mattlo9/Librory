@@ -132,10 +132,10 @@ export function useNoteBacklinks(noteId: string | null, title: string) {
   return useQuery({
     queryKey: queryKeys.noteBacklinks(noteId ?? '', trimmedTitle),
     queryFn: () =>
-      noteId && trimmedTitle
+      noteId !== null && trimmedTitle
         ? listNoteBacklinks(noteId, trimmedTitle)
         : Promise.resolve([]),
-    enabled: Boolean(tauriActive && noteId && trimmedTitle),
+    enabled: Boolean(tauriActive && noteId !== null && trimmedTitle),
   });
 }
 

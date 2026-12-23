@@ -36,6 +36,7 @@ export interface NavigationState {
   commandPaletteOpen: boolean;
   selectedItemId: string | null;
   readerTarget: { itemId: string; page?: number; searchQuery?: string } | null;
+  pendingNoteId: string | null;
   contentSearchQuery: string;
   contentSearchItemId: string | null;
   liveCoverSize: number | null;
@@ -51,6 +52,8 @@ export interface NavigationState {
   setSelectedItemId: (id: string | null) => void;
   openReader: (itemId: string, page?: number, searchQuery?: string) => void;
   closeReader: () => void;
+  openNote: (noteId: string) => void;
+  clearPendingNoteId: () => void;
   setContentSearchQuery: (query: string) => void;
   setContentSearchItemId: (itemId: string | null) => void;
   openContentSearch: (query?: string, itemId?: string | null) => void;
@@ -67,6 +70,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   commandPaletteOpen: false,
   selectedItemId: null,
   readerTarget: null,
+  pendingNoteId: null,
   contentSearchQuery: '',
   contentSearchItemId: null,
   liveCoverSize: null,
@@ -157,6 +161,18 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   },
 
   closeReader: () => set({ readerTarget: null }),
+
+  openNote: (noteId) => {
+    set({
+      pendingNoteId: noteId,
+      selectedItemId: null,
+      readerTarget: null,
+      commandPaletteOpen: false,
+    });
+    get().navigate('notes');
+  },
+
+  clearPendingNoteId: () => set({ pendingNoteId: null }),
 
   setContentSearchQuery: (contentSearchQuery) => set({ contentSearchQuery }),
 

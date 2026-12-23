@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { NotebookPen, Plus } from 'lucide-react';
+import { ChevronDown, FileText, NotebookPen, Plus } from 'lucide-react';
 import {
   useCallback,
   useDeferredValue,
@@ -10,6 +10,14 @@ import {
 } from 'react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -33,6 +41,11 @@ import {
   useUpdateNote,
 } from '@/features/notes/hooks/useNotes';
 import {
+  buildCreateNoteInputFromTemplate,
+  NOTE_TEMPLATES,
+  type NoteTemplateId,
+} from '@/features/notes/lib/noteTemplates';
+import {
   buildObsidianMarkdown,
   exportNotesVaultToFolder,
   exportSingleNoteToFile,
@@ -44,6 +57,7 @@ import {
   getNoteById,
   normalizeNoteTags,
 } from '@/services/noteRepository';
+import { useNavigationStore } from '@/store/navigationStore';
 import type {
   NoteMetaWithItem,
   NoteWithItem,
@@ -70,6 +84,8 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const createNoteMutation = useCreateNote();
   const updateNoteMutation = useUpdateNote();
   const deleteNoteMutation = useDeleteNote();
+  const pendingNoteId = useNavigationStore((s) => s.pendingNoteId);
+  const clearPendingNoteId = useNavigationStore((s) => s.clearPendingNoteId);
 
   const [folderFilter, setFolderFilter] = useState<string>('all');
   const [bookFilterId, setBookFilterId] = useState<string>('all');
@@ -292,18 +308,43 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   }, [sourcePool, folderFilter, bookFilterId]);
 
   useEffect(() => {
-    if (allNotes.length === 0) {
-      if (selectedNoteId !== null) setSelectedNoteId(null);
+    if (!pendingNoteId) return;
+    void flushPendingSave();
+    draftRef.current = null;
+    setDraft(null);
+    setSelectedNoteId(pendingNoteId);
+    clearPendingNoteId();
+  }, [pendingNoteId, flushPendingSave, clearPendingNoteId]);
+
+  useEffect(() => {
+    if (notesMetaQuery.isLoading || pendingNoteId) {
       return;
     }
-    if (selectedNoteId && allNotes.some((n) => n.id === selectedNoteId)) {
+    if (allNotes.length === 0) {
+      if (selectedNoteId !== null && selectedNote?.id !== selectedNoteId) {
+        setSelectedNoteId(null);
+      }
+      return;
+    }
+    if (
+      selectedNoteId &&
+      (allNotes.some((n) => n.id === selectedNoteId) ||
+        selectedNote?.id === selectedNoteId)
+    ) {
       return;
     }
     const first = filteredNotes[0] ?? allNotes[0];
     if (first) {
       setSelectedNoteId(first.id);
     }
-  }, [allNotes, filteredNotes, selectedNoteId]);
+  }, [
+    notesMetaQuery.isLoading,
+    pendingNoteId,
+    allNotes,
+    filteredNotes,
+    selectedNoteId,
+    selectedNote?.id,
+  ]);
 
   // Sync draft only when switching to a different loaded note so active typing is preserved.
   useEffect(() => {
@@ -407,6 +448,42 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       }
       window.setTimeout(() => {
         textareaRef.current?.focus();
+      }, 30);
+    },
+    [flushPendingSave, folderFilter, bookFilterId, viewMode],
+  );
+
+  const handleCreateFromTemplate = useCallback(
+    async (templateId: NoteTemplateId) => {
+      await flushPendingSave();
+      const activeFolder =
+        folderFilter !== 'all' && folderFilter !== '__root__'
+          ? folderFilter
+          : undefined;
+      const defaultItemId =
+        bookFilterId !== 'all' && bookFilterId !== '__none__'
+          ? bookFilterId
+          : null;
+
+      const created = await createMutateAsyncRef.current(
+        buildCreateNoteInputFromTemplate(templateId, {
+          folder: activeFolder,
+          itemId: defaultItemId,
+        }),
+      );
+
+      draftRef.current = null;
+      setSelectedNoteId(created.id);
+      if (viewMode === 'preview') {
+        setViewMode('split');
+      }
+      window.setTimeout(() => {
+        if (templateId === 'blank') {
+          textareaRef.current?.focus();
+        } else {
+          titleInputRef.current?.focus();
+          titleInputRef.current?.select();
+        }
       }, 30);
     },
     [flushPendingSave, folderFilter, bookFilterId, viewMode],
@@ -735,6 +812,9 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         bookOptions={bookOptions}
         createPending={createNoteMutation.isPending}
         onCreateNote={() => void handleCreateNote()}
+        onCreateFromTemplate={(templateId) =>
+          void handleCreateFromTemplate(templateId)
+        }
         onExportVault={() => void handleExportVault()}
         onSelectNote={selectNote}
         onTogglePin={(note) => void handleTogglePinNote(note)}
@@ -761,15 +841,57 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
               title="Tu espacio de notas Markdown"
               description="Redacta apuntes con [[wikilinks]], checklists, etiquetas y citas de tus libros, y expórtalos cuando quieras en formato compatible con Obsidian."
               actions={
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={createNoteMutation.isPending}
-                  onClick={() => void handleCreateNote()}
-                >
-                  <Plus className="size-4" />
-                  Crear primera nota
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={createNoteMutation.isPending}
+                    onClick={() => void handleCreateNote()}
+                  >
+                    <Plus className="size-4" />
+                    Crear primera nota
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={createNoteMutation.isPending}
+                        className="gap-1.5"
+                      >
+                        <FileText className="size-4" />
+                        <span>Desde plantilla</span>
+                        <ChevronDown className="size-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="center" className="w-64">
+                      <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                        Plantillas de notas
+                      </DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      {NOTE_TEMPLATES.map((template) => (
+                        <DropdownMenuItem
+                          key={template.id}
+                          onSelect={() =>
+                            void handleCreateFromTemplate(template.id)
+                          }
+                          className="flex items-start gap-2 py-2"
+                        >
+                          <FileText className="mt-0.5 size-3.5 shrink-0 text-accent-brand" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-foreground">
+                              {template.name}
+                            </p>
+                            <p className="text-[10.5px] text-muted-foreground">
+                              {template.description}
+                            </p>
+                          </div>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               }
             />
           </div>
@@ -783,6 +905,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
             saveStatus={saveStatus}
             tagInput={tagInput}
             uniqueFolders={uniqueFolders}
+            noteOptions={allNotes}
             bookOptions={bookOptions}
             existingTitles={titleLookup.titles}
             titleInputRef={titleInputRef}

@@ -18,7 +18,7 @@ import {
   Quote,
   Trash2,
 } from 'lucide-react';
-import { memo, type RefObject } from 'react';
+import { memo, type RefObject, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -31,9 +31,16 @@ import { MarkdownPreview } from '@/components/ui/markdown-preview';
 import { NoteBacklinksBar } from '@/features/notes/components/NoteBacklinksBar';
 import { NoteFrontmatterBar } from '@/features/notes/components/NoteFrontmatterBar';
 import { NoteHighlightInsertPopover } from '@/features/notes/components/NoteHighlightInsertPopover';
+import { NoteWikilinkMenu } from '@/features/notes/components/NoteWikilinkMenu';
 import type { NoteAutosaveStatus } from '@/features/notes/lib/noteAutosaveQueue';
+import {
+  applyWikilinkSuggestion,
+  detectActiveWikilinkQuery,
+  filterWikilinkSuggestions,
+  type WikilinkSuggestion,
+} from '@/features/notes/lib/wikilinkAutocomplete';
 import { cn } from '@/lib/utils';
-import type { PomodoroBookOption } from '@/types/domain';
+import type { NoteMetaWithItem, PomodoroBookOption } from '@/types/domain';
 
 export type NoteEditorViewMode = 'edit' | 'split' | 'preview';
 
@@ -55,6 +62,7 @@ interface NoteEditorPaneProps {
   saveStatus: NoteAutosaveStatus;
   tagInput: string;
   uniqueFolders: string[];
+  noteOptions: ReadonlyArray<Pick<NoteMetaWithItem, 'id' | 'title' | 'folder'>>;
   bookOptions: PomodoroBookOption[];
   existingTitles: Set<string>;
   titleInputRef: RefObject<HTMLInputElement | null>;
@@ -90,6 +98,7 @@ export const NoteEditorPane = memo(function NoteEditorPane({
   saveStatus,
   tagInput,
   uniqueFolders,
+  noteOptions,
   bookOptions,
   existingTitles,
   titleInputRef,
@@ -112,6 +121,163 @@ export const NoteEditorPane = memo(function NoteEditorPane({
   onOpenReader,
   onSelectNote,
 }: NoteEditorPaneProps) {
+  const menuId = useId();
+  const [selection, setSelection] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 0,
+  });
+  const [isTextareaFocused, setIsTextareaFocused] = useState(false);
+  const [dismissedTrigger, setDismissedTrigger] = useState<{
+    start: number;
+    query: string;
+  } | null>(null);
+  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
+  const [menuPosition, setMenuPosition] = useState<{
+    top: number;
+    left: number;
+    openUpward?: boolean;
+  }>({ top: 36, left: 24 });
+
+  const activeWikilinkQuery = useMemo(() => {
+    if (!isTextareaFocused || viewMode === 'preview') return null;
+    return detectActiveWikilinkQuery(
+      draft.content,
+      selection.start,
+      selection.end,
+    );
+  }, [isTextareaFocused, viewMode, draft.content, selection.start, selection.end]);
+
+  const isWikilinkMenuOpen =
+    activeWikilinkQuery !== null &&
+    !(
+      dismissedTrigger !== null &&
+      dismissedTrigger.start === activeWikilinkQuery.start &&
+      dismissedTrigger.query === activeWikilinkQuery.query
+    );
+
+  const wikilinkSuggestions = useMemo(() => {
+    if (!isWikilinkMenuOpen || !activeWikilinkQuery) return [];
+    return filterWikilinkSuggestions({
+      query: activeWikilinkQuery.query,
+      notes: noteOptions,
+      books: bookOptions,
+      excludeNoteId: noteId,
+    });
+  }, [isWikilinkMenuOpen, activeWikilinkQuery, noteOptions, bookOptions, noteId]);
+
+  const clampedActiveIndex =
+    wikilinkSuggestions.length > 0
+      ? Math.min(activeSuggestionIndex, wikilinkSuggestions.length - 1)
+      : 0;
+
+  useEffect(() => {
+    setActiveSuggestionIndex(0);
+  }, [activeWikilinkQuery?.start, activeWikilinkQuery?.query]);
+
+  useEffect(() => {
+    setDismissedTrigger(null);
+    setActiveSuggestionIndex(0);
+  }, [noteId]);
+
+  const updateCaretPosition = useCallback((el: HTMLTextAreaElement, offset: number) => {
+    if (typeof document === 'undefined' || !el.clientWidth || !el.clientHeight) {
+      setMenuPosition({ top: 40, left: 24 });
+      return;
+    }
+
+    const computed = window.getComputedStyle(el);
+    const mirror = document.createElement('div');
+    const styleProps = [
+      'boxSizing',
+      'width',
+      'paddingTop',
+      'paddingRight',
+      'paddingBottom',
+      'paddingLeft',
+      'borderTopWidth',
+      'borderRightWidth',
+      'borderBottomWidth',
+      'borderLeftWidth',
+      'fontStyle',
+      'fontVariant',
+      'fontWeight',
+      'fontStretch',
+      'fontSize',
+      'lineHeight',
+      'fontFamily',
+      'letterSpacing',
+      'wordSpacing',
+      'tabSize',
+    ] as const;
+
+    mirror.style.position = 'fixed';
+    mirror.style.top = '-9999px';
+    mirror.style.left = '-9999px';
+    mirror.style.visibility = 'hidden';
+    mirror.style.whiteSpace = 'pre-wrap';
+    mirror.style.overflowWrap = 'break-word';
+    for (const prop of styleProps) {
+      mirror.style[prop] = computed[prop];
+    }
+
+    const marker = document.createElement('span');
+    marker.textContent = '\u200b';
+    mirror.textContent = el.value.slice(0, offset);
+    mirror.appendChild(marker);
+    document.body.appendChild(mirror);
+
+    const lineHeight = Number.parseFloat(computed.lineHeight) || 21;
+    const rawTop = marker.offsetTop - el.scrollTop + lineHeight + 4;
+    const rawLeft = marker.offsetLeft - el.scrollLeft;
+    document.body.removeChild(mirror);
+
+    const menuWidth = 320;
+    const maxLeft = Math.max(12, el.clientWidth - Math.min(menuWidth, el.clientWidth - 24) - 12);
+    const left = Math.min(Math.max(12, rawLeft), maxLeft);
+    const openUpward = rawTop + 260 > el.clientHeight && marker.offsetTop - el.scrollTop > 220;
+    const top = openUpward
+      ? Math.max(12, marker.offsetTop - el.scrollTop - 6)
+      : Math.min(Math.max(12, rawTop), Math.max(12, el.clientHeight - 64));
+
+    setMenuPosition({ top, left, openUpward });
+  }, []);
+
+  const syncSelection = useCallback(
+    (el: HTMLTextAreaElement) => {
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? el.value.length;
+      setSelection({ start, end });
+      const active = detectActiveWikilinkQuery(el.value, start, end);
+      if (active) {
+        updateCaretPosition(el, active.start);
+      }
+    },
+    [updateCaretPosition],
+  );
+
+  const handleSelectWikilinkSuggestion = useCallback(
+    (suggestion: WikilinkSuggestion) => {
+      if (!activeWikilinkQuery) return;
+      const { content: nextContent, cursorPosition } = applyWikilinkSuggestion(
+        draft.content,
+        activeWikilinkQuery,
+        suggestion.title,
+      );
+      onPatchDraft({ content: nextContent });
+      setSelection({ start: cursorPosition, end: cursorPosition });
+      setDismissedTrigger(null);
+      setActiveSuggestionIndex(0);
+
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(cursorPosition, cursorPosition);
+      });
+    },
+    [activeWikilinkQuery, draft.content, onPatchDraft, textareaRef],
+  );
+
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
@@ -364,20 +530,96 @@ export const NoteEditorPane = memo(function NoteEditorPane({
           )}
         >
           {viewMode !== 'preview' ? (
-            <textarea
-              ref={textareaRef}
-              value={draft.content}
-              onChange={(e) => onPatchDraft({ content: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Tab') {
-                  e.preventDefault();
-                  onInsertText('  ');
-                }
-              }}
-              placeholder="Escribe tus notas en Markdown... Usa [[Nombre de nota]] para enlazar notas o - [ ] para checklists."
-              aria-label="Contenido Markdown de la nota"
-              className="scrollbar-subtle h-full w-full resize-none bg-background px-6 py-5 font-mono text-[13px] leading-relaxed text-foreground placeholder:text-muted-foreground/50 outline-none"
-            />
+            <div className="relative h-full w-full">
+              <textarea
+                ref={textareaRef}
+                value={draft.content}
+                onFocus={(e) => {
+                  setIsTextareaFocused(true);
+                  syncSelection(e.currentTarget);
+                }}
+                onBlur={() => {
+                  setIsTextareaFocused(false);
+                }}
+                onChange={(e) => {
+                  onPatchDraft({ content: e.target.value });
+                  syncSelection(e.currentTarget);
+                }}
+                onClick={(e) => syncSelection(e.currentTarget)}
+                onSelect={(e) => syncSelection(e.currentTarget)}
+                onKeyDown={(e) => {
+                  if (isWikilinkMenuOpen) {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      if (activeWikilinkQuery) {
+                        setDismissedTrigger({
+                          start: activeWikilinkQuery.start,
+                          query: activeWikilinkQuery.query,
+                        });
+                      }
+                      return;
+                    }
+                    if (wikilinkSuggestions.length > 0) {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setActiveSuggestionIndex(
+                          (prev) => (prev + 1) % wikilinkSuggestions.length,
+                        );
+                        return;
+                      }
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setActiveSuggestionIndex(
+                          (prev) =>
+                            (prev - 1 + wikilinkSuggestions.length) %
+                            wikilinkSuggestions.length,
+                        );
+                        return;
+                      }
+                      if (e.key === 'Enter' || e.key === 'Tab') {
+                        e.preventDefault();
+                        const chosen = wikilinkSuggestions[clampedActiveIndex];
+                        if (chosen) {
+                          handleSelectWikilinkSuggestion(chosen);
+                        }
+                        return;
+                      }
+                    }
+                  }
+
+                  if (e.key === 'Tab') {
+                    e.preventDefault();
+                    onInsertText('  ');
+                  }
+                }}
+                onKeyUp={(e) => {
+                  if (
+                    e.key === 'ArrowDown' ||
+                    e.key === 'ArrowUp' ||
+                    e.key === 'Enter' ||
+                    e.key === 'Escape' ||
+                    e.key === 'Tab'
+                  ) {
+                    return;
+                  }
+                  syncSelection(e.currentTarget);
+                }}
+                placeholder="Escribe tus notas en Markdown... Usa [[Nombre de nota]] para enlazar notas o - [ ] para checklists."
+                aria-label="Contenido Markdown de la nota"
+                className="scrollbar-subtle h-full w-full resize-none bg-background px-6 py-5 font-mono text-[13px] leading-relaxed text-foreground placeholder:text-muted-foreground/50 outline-none"
+              />
+              {isWikilinkMenuOpen && activeWikilinkQuery ? (
+                <NoteWikilinkMenu
+                  id={menuId}
+                  query={activeWikilinkQuery.query}
+                  suggestions={wikilinkSuggestions}
+                  activeIndex={clampedActiveIndex}
+                  position={menuPosition}
+                  onActiveIndexChange={setActiveSuggestionIndex}
+                  onSelect={handleSelectWikilinkSuggestion}
+                />
+              ) : null}
+            </div>
           ) : null}
 
           {viewMode !== 'edit' ? (

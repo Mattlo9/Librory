@@ -7,6 +7,7 @@ import {
   FileText,
   Highlighter,
   Layers,
+  Loader2,
   Pencil,
   Search,
   Trash2,
@@ -39,6 +40,7 @@ import {
   useSearchHighlightsFts,
   useUpdateHighlight,
 } from '@/features/highlights/hooks/useHighlights';
+import { useCompileHighlightsToNote } from '@/features/notes/hooks/useCompileHighlightsToNote';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   formatHighlightAsMarkdown,
@@ -278,6 +280,11 @@ export function HighlightsView({
   const { idSet: flashcardHighlightIds } = useFlashcardHighlightIds(true);
   const updateHighlight = useUpdateHighlight();
   const deleteHighlight = useDeleteHighlight();
+  const {
+    compileToNote,
+    isPending: isCompilingNote,
+    error: compileNoteError,
+  } = useCompileHighlightsToNote();
   const navigate = useNavigationStore((s) => s.navigate);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -320,6 +327,11 @@ export function HighlightsView({
       return true;
     });
   }, [activeSourceList, colorFilter, itemFilter]);
+
+  const selectedBookHighlights = useMemo(() => {
+    if (itemFilter === 'all') return [];
+    return allHighlights.filter((entry) => entry.item_id === itemFilter);
+  }, [allHighlights, itemFilter]);
 
   const hasActiveFilters =
     searchText.trim().length > 0 ||
@@ -503,6 +515,33 @@ export function HighlightsView({
               {filteredHighlights.length}{' '}
               {filteredHighlights.length === 1 ? 'resultado' : 'resultados'}
             </Badge>
+            {itemFilter !== 'all' && selectedBookHighlights.length > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={isCompilingNote}
+                title={`Crear nota nueva con los ${selectedBookHighlights.length} subrayados ordenados de este libro`}
+                onClick={() => {
+                  const first = selectedBookHighlights[0];
+                  if (!first) return;
+                  void compileToNote({
+                    itemId: first.item_id,
+                    title: first.item_title,
+                    author: first.item_author,
+                    highlights: selectedBookHighlights,
+                  });
+                }}
+                className="h-6 gap-1 px-2 text-[11px]"
+              >
+                {isCompilingNote ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <FileText className="size-3 text-accent-brand" />
+                )}
+                <span>Compilar en nota</span>
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"
@@ -515,6 +554,11 @@ export function HighlightsView({
             </Button>
           </div>
         </div>
+        {compileNoteError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {compileNoteError}
+          </p>
+        ) : null}
       </section>
 
       {filteredHighlights.length === 0 ? (

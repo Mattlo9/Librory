@@ -1,10 +1,12 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   BookOpen,
+  ChevronDown,
   Copy,
   CopyPlus,
   Eye,
   FileDown,
+  FileText,
   Folder,
   FolderOutput,
   Pencil,
@@ -24,7 +26,19 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import {
+  NOTE_TEMPLATES,
+  type NoteTemplateId,
+} from '@/features/notes/lib/noteTemplates';
 import { cn } from '@/lib/utils';
 import type { NoteMetaWithItem, PomodoroBookOption } from '@/types/domain';
 
@@ -242,6 +256,7 @@ interface NotesSidebarProps {
   bookOptions: PomodoroBookOption[];
   createPending: boolean;
   onCreateNote: () => void;
+  onCreateFromTemplate: (templateId: NoteTemplateId) => void;
   onExportVault: () => void;
   onSelectNote: (id: string) => void;
   onTogglePin: (note: NoteMetaWithItem) => void;
@@ -269,6 +284,7 @@ export const NotesSidebar = memo(function NotesSidebar({
   bookOptions,
   createPending,
   onCreateNote,
+  onCreateFromTemplate,
   onExportVault,
   onSelectNote,
   onTogglePin,
@@ -328,16 +344,55 @@ export const NotesSidebar = memo(function NotesSidebar({
             >
               <FolderOutput className="size-3.5" />
             </Button>
-            <Button
-              type="button"
-              size="xs"
-              disabled={createPending}
-              onClick={onCreateNote}
-              className="gap-1"
-            >
-              <Plus className="size-3.5" />
-              <span>Nueva</span>
-            </Button>
+            <div className="inline-flex items-center">
+              <Button
+                type="button"
+                size="xs"
+                disabled={createPending}
+                onClick={onCreateNote}
+                className="gap-1 rounded-r-none pr-2"
+              >
+                <Plus className="size-3.5" />
+                <span>Nueva</span>
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={createPending}
+                    aria-label="Crear nota desde plantilla"
+                    title="Crear nota desde plantilla"
+                    className="rounded-l-none border-l border-primary-foreground/20 px-1.5"
+                  >
+                    <ChevronDown className="size-3" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64">
+                  <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                    Plantillas de notas
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {NOTE_TEMPLATES.map((template) => (
+                    <DropdownMenuItem
+                      key={template.id}
+                      onSelect={() => onCreateFromTemplate(template.id)}
+                      className="flex items-start gap-2 py-2"
+                    >
+                      <FileText className="mt-0.5 size-3.5 shrink-0 text-accent-brand" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-foreground">
+                          {template.name}
+                        </p>
+                        <p className="text-[10.5px] text-muted-foreground">
+                          {template.description}
+                        </p>
+                      </div>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
         </div>
 

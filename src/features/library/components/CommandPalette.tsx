@@ -4,6 +4,7 @@ import {
   CheckSquare,
   Clock,
   DatabaseBackup,
+  FileText,
   FolderPlus,
   Highlighter,
   Inbox,
@@ -55,6 +56,11 @@ import {
   useClearSampleLibrary,
   useSeedSampleLibrary,
 } from '@/features/library/hooks/useSampleLibrary';
+import { useCreateNote } from '@/features/notes/hooks/useNotes';
+import {
+  buildCreateNoteInputFromTemplate,
+  NOTE_TEMPLATES,
+} from '@/features/notes/lib/noteTemplates';
 import { useBookContentSearch } from '@/features/search/hooks/useBookContentSearch';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
@@ -94,6 +100,7 @@ const SECTION_ICONS: Record<BuiltinSectionId, ReactNode> = {
 const ACTION_ICONS = {
   newShelf: <FolderPlus className="size-4" />,
   newTag: <Tag className="size-4" />,
+  noteTemplate: <FileText className="size-4" />,
   toggleView: <LayoutGrid className="size-4" />,
   selectionMode: <CheckSquare className="size-4" />,
   themeLight: <Sun className="size-4" />,
@@ -122,6 +129,7 @@ function CommandPaletteContent({
   const setActiveStatusFilter = useNavigationStore((s) => s.setActiveStatusFilter);
   const setSelectedItemId = useNavigationStore((s) => s.setSelectedItemId);
   const openReader = useNavigationStore((s) => s.openReader);
+  const openNote = useNavigationStore((s) => s.openNote);
   const openContentSearch = useNavigationStore((s) => s.openContentSearch);
 
   const viewMode = usePreferencesStore((s) => s.viewMode);
@@ -147,6 +155,7 @@ function CommandPaletteContent({
   );
   const { mutateAsync: seedSampleAsync } = useSeedSampleLibrary();
   const { mutateAsync: clearSampleAsync } = useClearSampleLibrary();
+  const { mutateAsync: createNoteAsync } = useCreateNote();
 
   const normalizedQuery = normalizeForSearch(deferredQuery);
 
@@ -255,6 +264,26 @@ function CommandPaletteContent({
         icon: ACTION_ICONS.newTag,
         run: onCreateTag,
       },
+      ...NOTE_TEMPLATES.map((template) => ({
+        id: `new-note-template-${template.id}`,
+        label:
+          template.id === 'blank'
+            ? 'Nueva nota en blanco'
+            : `Nueva nota: ${template.name}`,
+        keywords: `nota plantilla template pkm markdown ${template.name} ${template.description}`,
+        icon: ACTION_ICONS.noteTemplate,
+        run: () => {
+          void createNoteAsync(buildCreateNoteInputFromTemplate(template.id))
+            .then((created) => {
+              openNote(created.id);
+            })
+            .catch((err) => {
+              if (import.meta.env.DEV) {
+                console.error('Error creando nota desde plantilla:', err);
+              }
+            });
+        },
+      })),
       {
         id: 'toggle-view',
         label:
@@ -408,12 +437,14 @@ function CommandPaletteContent({
     activeSection,
     activeStatusFilter,
     clearSampleAsync,
+    createNoteAsync,
     hasSample,
     navigate,
     onCreateShelf,
     onCreateTag,
     onImportFiles,
     openContentSearch,
+    openNote,
     seedSampleAsync,
     selectionMode,
     setActiveStatusFilter,
