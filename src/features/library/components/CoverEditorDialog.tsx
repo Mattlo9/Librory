@@ -615,7 +615,7 @@ function CoverEditorBody({
       onDragLeave={handleDomDragLeave}
       onDrop={handleDomDrop}
       className={cn(
-        'gap-0 overflow-hidden p-0 sm:max-w-[740px]',
+        'flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[740px]',
         isDragOver && 'ring-2 ring-accent-brand',
       )}
     >
@@ -627,7 +627,7 @@ function CoverEditorBody({
         className="hidden"
       />
 
-      <DialogHeader className="border-b border-border px-6 py-4">
+      <DialogHeader className="min-w-0 shrink-0 border-b border-border px-6 py-4 pr-12">
         <DialogTitle className="text-base font-semibold tracking-tight">
           Cambiar portada
         </DialogTitle>
@@ -636,13 +636,13 @@ function CoverEditorBody({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="grid gap-6 p-6 md:grid-cols-[232px_minmax(0,1fr)]">
+      <div className="grid min-h-0 min-w-0 flex-1 gap-6 overflow-y-auto p-6 md:grid-cols-[220px_minmax(0,1fr)]">
         {/* Left column: live 2:3 preview */}
         <div className="flex flex-col items-center gap-3">
           <div
             ref={previewFrameRef}
             className={cn(
-              'relative aspect-[2/3] w-full max-w-[232px] overflow-hidden rounded-lg border bg-secondary/50 shadow-lg ring-1 ring-black/10 dark:ring-white/10',
+              'relative aspect-[2/3] w-full max-w-[220px] overflow-hidden rounded-lg border bg-secondary/50 shadow-lg ring-1 ring-black/10 dark:ring-white/10',
               isDragOver ? 'border-accent-brand ring-2 ring-accent-brand/50' : 'border-border',
             )}
           >
@@ -1044,7 +1044,7 @@ function CoverEditorBody({
                           setSelectedPalette(paletteSpec.id);
                         }}
                         className={cn(
-                          'group flex flex-col items-center gap-1 rounded-md border p-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          'group flex min-w-0 flex-col items-center gap-1 rounded-md border p-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
                           active
                             ? 'border-accent-brand bg-accent-brand/10'
                             : 'border-border/80 bg-secondary/20 hover:border-border hover:bg-secondary/50',
@@ -1059,7 +1059,7 @@ function CoverEditorBody({
                             style={{ backgroundColor: paletteSpec.accent }}
                           />
                         </span>
-                        <span className="truncate text-[10px] text-muted-foreground group-hover:text-foreground">
+                        <span className="w-full truncate text-center text-[10px] text-muted-foreground group-hover:text-foreground">
                           {paletteSpec.label}
                         </span>
                       </button>
@@ -1078,7 +1078,7 @@ function CoverEditorBody({
         </div>
       </div>
 
-      <DialogFooter className="border-t border-border bg-secondary/20 px-6 py-3.5">
+      <DialogFooter className="shrink-0 border-t border-border bg-secondary/20 px-6 py-3.5">
         <Button
           type="button"
           variant="outline"
