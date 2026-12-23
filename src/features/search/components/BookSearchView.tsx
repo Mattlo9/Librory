@@ -74,6 +74,7 @@ interface GroupedBookHits {
   itemFileFormat: FileFormat;
   itemFilePath: string;
   itemCoverPath: string | null;
+  itemCoverPreset: string | null;
   hits: BookContentSearchHit[];
 }
 
@@ -184,6 +185,7 @@ const BookGroupCard = memo(function BookGroupCard({
               type={group.itemType}
               fileFormat={group.itemFileFormat}
               assetUrl={coverUrl}
+              coverPreset={group.itemCoverPreset}
               compact
             />
           </div>
@@ -383,6 +385,7 @@ export function BookSearchView({
           itemFileFormat: hit.item_file_format,
           itemFilePath: hit.item_file_path,
           itemCoverPath: hit.item_cover_path,
+          itemCoverPreset: hit.item_cover_preset,
           hits: [],
         };
         byItem.set(hit.item_id, group);

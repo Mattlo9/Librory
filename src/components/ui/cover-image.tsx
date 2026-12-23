@@ -1,8 +1,8 @@
-import { memo, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { TypographicCover } from '@/components/ui/typographic-cover';
 import { isSafeAssetUrl } from '@/lib/validation';
 import { cn } from '@/lib/utils';
-import type { CoverFitMode, FileFormat, ItemType } from '@/types/domain';
+import type { FileFormat, ItemType } from '@/types/domain';
 
 interface CoverImageProps {
   id: string;
@@ -11,58 +11,49 @@ interface CoverImageProps {
   type: ItemType;
   fileFormat: FileFormat;
   assetUrl: string | null;
+  coverPreset?: string | null;
   compact?: boolean;
-  fit?: CoverFitMode;
-  maxHeight?: string;
-  slotRatio?: number;
   readingPercent?: number;
   className?: string;
   children?: ReactNode;
 }
 
-const TYPE_ASPECT_CLASS: Record<ItemType, string> = {
-  book: 'aspect-[2/3]',
-  summary: 'aspect-[3/4]',
-  article: 'aspect-[3/4]',
-  paper: 'aspect-[3/4]',
-  course: 'aspect-[4/5]',
-  unsorted: 'aspect-[3/4]',
-};
+export const NORMALIZED_COVER_RATIO = 2 / 3;
+export const SMART_FILL_MIN_RATIO = 0.56;
+export const SMART_FILL_MAX_RATIO = 0.82;
 
-const MIN_COVER_RATIO = 0.55;
-const MAX_COVER_RATIO = 1.65;
-const DEFAULT_SLOT_RATIO = 2 / 3;
-const MAX_RATIO_CACHE = 2000;
+export type SmartCoverFitMode = 'fill' | 'contain-blur';
 
-const aspectRatioCache = new Map<string, number>();
+const MAX_FIT_CACHE = 2000;
+const smartFitCache = new Map<string, SmartCoverFitMode>();
 
-function getRatioCacheKey(url: string): string {
-  const queryIndex = url.indexOf('?');
-  return queryIndex >= 0 ? url.slice(0, queryIndex) : url;
-}
-
-export function clampCoverAspectRatio(
+/**
+ * Picks 'fill' for images close to the standard 2:3 ratio so they sit edge-to-edge cleanly,
+ * and 'contain-blur' for wide/square/very tall covers so text is never destructively clipped.
+ */
+export function resolveSmartCoverFit(
   naturalWidth: number,
   naturalHeight: number,
-): number | null {
+): SmartCoverFitMode {
   if (
     !Number.isFinite(naturalWidth) ||
     !Number.isFinite(naturalHeight) ||
     naturalWidth <= 0 ||
     naturalHeight <= 0
   ) {
-    return null;
+    return 'fill';
   }
-  return Math.min(
-    MAX_COVER_RATIO,
-    Math.max(MIN_COVER_RATIO, naturalWidth / naturalHeight),
-  );
+  const ratio = naturalWidth / naturalHeight;
+  if (ratio >= SMART_FILL_MIN_RATIO && ratio <= SMART_FILL_MAX_RATIO) {
+    return 'fill';
+  }
+  return 'contain-blur';
 }
 
 /**
- * Pure cover presenter: uses local asset:// URL when available, otherwise TypographicCover.
- * In 'contain' mode, adapts the cover frame to the image's real aspect ratio so covers display
- * completely without cropping or letterbox margins.
+ * Normalized 2:3 cover presenter used across every view in Librory.
+ * Renders local asset:// images with smart non-destructive fitting, or falls back
+ * to TypographicCover (optionally customized by `coverPreset`).
  */
 export const CoverImage = memo(function CoverImage({
   id,
@@ -71,105 +62,87 @@ export const CoverImage = memo(function CoverImage({
   type,
   fileFormat,
   assetUrl,
+  coverPreset = null,
   compact = false,
-  fit = 'contain',
-  maxHeight,
-  slotRatio = DEFAULT_SLOT_RATIO,
   readingPercent,
   className,
   children,
 }: CoverImageProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const [loadedRatio, setLoadedRatio] = useState<{
-    key: string;
-    ratio: number;
+  const [loadedFit, setLoadedFit] = useState<{
+    url: string;
+    mode: SmartCoverFitMode;
   } | null>(null);
 
   const safeAssetUrl = isSafeAssetUrl(assetUrl) ? assetUrl : null;
-  const cacheKey = safeAssetUrl ? getRatioCacheKey(safeAssetUrl) : null;
   const showImage = Boolean(safeAssetUrl && failedUrl !== safeAssetUrl);
-
-  const cachedRatio = cacheKey ? aspectRatioCache.get(cacheKey) : undefined;
-  const naturalRatio =
-    (loadedRatio?.key === cacheKey ? loadedRatio.ratio : undefined) ??
-    cachedRatio;
-
-  let frameClassName = 'w-full';
-  let frameStyle: CSSProperties | undefined;
-
-  if (showImage) {
-    if (fit === 'contain') {
-      const ratio = naturalRatio ?? slotRatio;
-      const isTallForSlot = Boolean(maxHeight) && ratio < slotRatio - 0.01;
-      if (isTallForSlot && maxHeight) {
-        frameClassName = 'mx-auto w-auto max-w-full';
-        frameStyle = {
-          aspectRatio: String(ratio),
-          height: maxHeight,
-        };
-      } else {
-        frameClassName = 'w-full';
-        frameStyle = {
-          aspectRatio: String(ratio),
-        };
-      }
-    } else {
-      frameClassName = 'w-full aspect-[2/3]';
-    }
-  } else {
-    frameClassName =
-      fit === 'cover' ? 'w-full aspect-[2/3]' : cn('w-full', TYPE_ASPECT_CLASS[type]);
-  }
+  const cachedFit = safeAssetUrl ? smartFitCache.get(safeAssetUrl) : undefined;
+  const smartFit: SmartCoverFitMode =
+    (loadedFit?.url === safeAssetUrl ? loadedFit.mode : undefined) ??
+    cachedFit ??
+    'fill';
 
   return (
     <div
-      style={frameStyle}
       className={cn(
-        'relative overflow-hidden rounded-md bg-secondary/40 shadow-[0_10px_24px_-12px_rgba(0,0,0,0.22)] ring-1 ring-black/[0.08] dark:shadow-[0_14px_30px_-12px_rgba(0,0,0,0.8)] dark:ring-white/[0.08]',
-        frameClassName,
+        'relative aspect-[2/3] w-full overflow-hidden rounded-md bg-secondary/40 shadow-[0_10px_24px_-12px_rgba(0,0,0,0.22)] ring-1 ring-black/[0.08] dark:shadow-[0_14px_30px_-12px_rgba(0,0,0,0.8)] dark:ring-white/[0.08]',
         className,
       )}
     >
-      {showImage && safeAssetUrl && cacheKey ? (
-        <img
-          src={safeAssetUrl}
-          alt={title}
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          onLoad={(event) => {
-            const ratio = clampCoverAspectRatio(
-              event.currentTarget.naturalWidth,
-              event.currentTarget.naturalHeight,
-            );
-            if (ratio === null) return;
-            if (
-              aspectRatioCache.size >= MAX_RATIO_CACHE &&
-              !aspectRatioCache.has(cacheKey)
-            ) {
-              const oldestKey = aspectRatioCache.keys().next().value;
-              if (oldestKey !== undefined) {
-                aspectRatioCache.delete(oldestKey);
+      {showImage && safeAssetUrl ? (
+        <>
+          {smartFit === 'contain-blur' ? (
+            <>
+              <img
+                src={safeAssetUrl}
+                alt=""
+                aria-hidden="true"
+                decoding="async"
+                draggable={false}
+                className="pointer-events-none absolute inset-0 h-full w-full scale-115 select-none object-cover opacity-80 blur-md brightness-[0.65] saturate-110"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-black/20"
+              />
+            </>
+          ) : null}
+          <img
+            src={safeAssetUrl}
+            alt={title}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            onLoad={(event) => {
+              const mode = resolveSmartCoverFit(
+                event.currentTarget.naturalWidth,
+                event.currentTarget.naturalHeight,
+              );
+              if (
+                smartFitCache.size >= MAX_FIT_CACHE &&
+                !smartFitCache.has(safeAssetUrl)
+              ) {
+                const oldestKey = smartFitCache.keys().next().value;
+                if (oldestKey !== undefined) {
+                  smartFitCache.delete(oldestKey);
+                }
               }
-            }
-            aspectRatioCache.set(cacheKey, ratio);
-            setLoadedRatio((prev) => {
-              const effectiveCurrent =
-                (prev?.key === cacheKey ? prev.ratio : undefined) ??
-                cachedRatio ??
-                slotRatio;
-              if (Math.abs(ratio - effectiveCurrent) < 0.005) {
-                return prev;
-              }
-              return { key: cacheKey, ratio };
-            });
-          }}
-          onError={() => setFailedUrl(safeAssetUrl)}
-          className={cn(
-            'block h-full w-full select-none object-cover',
-            fit === 'cover' && 'object-top',
-          )}
-        />
+              smartFitCache.set(safeAssetUrl, mode);
+              setLoadedFit((prev) =>
+                prev?.url === safeAssetUrl && prev.mode === mode
+                  ? prev
+                  : { url: safeAssetUrl, mode },
+              );
+            }}
+            onError={() => setFailedUrl(safeAssetUrl)}
+            className={cn(
+              'relative z-[1] block h-full w-full select-none',
+              smartFit === 'contain-blur'
+                ? 'object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]'
+                : 'object-cover object-center',
+            )}
+          />
+        </>
       ) : (
         <TypographicCover
           id={id}
@@ -177,13 +150,14 @@ export const CoverImage = memo(function CoverImage({
           author={author}
           type={type}
           fileFormat={fileFormat}
+          coverPreset={coverPreset}
           compact={compact}
         />
       )}
       {readingPercent !== undefined && readingPercent > 0 ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-black/55"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-[3px] overflow-hidden bg-black/55"
         >
           <div
             className="h-full bg-accent-brand"

@@ -26,7 +26,6 @@ import { cn } from '@/lib/utils';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import type {
-  CoverFitMode,
   LibraryItemWithRelations,
   ShelfWithCount,
   TagWithCount,
@@ -47,7 +46,6 @@ interface BookListRowProps {
   shelfNameById: Map<string, string>;
   tagNameById: Map<string, string>;
   actions: BookItemActions;
-  coverFit: CoverFitMode;
   compactCover: boolean;
   selected: boolean;
   selectionActive: boolean;
@@ -82,7 +80,6 @@ const BookListRow = memo(function BookListRow({
   shelfNameById,
   tagNameById,
   actions,
-  coverFit,
   compactCover,
   selected,
   selectionActive,
@@ -233,8 +230,7 @@ const BookListRow = memo(function BookListRow({
             type={item.type}
             fileFormat={item.file_format}
             assetUrl={assetUrl}
-            fit={coverFit}
-            maxHeight="calc(var(--list-cover-w, 56px) * 1.5)"
+            coverPreset={item.cover_preset}
             compact={compactCover}
           />
         </div>
@@ -332,7 +328,6 @@ export const BookListView = memo(function BookListView({
 }: BookListViewProps) {
   const listCoverSize = usePreferencesStore((s) => s.listCoverSize);
   const liveListCoverSize = useNavigationStore((s) => s.liveListCoverSize);
-  const coverFit = usePreferencesStore((s) => s.coverFit);
   const effectiveCoverSize = liveListCoverSize ?? listCoverSize;
   const compactCover = effectiveCoverSize < 64;
   const [contextMenu, setContextMenu] = useState<BookContextMenuState | null>(null);
@@ -424,7 +419,6 @@ export const BookListView = memo(function BookListView({
                 shelfNameById={shelfNameById}
                 tagNameById={tagNameById}
                 actions={bookActions}
-                coverFit={coverFit}
                 compactCover={compactCover}
                 selected={selectedIdsSet.has(item.id)}
                 selectionActive={selectionActive}

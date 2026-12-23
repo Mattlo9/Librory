@@ -4,11 +4,11 @@ import {
   ExternalLink,
   FolderOpen,
   ImageDown,
+  ImagePlus,
   Loader2,
   RefreshCw,
   Star,
   TextSearch,
-  Type,
 } from 'lucide-react';
 import { memo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -16,7 +16,6 @@ import { Button } from '@/components/ui/button';
 import { CoverImage } from '@/components/ui/cover-image';
 import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
 import {
-  useClearItemCover,
   useOpenBookExternally,
   useRegenerateItemCover,
   useRevealBookInExplorer,
@@ -41,10 +40,12 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
   const assetUrl = useAssetUrl(item.cover_path);
   const toggleFavorite = useToggleItemFavorite();
   const regenerateCover = useRegenerateItemCover();
-  const clearCover = useClearItemCover();
   const openBook = useOpenBookExternally();
   const revealBook = useRevealBookInExplorer();
   const openContentSearch = useNavigationStore((s) => s.openContentSearch);
+  const setCoverEditorItemId = useNavigationStore(
+    (s) => s.setCoverEditorItemId,
+  );
   const indexStatusQuery = useItemIndexStatus(item.id);
   const activeIndexingId = useIndexingStore((s) => s.currentItemId);
   const isIndexingThis = activeIndexingId === item.id;
@@ -60,7 +61,13 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
   return (
     <div className="space-y-4">
       <div className="flex gap-4 rounded-xl border border-border bg-secondary/40 p-3.5">
-        <div className="w-20 shrink-0">
+        <button
+          type="button"
+          onClick={() => setCoverEditorItemId(item.id)}
+          title="Cambiar o ajustar portada"
+          aria-label={`Cambiar portada de ${item.title}`}
+          className="group/cover relative w-20 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
           <CoverImage
             id={item.id}
             title={item.title}
@@ -68,8 +75,12 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
             type={item.type}
             fileFormat={item.file_format}
             assetUrl={assetUrl}
+            coverPreset={item.cover_preset}
           />
-        </div>
+          <span className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md bg-black/50 text-white opacity-0 transition-opacity group-hover/cover:opacity-100 group-focus-visible/cover:opacity-100">
+            <ImagePlus className="size-4" />
+          </span>
+        </button>
 
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -137,6 +148,16 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
           />
           {item.is_favorite === 1 ? 'Favorito' : 'Destacar'}
         </Button>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          onClick={() => setCoverEditorItemId(item.id)}
+        >
+          <ImagePlus className="size-3" />
+          Cambiar portada
+        </Button>
       </div>
 
       {hasLocalBookFile ? (
@@ -188,26 +209,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
               En carpeta
             </Button>
 
-            {item.cover_path ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={clearCover.isPending}
-                onClick={() => {
-                  setActionError(null);
-                  void clearCover.mutateAsync(item).catch((err: unknown) => {
-                    setActionError(
-                      err instanceof Error ? err.message : String(err),
-                    );
-                  });
-                }}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Type className="size-3" />
-                Usar tipográfica
-              </Button>
-            ) : (
+            {!item.cover_path ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -226,7 +228,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
                 <ImageDown className="size-3" />
                 {regenerateCover.isPending ? 'Extrayendo...' : 'Extraer portada'}
               </Button>
-            )}
+            ) : null}
           </div>
 
           {actionError ? (

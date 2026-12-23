@@ -8,12 +8,11 @@ import {
 import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
-import type { CoverFitMode, LibraryItemWithRelations } from '@/types/domain';
+import type { LibraryItemWithRelations } from '@/types/domain';
 
 interface BookCardProps {
   item: LibraryItemWithRelations;
   actions: BookItemActions;
-  coverFit?: CoverFitMode;
   selected?: boolean;
   selectionActive?: boolean;
   onOpenContextMenu?: (item: LibraryItemWithRelations, x: number, y: number) => void;
@@ -28,7 +27,6 @@ const COVER_BOX_STYLE = {
 export const BookCard = memo(function BookCard({
   item,
   actions,
-  coverFit = 'contain',
   selected = false,
   selectionActive = false,
   onOpenContextMenu,
@@ -151,8 +149,7 @@ export const BookCard = memo(function BookCard({
               type={item.type}
               fileFormat={item.file_format}
               assetUrl={assetUrl}
-              fit={coverFit}
-              maxHeight="calc(var(--cover-w, 158px) * 1.5)"
+              coverPreset={item.cover_preset}
               readingPercent={readingPercent}
               className={cn(
                 'transition-shadow duration-200 group-hover:ring-accent-brand/45 group-focus-within:ring-accent-brand/60',

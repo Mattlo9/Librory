@@ -44,6 +44,12 @@ function cleanupStoresAfterItemDeletion(deletedIds: readonly string[]): void {
     navState.setSelectedItemId(null);
   }
   if (
+    navState.coverEditorItemId &&
+    deletedIds.includes(navState.coverEditorItemId)
+  ) {
+    navState.setCoverEditorItemId(null);
+  }
+  if (
     navState.readerTarget &&
     deletedIds.includes(navState.readerTarget.itemId)
   ) {
@@ -102,7 +108,8 @@ export function useUpdateItem() {
       const hasPages =
         patch.page_count !== undefined || patch.current_page !== undefined;
       const hasLastOpened = patch.last_opened_at !== undefined;
-      const hasCover = patch.cover_path !== undefined;
+      const hasCover =
+        patch.cover_path !== undefined || patch.cover_preset !== undefined;
 
       const invalidations: Array<Promise<void>> = [];
 
@@ -176,6 +183,14 @@ export function useUpdateItem() {
       ) {
         invalidations.push(
           queryClient.invalidateQueries({ queryKey: queryKeys.readingStats }),
+        );
+      }
+      if (hasCover) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
         );
       }
 
@@ -358,10 +373,94 @@ export function useRegenerateItemCover() {
       bumpCoverNonce(updated?.cover_path ?? item.cover_path);
       if (updated) {
         patchItemInCaches(queryClient, updated);
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.readingStats,
-          refetchType: 'none',
-        });
+        void Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.readingStats,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
+        ]);
+      } else {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.itemDetail(item.id),
+          }),
+        ]);
+      }
+    },
+  });
+}
+
+export function useSaveCustomItemCover() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      item,
+      webpBytes,
+    }: {
+      item: LibraryItem;
+      webpBytes: Uint8Array;
+    }) => {
+      const { saveCustomItemCover } = await import('@/services/importService');
+      return saveCustomItemCover(item, webpBytes);
+    },
+    onSuccess: (updated, { item }) => {
+      bumpCoverNonce(updated?.cover_path ?? item.cover_path);
+      if (updated) {
+        patchItemInCaches(queryClient, updated);
+        void Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.readingStats,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
+        ]);
+      } else {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.itemDetail(item.id),
+          }),
+        ]);
+      }
+    },
+  });
+}
+
+export function useApplyItemCoverPreset() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      item,
+      coverPreset,
+    }: {
+      item: LibraryItem;
+      coverPreset: string | null;
+    }) => {
+      const { applyItemCoverPreset } = await import('@/services/importService');
+      return applyItemCoverPreset(item, coverPreset);
+    },
+    onSuccess: (updated, { item }) => {
+      bumpCoverNonce(item.cover_path);
+      if (updated) {
+        patchItemInCaches(queryClient, updated);
+        void Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.readingStats,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
+        ]);
       } else {
         void Promise.all([
           queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
@@ -385,10 +484,16 @@ export function useClearItemCover() {
       bumpCoverNonce(item.cover_path);
       if (updated) {
         patchItemInCaches(queryClient, updated);
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.readingStats,
-          refetchType: 'none',
-        });
+        void Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.readingStats,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
+        ]);
       } else {
         void Promise.all([
           queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),

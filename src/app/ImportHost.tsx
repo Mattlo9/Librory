@@ -35,6 +35,9 @@ interface ImportHostProps {
  */
 export function ImportHost({ enabled, children }: ImportHostProps) {
   const readerTarget = useNavigationStore((s) => s.readerTarget);
+  const coverEditorOpen = useNavigationStore(
+    (s) => s.coverEditorItemId !== null,
+  );
   const activeSection = useNavigationStore((s) => s.activeSection);
   const navigate = useNavigationStore((s) => s.navigate);
 
@@ -46,7 +49,7 @@ export function ImportHost({ enabled, children }: ImportHostProps) {
     summary,
     importFromDialog,
     dismissSummary,
-  } = useImportBooks(enabled);
+  } = useImportBooks(enabled && !coverEditorOpen);
 
   const handleGoToInbox = useCallback(() => navigate('inbox'), [navigate]);
 

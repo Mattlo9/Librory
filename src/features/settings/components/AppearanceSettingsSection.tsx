@@ -3,7 +3,6 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { SORT_OPTION_LABELS } from '@/lib/text';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import type {
-  CoverFitMode,
   SortOption,
   ThemePreference,
   ViewMode,
@@ -16,8 +15,6 @@ export function AppearanceSettingsSection() {
   const setTheme = usePreferencesStore((s) => s.setTheme);
   const viewMode = usePreferencesStore((s) => s.viewMode);
   const setViewMode = usePreferencesStore((s) => s.setViewMode);
-  const coverFit = usePreferencesStore((s) => s.coverFit);
-  const setCoverFit = usePreferencesStore((s) => s.setCoverFit);
   const groupByShelf = usePreferencesStore((s) => s.groupByShelf);
   const setGroupByShelf = usePreferencesStore((s) => s.setGroupByShelf);
   const sortBy = usePreferencesStore((s) => s.sortBy);
@@ -101,36 +98,6 @@ export function AppearanceSettingsSection() {
             <ToggleGroupItem value="list" className="gap-1.5 px-2.5 text-xs">
               <List className="size-3.5" />
               <span>Lista</span>
-            </ToggleGroupItem>
-          </ToggleGroup>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <div>
-            <p className="text-xs font-medium text-foreground">
-              Ajuste de portadas
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              Conserva la proporción original o rellena uniformemente cada
-              tarjeta.
-            </p>
-          </div>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={coverFit}
-            onValueChange={(value) => {
-              if (value) setCoverFit(value as CoverFitMode);
-            }}
-            aria-label="Ajuste de portadas"
-          >
-            <ToggleGroupItem value="contain" className="px-2.5 text-xs">
-              Completas
-            </ToggleGroupItem>
-            <ToggleGroupItem value="cover" className="px-2.5 text-xs">
-              Uniformes
             </ToggleGroupItem>
           </ToggleGroup>
         </div>

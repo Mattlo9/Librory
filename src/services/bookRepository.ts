@@ -1,4 +1,5 @@
 import { invokeCommand } from '@/ipc/client';
+import { isValidCoverPreset } from '@/lib/coverPresets';
 import { formatLocalDateKey } from '@/lib/date';
 import { sanitizeFtsQuery } from '@/lib/text';
 import { isSafeItemFilePath, isSafeStoredCoverPath } from '@/lib/validation';
@@ -38,6 +39,9 @@ export async function createItem(input: CreateItemInput): Promise<LibraryItem> {
   if (input.cover_path && !isSafeStoredCoverPath(input.cover_path)) {
     throw new Error('Ruta de portada no permitida.');
   }
+  if (input.cover_preset && !isValidCoverPreset(input.cover_preset)) {
+    throw new Error('Plantilla de portada no permitida.');
+  }
   return invokeCommand('db_create_item', { input });
 }
 
@@ -47,6 +51,9 @@ export async function updateItem(
 ): Promise<LibraryItem | null> {
   if (patch.cover_path && !isSafeStoredCoverPath(patch.cover_path)) {
     throw new Error('Ruta de portada no permitida.');
+  }
+  if (patch.cover_preset && !isValidCoverPreset(patch.cover_preset)) {
+    throw new Error('Plantilla de portada no permitida.');
   }
   return invokeCommand('db_update_item', { id, patch });
 }

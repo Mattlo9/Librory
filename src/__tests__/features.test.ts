@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { clampCoverAspectRatio } from '@/components/ui/cover-image';
+import { resolveSmartCoverFit } from '@/components/ui/cover-image';
+import {
+  formatCoverPreset,
+  isValidCoverPreset,
+  parseCoverPreset,
+} from '@/lib/coverPresets';
+import { computeCoverDrawRect } from '@/lib/imageEncoding';
 import { parsePomodoroDurationInput } from '@/features/pomodoro/lib/formatTime';
 import { collectDescendantShelfIds } from '@/lib/shelfTree';
 import { decorateActivityBuckets } from '@/services/statsRepository';
@@ -159,16 +165,13 @@ describe('Pomodoro store custom duration behavior', () => {
       .getState()
       .updateSettings({ focusMinutes: 25, shortBreakMinutes: 5 });
 
-    // Also validate preferencesStore cover size (list) & coverFit state
+    // Also validate preferencesStore cover size (list) clamping
     usePreferencesStore.getState().setListCoverSize(999);
     expect(usePreferencesStore.getState().listCoverSize).toBe(104);
     usePreferencesStore.getState().setListCoverSize(10);
     expect(usePreferencesStore.getState().listCoverSize).toBe(36);
     usePreferencesStore.getState().setListCoverSize(Number.NaN);
     expect(usePreferencesStore.getState().listCoverSize).toBe(36);
-    usePreferencesStore.getState().setCoverFit('cover');
-    expect(usePreferencesStore.getState().coverFit).toBe('cover');
-    usePreferencesStore.getState().setCoverFit('contain');
     usePreferencesStore.getState().setListCoverSize(56);
 
     if (installedMock) {
@@ -178,15 +181,67 @@ describe('Pomodoro store custom duration behavior', () => {
   });
 });
 
-describe('Cover aspect ratio normalization', () => {
-  test('clamps extreme ratios while preserving natural book/A4/slide proportions', () => {
-    expect(clampCoverAspectRatio(600, 900)).toBe(600 / 900);
-    expect(clampCoverAspectRatio(595, 842)).toBe(595 / 842); // A4
-    expect(clampCoverAspectRatio(1200, 900)).toBe(1200 / 900); // 4:3 slides
-    expect(clampCoverAspectRatio(300, 1200)).toBe(0.55); // clamped min
-    expect(clampCoverAspectRatio(2400, 800)).toBe(1.65); // clamped max
-    expect(clampCoverAspectRatio(0, 900)).toBe(null);
-    expect(clampCoverAspectRatio(600, Number.NaN)).toBe(null);
+describe('Normalized 2:3 cover fitting, presets, and composition geometry', () => {
+  test('picks fill for near-2:3 covers and contain-blur for wide/square/very tall covers', () => {
+    expect(resolveSmartCoverFit(600, 900)).toBe('fill'); // 2:3
+    expect(resolveSmartCoverFit(595, 842)).toBe('fill'); // A4 (0.706)
+    expect(resolveSmartCoverFit(612, 792)).toBe('fill'); // US Letter (0.772)
+    expect(resolveSmartCoverFit(1200, 900)).toBe('contain-blur'); // 4:3 slides
+    expect(resolveSmartCoverFit(1000, 1000)).toBe('contain-blur'); // square
+    expect(resolveSmartCoverFit(300, 1200)).toBe('contain-blur'); // ultra tall
+    expect(resolveSmartCoverFit(0, 900)).toBe('fill');
+    expect(resolveSmartCoverFit(600, Number.NaN)).toBe('fill');
+  });
+
+  test('validates, formats, and parses dynamic editorial cover presets strictly', () => {
+    const key = formatCoverPreset('framed', 'crimson');
+    expect(key).toBe('framed:crimson');
+    expect(isValidCoverPreset(key)).toBe(true);
+    expect(parseCoverPreset(key)).toEqual({ style: 'framed', palette: 'crimson' });
+    expect(isValidCoverPreset('editorial:indigo')).toBe(true);
+    expect(isValidCoverPreset('minimal:ivory')).toBe(true);
+    expect(isValidCoverPreset('grid:sage')).toBe(true);
+    expect(isValidCoverPreset('paper:amber')).toBe(true);
+    expect(parseCoverPreset('unknown:indigo')).toBe(null);
+    expect(parseCoverPreset('editorial:neon')).toBe(null);
+    expect(parseCoverPreset('editorial:indigo:extra')).toBe(null);
+    expect(parseCoverPreset('')).toBe(null);
+    expect(parseCoverPreset(null)).toBe(null);
+  });
+
+  test('computes fill and contain draw rectangles with clamped zoom and pan', () => {
+    const fill = computeCoverDrawRect(1200, 900, 640, 960, {
+      fitMode: 'fill',
+      zoom: 1,
+      offsetX: 1,
+      offsetY: 0,
+    });
+    expect(fill.height).toBe(960);
+    expect(fill.width).toBe(1280);
+    expect(fill.x).toBe(0);
+    expect(fill.y).toBe(0);
+
+    const contain = computeCoverDrawRect(1200, 600, 640, 960, {
+      fitMode: 'contain',
+      zoom: 1,
+      offsetX: 0,
+      offsetY: 0,
+    });
+    expect(contain.width).toBe(640);
+    expect(contain.height).toBe(320);
+    expect(contain.x).toBe(0);
+    expect(contain.y).toBe(320);
+
+    const zoomed = computeCoverDrawRect(640, 960, 640, 960, {
+      fitMode: 'fill',
+      zoom: 99,
+      offsetX: -5,
+      offsetY: 5,
+    });
+    expect(zoomed.width).toBe(1920); // clamped zoom = 3
+    expect(zoomed.height).toBe(2880);
+    expect(zoomed.x).toBe(-1280); // clamped offsetX = -1
+    expect(zoomed.y).toBe(0); // clamped offsetY = +1
   });
 });
 

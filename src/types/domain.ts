@@ -105,8 +105,6 @@ export type NavigationSection =
 
 export type ViewMode = 'grid' | 'list';
 
-export type CoverFitMode = 'contain' | 'cover';
-
 export type SortOption = 'created_desc' | 'title_asc' | 'author_asc';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
@@ -121,6 +119,7 @@ export interface LibraryItem {
   status: ItemStatus;
   file_path: string;
   cover_path: string | null;
+  cover_preset: string | null;
   file_format: FileFormat;
   file_hash: string | null;
   file_size: number;
@@ -142,6 +141,7 @@ export interface CreateItemInput {
   status?: ItemStatus;
   file_path: string;
   cover_path?: string | null;
+  cover_preset?: string | null;
   file_format: FileFormat;
   file_hash?: string | null;
   file_size?: number;
@@ -157,6 +157,7 @@ export interface UpdateItemInput {
   type?: ItemType;
   status?: ItemStatus;
   cover_path?: string | null;
+  cover_preset?: string | null;
   page_count?: number;
   current_page?: number;
   is_favorite?: number;
@@ -647,6 +648,7 @@ export interface BookContentSearchHit {
   item_file_format: FileFormat;
   item_file_path: string;
   item_cover_path: string | null;
+  item_cover_preset: string | null;
   page_number: number;
   section_title: string;
   snippet: string;

@@ -3,6 +3,7 @@ import {
   CheckSquare,
   CircleDot,
   ExternalLink,
+  ImagePlus,
   MoreHorizontal,
   Pencil,
   Star,
@@ -35,6 +36,7 @@ export interface BookItemActions {
   onSelect: (id: string) => void;
   onOpenReader?: (id: string) => void;
   onOpenExternally: (item: LibraryItemWithRelations) => void;
+  onEditCover?: (item: LibraryItemWithRelations) => void;
   onChangeStatus: (item: LibraryItemWithRelations, status: ItemStatus) => void;
   onToggleFavorite: (item: LibraryItemWithRelations) => void;
   onRequestDelete: (item: LibraryItemWithRelations) => void;
@@ -84,6 +86,16 @@ function BookMenuBody({
         <Pencil className="size-3.5" />
         <span>Ver / editar ficha</span>
       </DropdownMenuItem>
+
+      {actions.onEditCover ? (
+        <DropdownMenuItem
+          className="text-xs"
+          onSelect={() => actions.onEditCover?.(item)}
+        >
+          <ImagePlus className="size-3.5" />
+          <span>Cambiar portada…</span>
+        </DropdownMenuItem>
+      ) : null}
 
       <DropdownMenuItem
         className="text-xs"

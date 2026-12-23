@@ -96,7 +96,6 @@ describe('Phase 2 state split & zero-churn hot paths', () => {
       usePreferencesStore.setState({
         coverSize: 158,
         listCoverSize: 56,
-        coverFit: 'contain',
         viewMode: 'grid',
         sortBy: 'created_desc',
         groupByShelf: true,
@@ -209,7 +208,6 @@ describe('Phase 2 state split & zero-churn hot paths', () => {
       usePreferencesStore.setState({
         coverSize: 158,
         listCoverSize: 56,
-        coverFit: 'contain',
         viewMode: 'grid',
         sortBy: 'created_desc',
         groupByShelf: true,

@@ -108,6 +108,7 @@ const InProgressCard = memo(function InProgressCard({
           type={item.type}
           fileFormat={item.file_format}
           assetUrl={assetUrl}
+          coverPreset={item.cover_preset}
           compact
         />
       </div>
@@ -168,6 +169,7 @@ const RecentlyFinishedRow = memo(function RecentlyFinishedRow({
           type={item.type}
           fileFormat={item.file_format}
           assetUrl={assetUrl}
+          coverPreset={item.cover_preset}
           compact
         />
       </div>

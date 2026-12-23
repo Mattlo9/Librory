@@ -15,14 +15,15 @@ use crate::services::export::{
     export_obsidian_vault_from_db_service, AnkiExportReport, VaultExportReport,
 };
 use crate::services::import::{
-    import_book_file_service, pick_importable_files_service, ApprovedImportPaths,
-    ImportedFileReport,
+    import_book_file_service, pick_cover_image_bytes_service, pick_importable_files_service,
+    ApprovedImportPaths, ImportedFileReport,
 };
 use crate::services::items_lifecycle;
 use crate::services::storage::{
     self, compute_storage_usage, get_storage_diagnostics, open_data_directory_sync,
     open_external_url_sync, open_stored_book_sync, read_book_file_from_dir,
-    reveal_stored_book_sync, write_cover_webp_in_dir, StorageDiagnostics, StorageUsageReport,
+    read_cover_file_from_dir, read_validated_user_cover_image, reveal_stored_book_sync,
+    write_cover_webp_in_dir, StorageDiagnostics, StorageUsageReport,
 };
 use tauri::Manager;
 
@@ -51,6 +52,46 @@ pub async fn read_book_file(
     })
     .await
     .map_err(|_| "Error interno al leer el libro local.".to_string())?
+}
+
+#[tauri::command]
+pub async fn read_cover_file(
+    app: tauri::AppHandle,
+    relative_path: String,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| "No se pudo resolver el directorio local.".to_string())?;
+        let covers_dir = app_data.join("covers");
+        let bytes = read_cover_file_from_dir(&covers_dir, &relative_path)?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|_| "Error interno al leer la portada local.".to_string())?
+}
+
+#[tauri::command]
+pub async fn pick_cover_image(app: tauri::AppHandle) -> Result<tauri::ipc::Response, String> {
+    let bytes = pick_cover_image_bytes_service(app).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn read_dropped_cover_image(
+    approved: tauri::State<'_, ApprovedImportPaths>,
+    source_path: String,
+) -> Result<tauri::ipc::Response, String> {
+    let approved_clone = approved.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw_path = std::path::PathBuf::from(&source_path);
+        let canonical = approved_clone.consume_dropped_cover(&raw_path)?;
+        let bytes = read_validated_user_cover_image(&canonical)?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|_| "Error interno al leer la imagen arrastrada.".to_string())?
 }
 
 #[tauri::command]

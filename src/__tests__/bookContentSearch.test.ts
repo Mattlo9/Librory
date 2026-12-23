@@ -18,6 +18,7 @@ const MIGRATION_PATHS = [
   'src-tauri/migrations/008_add_book_content_fts.sql',
   'src-tauri/migrations/009_phase2_schema_and_indexes.sql',
   'src-tauri/migrations/010_phase3_compressed_book_content.sql',
+  'src-tauri/migrations/011_add_cover_preset.sql',
 ];
 
 async function createMigratedTestDb(): Promise<Database> {
@@ -185,6 +186,44 @@ describe('SQLite migrations 008–010 compressed book_content_fts integration', 
     db.exec(
       `INSERT INTO book_content_fts(book_content_fts) VALUES('integrity-check');`,
     );
+    db.close();
+  });
+
+  test('migration 011 adds cover_preset column and enforces preset format triggers', async () => {
+    const db = await createMigratedTestDb();
+
+    db.query(
+      `INSERT INTO items (id, title, file_path, file_format, cover_preset)
+       VALUES ('p1', 'Preset OK', 'books/p1.pdf', 'pdf', 'editorial:indigo')`,
+    ).run();
+
+    const row = db
+      .query(`SELECT cover_preset FROM items WHERE id = 'p1'`)
+      .get() as { cover_preset: string | null } | null;
+    expect(row?.cover_preset).toBe('editorial:indigo');
+
+    db.query(
+      `UPDATE items SET cover_preset = 'framed:crimson' WHERE id = 'p1'`,
+    ).run();
+    expect(() =>
+      db
+        .query(
+          `UPDATE items SET cover_preset = 'invalid:a:b' WHERE id = 'p1'`,
+        )
+        .run(),
+    ).toThrow();
+    expect(() =>
+      db
+        .query(`UPDATE items SET cover_preset = 'INVALID' WHERE id = 'p1'`)
+        .run(),
+    ).toThrow();
+
+    db.query(`UPDATE items SET cover_preset = NULL WHERE id = 'p1'`).run();
+    const cleared = db
+      .query(`SELECT cover_preset FROM items WHERE id = 'p1'`)
+      .get() as { cover_preset: string | null } | null;
+    expect(cleared?.cover_preset).toBe(null);
+
     db.close();
   });
 });

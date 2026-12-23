@@ -188,6 +188,36 @@ export async function readStoredFileBytes(relativePath: string): Promise<Uint8Ar
   return new Uint8Array(buffer);
 }
 
+export async function readStoredCoverBytes(
+  relativePath: string,
+): Promise<Uint8Array | null> {
+  if (!isSafeStoredCoverPath(relativePath)) {
+    throw new Error('Ruta de portada local inválida.');
+  }
+  const buffer = await invokeBinaryRead('read_cover_file', { relativePath });
+  return buffer.byteLength > 0 ? new Uint8Array(buffer) : null;
+}
+
+export async function pickCoverImageBytes(): Promise<Uint8Array | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const buffer = await invokeBinaryRead('pick_cover_image');
+  return buffer.byteLength > 0 ? new Uint8Array(buffer) : null;
+}
+
+export async function readDroppedCoverImageBytes(
+  sourcePath: string,
+): Promise<Uint8Array | null> {
+  if (!isTauriRuntime() || !sourcePath.trim()) {
+    return null;
+  }
+  const buffer = await invokeBinaryRead('read_dropped_cover_image', {
+    sourcePath,
+  });
+  return buffer.byteLength > 0 ? new Uint8Array(buffer) : null;
+}
+
 export async function writeCoverWebp(
   itemId: string,
   bytes: Uint8Array,

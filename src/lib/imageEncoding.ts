@@ -1,8 +1,244 @@
 export const COVER_TARGET_WIDTH = 640;
 export const COVER_MAX_HEIGHT = 1280;
+export const NORMALIZED_COVER_WIDTH = 640;
+export const NORMALIZED_COVER_HEIGHT = 960;
 export const COVER_WEBP_QUALITY = 0.9;
 const MAX_RASTER_COVER_BYTES = 15 * 1024 * 1024;
 const MAX_RASTER_COVER_PIXELS = 25_000_000;
+
+export type CoverEditorFitMode = 'fill' | 'contain';
+export type CoverBackdropMode = 'blur' | 'solid';
+
+export interface NormalizedCoverComposeOptions {
+  fitMode: CoverEditorFitMode;
+  backdropMode: CoverBackdropMode;
+  backdropColor: string;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface CoverDrawRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scale: number;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Pure geometry helper computing the draw rectangle for an image inside a target frame
+ * under either 'fill' (crop-to-cover) or 'contain' (letterbox/backdrop) mode with zoom and pan.
+ */
+export function computeCoverDrawRect(
+  sourceWidth: number,
+  sourceHeight: number,
+  frameWidth: number,
+  frameHeight: number,
+  options: Pick<
+    NormalizedCoverComposeOptions,
+    'fitMode' | 'zoom' | 'offsetX' | 'offsetY'
+  >,
+): CoverDrawRect {
+  const safeSrcW = Math.max(1, sourceWidth);
+  const safeSrcH = Math.max(1, sourceHeight);
+  const safeFrameW = Math.max(1, frameWidth);
+  const safeFrameH = Math.max(1, frameHeight);
+  const zoom = clamp(options.zoom, 1, 3);
+  const offsetX = clamp(options.offsetX, -1, 1);
+  const offsetY = clamp(options.offsetY, -1, 1);
+
+  const baseScale =
+    options.fitMode === 'fill'
+      ? Math.max(safeFrameW / safeSrcW, safeFrameH / safeSrcH)
+      : Math.min(safeFrameW / safeSrcW, safeFrameH / safeSrcH);
+  const scale = baseScale * zoom;
+  const width = safeSrcW * scale;
+  const height = safeSrcH * scale;
+  const maxShiftX =
+    options.fitMode === 'fill'
+      ? Math.max(0, (width - safeFrameW) / 2)
+      : Math.abs(width - safeFrameW) / 2;
+  const maxShiftY =
+    options.fitMode === 'fill'
+      ? Math.max(0, (height - safeFrameH) / 2)
+      : Math.abs(height - safeFrameH) / 2;
+
+  return {
+    x: (safeFrameW - width) / 2 + offsetX * maxShiftX,
+    y: (safeFrameH - height) / 2 + offsetY * maxShiftY,
+    width,
+    height,
+    scale,
+  };
+}
+
+/**
+ * Renders a normalized 2:3 cover canvas (640x960 by default) shared between the live
+ * interactive editor preview and final WebP export so preview and output match 1:1.
+ */
+export function renderNormalizedCoverCanvas(
+  source: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number,
+  options: NormalizedCoverComposeOptions,
+  targetWidth = NORMALIZED_COVER_WIDTH,
+  targetHeight = NORMALIZED_COVER_HEIGHT,
+  existingCanvas?: HTMLCanvasElement | null,
+): HTMLCanvasElement | null {
+  const safeTargetW = Math.max(1, Math.round(targetWidth));
+  const safeTargetH = Math.max(1, Math.round(targetHeight));
+  const canvas = existingCanvas ?? document.createElement('canvas');
+  if (canvas.width !== safeTargetW) canvas.width = safeTargetW;
+  if (canvas.height !== safeTargetH) canvas.height = safeTargetH;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.save();
+  ctx.clearRect(0, 0, safeTargetW, safeTargetH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const drawRect = computeCoverDrawRect(
+    sourceWidth,
+    sourceHeight,
+    safeTargetW,
+    safeTargetH,
+    options,
+  );
+
+  if (options.fitMode === 'contain') {
+    if (options.backdropMode === 'solid') {
+      ctx.fillStyle = options.backdropColor || '#18181b';
+      ctx.fillRect(0, 0, safeTargetW, safeTargetH);
+    } else {
+      const bgScale = Math.max(
+        safeTargetW / Math.max(1, sourceWidth),
+        safeTargetH / Math.max(1, sourceHeight),
+      );
+      const overscan = 1.18;
+      const bgW = sourceWidth * bgScale * overscan;
+      const bgH = sourceHeight * bgScale * overscan;
+      const bgX = (safeTargetW - bgW) / 2;
+      const bgY = (safeTargetH - bgH) / 2;
+      const blurPx = Math.max(8, Math.round((safeTargetW / 640) * 26));
+
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(0, 0, safeTargetW, safeTargetH);
+      ctx.save();
+      ctx.filter = `blur(${blurPx}px) brightness(0.68) saturate(1.12)`;
+      ctx.drawImage(source, bgX, bgY, bgW, bgH);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      ctx.fillRect(0, 0, safeTargetW, safeTargetH);
+    }
+  } else {
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(0, 0, safeTargetW, safeTargetH);
+  }
+
+  let scaledSource: HTMLCanvasElement | null = null;
+  try {
+    const needsHalving =
+      sourceWidth > drawRect.width * 1.9 && sourceHeight > drawRect.height * 1.9;
+    if (needsHalving) {
+      scaledSource = drawImageHighQuality(
+        source,
+        sourceWidth,
+        sourceHeight,
+        Math.max(1, Math.round(drawRect.width)),
+        Math.max(1, Math.round(drawRect.height)),
+      );
+    }
+
+    if (options.fitMode === 'contain') {
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = Math.max(6, Math.round((safeTargetW / 640) * 22));
+      ctx.shadowOffsetY = Math.max(2, Math.round((safeTargetW / 640) * 8));
+      ctx.drawImage(
+        scaledSource ?? source,
+        drawRect.x,
+        drawRect.y,
+        drawRect.width,
+        drawRect.height,
+      );
+      ctx.restore();
+    } else {
+      ctx.drawImage(
+        scaledSource ?? source,
+        drawRect.x,
+        drawRect.y,
+        drawRect.width,
+        drawRect.height,
+      );
+    }
+  } finally {
+    if (scaledSource) {
+      scaledSource.width = 0;
+      scaledSource.height = 0;
+    }
+    ctx.restore();
+  }
+
+  return canvas;
+}
+
+/**
+ * Decodes raster image bytes and composes them into an exact 640x960 (2:3) WebP cover.
+ */
+export async function encodeNormalizedCoverToWebp(
+  imageBytes: Uint8Array,
+  options: NormalizedCoverComposeOptions,
+): Promise<Uint8Array | null> {
+  if (
+    imageBytes.byteLength === 0 ||
+    imageBytes.byteLength > MAX_RASTER_COVER_BYTES
+  ) {
+    return null;
+  }
+
+  const blob = new Blob([imageBytes as Uint8Array<ArrayBuffer>]);
+  let bitmap: ImageBitmap | null = null;
+  let canvas: HTMLCanvasElement | null = null;
+
+  try {
+    bitmap = await createImageBitmap(blob);
+    if (
+      bitmap.width === 0 ||
+      bitmap.height === 0 ||
+      bitmap.width * bitmap.height > MAX_RASTER_COVER_PIXELS
+    ) {
+      return null;
+    }
+
+    canvas = renderNormalizedCoverCanvas(
+      bitmap,
+      bitmap.width,
+      bitmap.height,
+      options,
+      NORMALIZED_COVER_WIDTH,
+      NORMALIZED_COVER_HEIGHT,
+    );
+    if (!canvas) return null;
+
+    return await canvasToWebpBytes(canvas);
+  } catch {
+    return null;
+  } finally {
+    bitmap?.close();
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+}
 
 /**
  * Downscales an image source to target dimensions using progressive 2x halving passes

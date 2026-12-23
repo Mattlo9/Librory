@@ -343,6 +343,24 @@ export async function importLocalFiles(
   return summary;
 }
 
+export async function extractCoverBytesFromBookFile(
+  item: LibraryItem,
+): Promise<Uint8Array | null> {
+  if (!isSafeStoredBookPath(item.file_path)) {
+    return null;
+  }
+  if (item.file_size > MAX_METADATA_EXTRACT_BYTES) {
+    throw new Error(
+      'El archivo supera el límite máximo (128 MB) para extraer la portada.',
+    );
+  }
+  const extracted = await extractDocumentMetadata(
+    item.file_path,
+    item.file_format,
+  );
+  return extracted.coverWebpBytes;
+}
+
 export async function regenerateItemCover(
   item: LibraryItem,
 ): Promise<LibraryItem | null> {
@@ -368,10 +386,35 @@ export async function regenerateItemCover(
 
   return updateItem(item.id, {
     cover_path: nextCoverPath,
+    cover_preset: nextCoverPath ? null : undefined,
     page_count:
       item.page_count === 0 && extracted.pageCount > 0
         ? extracted.pageCount
         : undefined,
+  });
+}
+
+export async function saveCustomItemCover(
+  item: LibraryItem,
+  webpBytes: Uint8Array,
+): Promise<LibraryItem | null> {
+  const nextCoverPath = await writeCoverWebp(item.id, webpBytes);
+  return updateItem(item.id, {
+    cover_path: nextCoverPath,
+    cover_preset: null,
+  });
+}
+
+export async function applyItemCoverPreset(
+  item: LibraryItem,
+  coverPreset: string | null,
+): Promise<LibraryItem | null> {
+  if (item.cover_path) {
+    await removeStoredFile(item.cover_path);
+  }
+  return updateItem(item.id, {
+    cover_path: null,
+    cover_preset: coverPreset,
   });
 }
 

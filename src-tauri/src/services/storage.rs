@@ -2,9 +2,10 @@ use crate::db::dto::GcReport;
 use crate::db::DbState;
 use crate::error::AppError;
 use crate::validation::{
-    ensure_not_symlink, ensure_within_dir, strip_windows_verbatim_prefix,
+    ensure_not_symlink, ensure_within_dir, reject_unsafe_os_path, strip_windows_verbatim_prefix,
     validate_book_relative_path, validate_cover_relative_path, validate_epub_magic,
-    validate_external_http_url, validate_item_id, validate_pdf_magic, validate_webp_magic,
+    validate_external_http_url, validate_item_id, validate_pdf_magic, validate_raster_image_magic,
+    validate_webp_magic,
 };
 use serde::Serialize;
 use std::collections::HashSet;
@@ -17,6 +18,7 @@ use tauri_plugin_opener::OpenerExt;
 
 pub const MAX_BOOK_READ_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
 pub const MAX_COVER_WRITE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
+pub const MAX_USER_COVER_READ_BYTES: u64 = 15 * 1024 * 1024; // 15 MiB
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -321,6 +323,70 @@ pub fn read_book_file_from_dir(books_dir: &Path, relative_path: &str) -> Result<
         return Err("El archivo supera el límite máximo permitido (256 MB).".to_string());
     }
 
+    Ok(bytes)
+}
+
+pub fn read_cover_file_from_dir(covers_dir: &Path, relative_path: &str) -> Result<Vec<u8>, String> {
+    let stem = validate_cover_relative_path(relative_path)?;
+    let candidate = covers_dir.join(format!("{stem}.webp"));
+    if !candidate.exists() {
+        return Ok(Vec::new());
+    }
+
+    ensure_not_symlink(&candidate)?;
+    let canonical = ensure_within_dir(covers_dir, &candidate)?;
+    let meta = fs::symlink_metadata(&canonical)
+        .map_err(|_| "No se pudo acceder a la portada local.".to_string())?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err("La portada solicitada no es un archivo regular válido.".to_string());
+    }
+    let max_bytes = MAX_COVER_WRITE_BYTES as u64;
+    if meta.len() > max_bytes {
+        return Err("La portada local supera el tamaño máximo permitido (5 MB).".to_string());
+    }
+
+    let file =
+        File::open(&canonical).map_err(|_| "No se pudo abrir la portada local.".to_string())?;
+    let mut bytes = Vec::with_capacity((meta.len() as usize).saturating_add(1));
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Error leyendo la portada local.".to_string())?;
+    if bytes.len() as u64 > max_bytes {
+        return Err("La portada local supera el tamaño máximo permitido (5 MB).".to_string());
+    }
+    Ok(bytes)
+}
+
+pub fn read_validated_user_cover_image(canonical_path: &Path) -> Result<Vec<u8>, String> {
+    reject_unsafe_os_path(canonical_path)?;
+    ensure_not_symlink(canonical_path)?;
+    let meta = fs::symlink_metadata(canonical_path)
+        .map_err(|_| "No se pudo acceder a la imagen seleccionada.".to_string())?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err("La ruta seleccionada no corresponde a una imagen válida.".to_string());
+    }
+    if meta.len() == 0 {
+        return Err("La imagen seleccionada está vacía.".to_string());
+    }
+    if meta.len() > MAX_USER_COVER_READ_BYTES {
+        return Err("La imagen supera el tamaño máximo permitido (15 MB).".to_string());
+    }
+
+    let file = File::open(canonical_path)
+        .map_err(|_| "No se pudo abrir la imagen seleccionada.".to_string())?;
+    let mut bytes = Vec::with_capacity((meta.len() as usize).saturating_add(1));
+    file.take(MAX_USER_COVER_READ_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Error leyendo la imagen seleccionada.".to_string())?;
+    if bytes.is_empty() {
+        return Err("La imagen seleccionada está vacía.".to_string());
+    }
+    if bytes.len() as u64 > MAX_USER_COVER_READ_BYTES {
+        return Err("La imagen supera el tamaño máximo permitido (15 MB).".to_string());
+    }
+    if !validate_raster_image_magic(&bytes) {
+        return Err("Formato de imagen no válido. Usa PNG, JPG o WebP.".to_string());
+    }
     Ok(bytes)
 }
 
@@ -693,7 +759,7 @@ mod tests {
                 + report.covers_bytes
                 + report.safety_backups_bytes
         );
-        assert_eq!(report.schema_version, 10);
+        assert_eq!(report.schema_version, 11);
         assert_eq!(report.journal_mode.to_ascii_lowercase(), "wal");
         assert!(report.quick_check_ok);
 
@@ -702,5 +768,40 @@ mod tests {
         assert!(decl.contains("quickCheckOk: boolean"));
         assert!(decl.contains("schemaVersion: number"));
         db.shutdown_maintenance();
+    }
+
+    #[test]
+    fn reads_stored_and_user_cover_images_safely() {
+        let root = TempTestDir::new("cover_read");
+        let app_data = root.0.join("data");
+        let app_config = root.0.join("config");
+        let (_books_dir, covers_dir) = ensure_local_storage_dirs(&app_data, &app_config).unwrap();
+
+        let webp_payload = b"RIFF\x24\x00\x00\x00WEBPVP8 \x00\x00";
+        write_cover_webp_in_dir(&covers_dir, "cover-1", webp_payload).unwrap();
+        assert_eq!(
+            read_cover_file_from_dir(&covers_dir, "covers/cover-1.webp").unwrap(),
+            webp_payload
+        );
+        assert!(read_cover_file_from_dir(&covers_dir, "covers/missing.webp")
+            .unwrap()
+            .is_empty());
+        assert!(read_cover_file_from_dir(&covers_dir, "covers/../library.db").is_err());
+
+        let png_path = root.0.join("custom.png");
+        let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        fs::write(&png_path, png_bytes).unwrap();
+        assert_eq!(
+            read_validated_user_cover_image(&png_path).unwrap(),
+            png_bytes
+        );
+
+        let svg_path = root.0.join("bad.svg");
+        fs::write(&svg_path, b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        assert!(read_validated_user_cover_image(&svg_path).is_err());
+
+        let empty_path = root.0.join("empty.jpg");
+        fs::write(&empty_path, b"").unwrap();
+        assert!(read_validated_user_cover_image(&empty_path).is_err());
     }
 }

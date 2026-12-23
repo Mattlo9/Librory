@@ -25,6 +25,11 @@ const LazyItemInspectorModal = lazy(() =>
     default: m.ItemInspectorModal,
   })),
 );
+const LazyCoverEditorDialog = lazy(() =>
+  import('@/features/library/components/CoverEditorDialog').then((m) => ({
+    default: m.CoverEditorDialog,
+  })),
+);
 const LazyShelfDialog = lazy(() =>
   import('@/features/shelves/components/ShelfDialog').then((m) => ({
     default: m.ShelfDialog,
@@ -114,6 +119,29 @@ const ItemInspectorHost = memo(function ItemInspectorHost({
   );
 });
 
+const CoverEditorHost = memo(function CoverEditorHost() {
+  const coverEditorItemId = useNavigationStore((s) => s.coverEditorItemId);
+  const setCoverEditorItemId = useNavigationStore(
+    (s) => s.setCoverEditorItemId,
+  );
+  const shouldMount = useLatchedMount(Boolean(coverEditorItemId));
+  const handleClose = useCallback(
+    () => setCoverEditorItemId(null),
+    [setCoverEditorItemId],
+  );
+
+  if (!shouldMount) return null;
+
+  return (
+    <Suspense fallback={null}>
+      <LazyCoverEditorDialog
+        itemId={coverEditorItemId}
+        onClose={handleClose}
+      />
+    </Suspense>
+  );
+});
+
 export interface ShelfDialogState {
   open: boolean;
   editingShelf: ShelfWithCount | null;
@@ -170,6 +198,8 @@ export function GlobalModalsHost({
         tags={tags}
         onOpenReader={openReader}
       />
+
+      <CoverEditorHost />
 
       {shouldMountShelfDialog ? (
         <Suspense fallback={null}>

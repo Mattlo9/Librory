@@ -19,6 +19,7 @@ pub struct LibraryItem {
     pub status: String,
     pub file_path: String,
     pub cover_path: Option<String>,
+    pub cover_preset: Option<String>,
     pub file_format: String,
     pub file_hash: Option<String>,
     pub file_size: i64,
@@ -68,6 +69,8 @@ pub struct CreateItemInput {
     pub status: Option<String>,
     pub file_path: String,
     pub cover_path: Option<String>,
+    #[serde(default)]
+    pub cover_preset: Option<String>,
     pub file_format: String,
     pub file_hash: Option<String>,
     pub file_size: Option<i64>,
@@ -87,6 +90,8 @@ pub struct UpdateItemInput {
     pub status: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub cover_path: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub cover_preset: Option<Option<String>>,
     pub page_count: Option<i64>,
     pub current_page: Option<i64>,
     pub is_favorite: Option<i64>,
@@ -725,6 +730,7 @@ pub struct BookContentSearchHit {
     pub item_file_format: String,
     pub item_file_path: String,
     pub item_cover_path: Option<String>,
+    pub item_cover_preset: Option<String>,
     pub page_number: i64,
     pub section_title: String,
     pub snippet: String,

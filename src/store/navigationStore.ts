@@ -35,6 +35,7 @@ export interface NavigationState {
   activeStatusFilter: ItemStatus | 'all';
   commandPaletteOpen: boolean;
   selectedItemId: string | null;
+  coverEditorItemId: string | null;
   readerTarget: { itemId: string; page?: number; searchQuery?: string } | null;
   pendingNoteId: string | null;
   contentSearchQuery: string;
@@ -50,6 +51,7 @@ export interface NavigationState {
   setActiveStatusFilter: (status: ItemStatus | 'all') => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSelectedItemId: (id: string | null) => void;
+  setCoverEditorItemId: (id: string | null) => void;
   openReader: (itemId: string, page?: number, searchQuery?: string) => void;
   closeReader: () => void;
   openNote: (noteId: string) => void;
@@ -69,6 +71,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   activeStatusFilter: 'all',
   commandPaletteOpen: false,
   selectedItemId: null,
+  coverEditorItemId: null,
   readerTarget: null,
   pendingNoteId: null,
   contentSearchQuery: '',
@@ -151,10 +154,13 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       readerTarget: selectedItemId ? null : state.readerTarget,
     })),
 
+  setCoverEditorItemId: (coverEditorItemId) => set({ coverEditorItemId }),
+
   openReader: (itemId, page, searchQuery) => {
     set({
       readerTarget: { itemId, page, searchQuery },
       selectedItemId: null,
+      coverEditorItemId: null,
       commandPaletteOpen: false,
     });
     useSelectionStore.getState().clearSelection();
@@ -166,6 +172,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     set({
       pendingNoteId: noteId,
       selectedItemId: null,
+      coverEditorItemId: null,
       readerTarget: null,
       commandPaletteOpen: false,
     });
@@ -186,6 +193,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
         itemId !== undefined ? itemId : state.contentSearchItemId,
       commandPaletteOpen: false,
       selectedItemId: null,
+      coverEditorItemId: null,
       readerTarget: null,
     }));
     get().navigate('search');

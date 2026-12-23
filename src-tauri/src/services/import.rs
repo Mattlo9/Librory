@@ -72,6 +72,7 @@ impl BoundedPathSet {
 struct ApprovedImportPathsInner {
     canonical: BoundedPathSet,
     dropped: BoundedPathSet,
+    dropped_covers: BoundedPathSet,
 }
 
 #[derive(Default, Clone)]
@@ -81,25 +82,52 @@ pub struct ApprovedImportPaths {
 
 impl ApprovedImportPaths {
     pub fn approve_dropped_paths<I: IntoIterator<Item = PathBuf>>(&self, incoming: I) {
-        let mut accepted = Vec::new();
+        let mut accepted_books = Vec::new();
+        let mut accepted_covers = Vec::new();
         for path in incoming {
             if reject_unsafe_os_path(&path).is_err() {
                 continue;
             }
-            if detect_supported_format(&path).is_err() {
-                continue;
+            if detect_supported_format(&path).is_ok() {
+                accepted_books.push(path);
+            } else if detect_supported_cover_image_ext(&path) {
+                accepted_covers.push(path);
             }
-            accepted.push(path);
         }
-        if accepted.is_empty() {
+        if accepted_books.is_empty() && accepted_covers.is_empty() {
             return;
         }
         let Ok(mut guard) = self.inner.lock() else {
             return;
         };
-        for path in accepted {
+        for path in accepted_books {
             guard.dropped.insert(path, MAX_APPROVED_PATHS);
         }
+        for path in accepted_covers {
+            guard.dropped_covers.insert(path, MAX_APPROVED_PATHS);
+        }
+    }
+
+    pub fn consume_dropped_cover(&self, raw_path: &Path) -> Result<PathBuf, String> {
+        let was_dropped = {
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| "Error interno al verificar permisos de imagen.".to_string())?;
+            guard.dropped_covers.remove(raw_path)
+        };
+        if !was_dropped {
+            return Err(
+                "Solo se pueden usar imágenes seleccionadas o arrastradas explícitamente por el usuario."
+                    .to_string(),
+            );
+        }
+        ensure_not_symlink(raw_path)?;
+        let canonical = fs::canonicalize(raw_path)
+            .map_err(|_| "No se pudo acceder a la imagen arrastrada.".to_string())?;
+        ensure_not_symlink(&canonical)?;
+        reject_unsafe_os_path(&canonical)?;
+        Ok(canonical)
     }
 
     pub fn approve_canonical_paths<I: IntoIterator<Item = PathBuf>>(&self, incoming: I) {
@@ -191,6 +219,41 @@ pub struct ImportedFileReport {
     pub file_size: u64,
     pub file_hash: String,
     pub original_filename: String,
+}
+
+pub fn detect_supported_cover_image_ext(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase);
+    matches!(ext.as_deref(), Some("png" | "jpg" | "jpeg" | "webp"))
+}
+
+pub async fn pick_cover_image_bytes_service(app: tauri::AppHandle) -> Result<Vec<u8>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(selected) = app
+            .dialog()
+            .file()
+            .set_title("Seleccionar imagen de portada")
+            .add_filter("Imágenes (PNG, JPG, WebP)", &["png", "jpg", "jpeg", "webp"])
+            .blocking_pick_file()
+        else {
+            return Ok(Vec::new());
+        };
+        let path_buf = selected
+            .into_path()
+            .map_err(|_| "No se pudo resolver la ruta de la imagen seleccionada.".to_string())?;
+        reject_unsafe_os_path(&path_buf)?;
+        if !detect_supported_cover_image_ext(&path_buf) {
+            return Err("Formato de imagen no soportado. Usa PNG, JPG o WebP.".to_string());
+        }
+        ensure_not_symlink(&path_buf)?;
+        let canonical = fs::canonicalize(&path_buf)
+            .map_err(|_| "No se pudo acceder a la imagen seleccionada.".to_string())?;
+        crate::services::storage::read_validated_user_cover_image(&canonical)
+    })
+    .await
+    .map_err(|_| "No se pudo abrir el selector de imágenes.".to_string())?
 }
 
 pub fn detect_supported_format(path: &Path) -> Result<&'static str, String> {

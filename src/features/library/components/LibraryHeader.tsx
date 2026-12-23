@@ -38,7 +38,7 @@ import { cn } from '@/lib/utils';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useSelectionStore } from '@/store/selectionStore';
-import type { CoverFitMode, SortOption, ViewMode } from '@/types/domain';
+import type { SortOption, ViewMode } from '@/types/domain';
 
 interface LibraryHeaderProps {
   segments: string[];
@@ -216,8 +216,6 @@ export const LibraryHeader = memo(function LibraryHeader({
   const historyLength = useNavigationStore((s) => s.history.length);
   const goBack = useNavigationStore((s) => s.goBack);
   const goForward = useNavigationStore((s) => s.goForward);
-  const coverFit = usePreferencesStore((s) => s.coverFit);
-  const setCoverFit = usePreferencesStore((s) => s.setCoverFit);
   const viewMode = usePreferencesStore((s) => s.viewMode);
   const setViewMode = usePreferencesStore((s) => s.setViewMode);
   const sortBy = usePreferencesStore((s) => s.sortBy);
@@ -340,21 +338,6 @@ export const LibraryHeader = memo(function LibraryHeader({
                 >
                   Agrupar por estanterías
                 </DropdownMenuCheckboxItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                  Ajuste de portadas
-                </DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={coverFit}
-                  onValueChange={(value) => setCoverFit(value as CoverFitMode)}
-                >
-                  <DropdownMenuRadioItem value="contain" className="text-xs">
-                    Completas (sin recortar)
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="cover" className="text-xs">
-                    Uniformes (rellenar)
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
                   Ordenar por

@@ -331,6 +331,9 @@ function AppShellInner() {
           }
         });
       },
+      onEditCover: (item) => {
+        useNavigationStore.getState().setCoverEditorItemId(item.id);
+      },
       onChangeStatus: (item, status) => {
         updateItemMutate({ id: item.id, patch: { status } });
       },

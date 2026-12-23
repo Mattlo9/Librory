@@ -65,6 +65,9 @@ pub fn run() {
             // Storage, import, export & safe opener commands
             commands::files::ensure_storage_directories,
             commands::files::read_book_file,
+            commands::files::read_cover_file,
+            commands::files::pick_cover_image,
+            commands::files::read_dropped_cover_image,
             commands::files::write_cover_webp,
             commands::files::remove_stored_file,
             commands::files::gc_orphan_files,

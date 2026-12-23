@@ -77,7 +77,6 @@ export const BookShelfGrid = memo(function BookShelfGrid({
 }: BookShelfGridProps) {
   const coverSize = usePreferencesStore((s) => s.coverSize);
   const liveCoverSize = useNavigationStore((s) => s.liveCoverSize);
-  const coverFit = usePreferencesStore((s) => s.coverFit);
   const effectiveCoverSize = liveCoverSize ?? coverSize;
 
   const isGrouped = shouldGroupByShelf(section, groupByShelf, shelves);
@@ -285,7 +284,6 @@ export const BookShelfGrid = memo(function BookShelfGrid({
                         key={`${entry.groupKey}:${item.id}`}
                         item={item}
                         actions={bookActions}
-                        coverFit={coverFit}
                         selected={selectedIdsSet.has(item.id)}
                         selectionActive={selectionActive}
                         onOpenContextMenu={handleOpenContextMenu}

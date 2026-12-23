@@ -10,8 +10,8 @@ use crate::db::repos::{
 use crate::error::AppError;
 use crate::time;
 use crate::validation::{
-    clamp_limit, sanitize_fts_query, validate_cover_relative_path, validate_iso_date_key,
-    validate_item_file_path, validate_item_id,
+    clamp_limit, sanitize_fts_query, validate_cover_preset, validate_cover_relative_path,
+    validate_iso_date_key, validate_item_file_path, validate_item_id,
 };
 use rusqlite::{
     params, params_from_iter, types::Value, Connection, OptionalExtension, Transaction,
@@ -302,6 +302,7 @@ pub struct PreparedCreateItem {
     pub status: String,
     pub file_path: String,
     pub cover_path: Option<String>,
+    pub cover_preset: Option<String>,
     pub file_format: String,
     pub file_hash: Option<String>,
     pub file_size: i64,
@@ -336,6 +337,9 @@ pub fn prepare_create_item(input: CreateItemInput) -> Result<PreparedCreateItem,
     if let Some(ref cover) = input.cover_path {
         validate_cover_relative_path(cover).map_err(AppError::validation)?;
     }
+    if let Some(ref preset) = input.cover_preset {
+        validate_cover_preset(preset).map_err(AppError::validation)?;
+    }
     let now = time::utc_now_iso();
     let finished_at = if status == "finished" {
         Some(now.clone())
@@ -351,6 +355,7 @@ pub fn prepare_create_item(input: CreateItemInput) -> Result<PreparedCreateItem,
         status,
         file_path: input.file_path,
         cover_path: input.cover_path,
+        cover_preset: input.cover_preset,
         file_format,
         file_hash: input.file_hash,
         file_size: input.file_size.unwrap_or(0).max(0),
@@ -373,10 +378,10 @@ pub fn create_item(
 ) -> Result<LibraryItem, AppError> {
     let sql = format!(
         "INSERT INTO items (
-            id, title, author, type, status, file_path, cover_path,
+            id, title, author, type, status, file_path, cover_path, cover_preset,
             file_format, file_hash, file_size, page_count, current_page,
             is_favorite, notes, finished_at, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)
          RETURNING {ITEMS_COLUMNS}"
     );
     let mut stmt = conn
@@ -391,6 +396,7 @@ pub fn create_item(
             prepared.status,
             prepared.file_path,
             prepared.cover_path,
+            prepared.cover_preset,
             prepared.file_format,
             prepared.file_hash,
             prepared.file_size,
@@ -457,6 +463,15 @@ pub fn update_item(
             values.push(Value::Null);
         }
         assignments.push(format!("cover_path = ?{}", values.len()));
+    }
+    if let Some(preset_opt) = patch.cover_preset {
+        if let Some(ref preset) = preset_opt {
+            validate_cover_preset(preset).map_err(AppError::validation)?;
+            values.push(Value::Text(preset.clone()));
+        } else {
+            values.push(Value::Null);
+        }
+        assignments.push(format!("cover_preset = ?{}", values.len()));
     }
     if let Some(page_count) = patch.page_count {
         if page_count < 0 {
@@ -702,7 +717,7 @@ pub fn search_items_fts(
     let rows = stmt
         .query_map(params![match_expr, safe_limit], |r| {
             let item = map_library_item(r)?;
-            let rank: f64 = r.get(18)?;
+            let rank: f64 = r.get(19)?;
             Ok(FtsSearchResult { item, rank })
         })
         .map_err(|err| AppError::from_sqlite("Error ejecutando búsqueda FTS5", err))?;
@@ -900,6 +915,7 @@ mod tests {
                     status: Some("finished".to_string()),
                     file_path: "books/item-fin.pdf".to_string(),
                     cover_path: None,
+                    cover_preset: None,
                     file_format: "pdf".to_string(),
                     file_hash: None,
                     file_size: Some(1024),
@@ -961,5 +977,104 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(refinished.finished_at.is_some());
+    }
+
+    #[test]
+    fn cover_preset_create_update_clear_fts_and_validation() {
+        let pool = DbPool::open_in_memory().unwrap();
+
+        let bad_create = prepare_create_item(CreateItemInput {
+            id: Some("item-bad-preset".to_string()),
+            title: "Mal Preset".to_string(),
+            author: None,
+            item_type: Some("book".to_string()),
+            status: Some("inbox".to_string()),
+            file_path: "books/item-bad-preset.pdf".to_string(),
+            cover_path: None,
+            cover_preset: Some("invalid:neon".to_string()),
+            file_format: "pdf".to_string(),
+            file_hash: None,
+            file_size: Some(128),
+            page_count: Some(10),
+            current_page: Some(0),
+            is_favorite: Some(0),
+            notes: None,
+        });
+        assert!(bad_create.is_err());
+
+        let created = pool
+            .with_write(|conn| {
+                let prepared = prepare_create_item(CreateItemInput {
+                    id: Some("item-preset".to_string()),
+                    title: "Editorial Arquitectura".to_string(),
+                    author: Some("Autora".to_string()),
+                    item_type: Some("book".to_string()),
+                    status: Some("to_read".to_string()),
+                    file_path: "books/item-preset.epub".to_string(),
+                    cover_path: None,
+                    cover_preset: Some("editorial:indigo".to_string()),
+                    file_format: "epub".to_string(),
+                    file_hash: None,
+                    file_size: Some(512),
+                    page_count: Some(12),
+                    current_page: Some(0),
+                    is_favorite: Some(0),
+                    notes: None,
+                })?;
+                create_item(conn, prepared)
+            })
+            .unwrap();
+        assert_eq!(created.cover_preset.as_deref(), Some("editorial:indigo"));
+
+        let fts_hits = pool
+            .with_read(|conn| search_items_fts(conn, "Arquitectura", Some(10)))
+            .unwrap();
+        assert_eq!(fts_hits.len(), 1);
+        assert_eq!(
+            fts_hits[0].item.cover_preset.as_deref(),
+            Some("editorial:indigo")
+        );
+
+        let updated = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "item-preset",
+                    UpdateItemInput {
+                        cover_preset: Some(Some("framed:crimson".to_string())),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.cover_preset.as_deref(), Some("framed:crimson"));
+
+        let bad_update = pool.with_write(|conn| {
+            update_item(
+                conn,
+                "item-preset",
+                UpdateItemInput {
+                    cover_preset: Some(Some("editorial:badpalette".to_string())),
+                    ..Default::default()
+                },
+            )
+        });
+        assert!(bad_update.is_err());
+
+        let cleared = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "item-preset",
+                    UpdateItemInput {
+                        cover_preset: Some(None),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(cleared.cover_preset.is_none());
     }
 }

@@ -451,6 +451,7 @@ pub fn search_book_content_fts(
                     i.file_format,
                     i.file_path,
                     i.cover_path,
+                    i.cover_preset,
                     s.page_number,
                     s.section_title,
                     bm25(book_content_fts, 2.0, 1.0) AS rank
@@ -484,6 +485,7 @@ pub fn search_book_content_fts(
                 p.file_format,
                 p.file_path,
                 p.cover_path,
+                p.cover_preset,
                 p.page_number,
                 p.section_title,
                 p.legacy_content,
@@ -524,9 +526,9 @@ pub fn search_book_content_fts(
             .map_err(|err| AppError::from_sqlite("Error leyendo sección coincidente", err))?;
         if let Some(sec_id) = section_id {
             let legacy_content: String =
-                r.get(12).map_err(|e| AppError::from_sqlite("FTS row", e))?;
-            let content_zstd: Option<Vec<u8>> =
                 r.get(13).map_err(|e| AppError::from_sqlite("FTS row", e))?;
+            let content_zstd: Option<Vec<u8>> =
+                r.get(14).map_err(|e| AppError::from_sqlite("FTS row", e))?;
             let plaintext = match content_zstd {
                 Some(ref blob) if !blob.is_empty() => decompress_section_text(blob)?,
                 _ => legacy_content,
@@ -542,10 +544,11 @@ pub fn search_book_content_fts(
                 item_file_format: r.get(7).map_err(|e| AppError::from_sqlite("FTS row", e))?,
                 item_file_path: r.get(8).map_err(|e| AppError::from_sqlite("FTS row", e))?,
                 item_cover_path: r.get(9).map_err(|e| AppError::from_sqlite("FTS row", e))?,
-                page_number: r.get(10).map_err(|e| AppError::from_sqlite("FTS row", e))?,
-                section_title: r.get(11).map_err(|e| AppError::from_sqlite("FTS row", e))?,
+                item_cover_preset: r.get(10).map_err(|e| AppError::from_sqlite("FTS row", e))?,
+                page_number: r.get(11).map_err(|e| AppError::from_sqlite("FTS row", e))?,
+                section_title: r.get(12).map_err(|e| AppError::from_sqlite("FTS row", e))?,
                 snippet,
-                rank: r.get(14).map_err(|e| AppError::from_sqlite("FTS row", e))?,
+                rank: r.get(15).map_err(|e| AppError::from_sqlite("FTS row", e))?,
             });
         }
     }

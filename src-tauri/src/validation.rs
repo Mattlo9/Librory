@@ -232,6 +232,41 @@ pub fn validate_webp_magic(bytes: &[u8]) -> bool {
     bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
 }
 
+/// Verifies supported raster cover image magic bytes (PNG, JPEG, or WebP).
+pub fn validate_raster_image_magic(bytes: &[u8]) -> bool {
+    const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    const JPEG_SIG: [u8; 3] = [0xFF, 0xD8, 0xFF];
+    bytes.starts_with(&PNG_SIG) || bytes.starts_with(&JPEG_SIG) || validate_webp_magic(bytes)
+}
+
+/// Validates a dynamic editorial cover preset (`<style>:<palette>`) against the strict allowlist.
+pub fn validate_cover_preset(preset: &str) -> Result<(), String> {
+    if preset.is_empty() || preset.len() > 64 {
+        return Err("Plantilla de portada inválida.".to_string());
+    }
+    let Some((style, palette)) = preset.split_once(':') else {
+        return Err("Formato de plantilla de portada inválido.".to_string());
+    };
+    let valid_style = matches!(style, "editorial" | "minimal" | "framed" | "grid" | "paper");
+    let valid_palette = matches!(
+        palette,
+        "indigo"
+            | "emerald"
+            | "plum"
+            | "terracotta"
+            | "crimson"
+            | "ocean"
+            | "slate"
+            | "ivory"
+            | "sage"
+            | "amber"
+    );
+    if !valid_style || !valid_palette {
+        return Err("Plantilla o paleta de portada no reconocida.".to_string());
+    }
+    Ok(())
+}
+
 pub fn validate_iso_date_key(date: &str) -> Result<(), String> {
     crate::time::parse_iso_date_to_days(date)
         .map(|_| ())
@@ -458,6 +493,33 @@ mod tests {
         assert!(!validate_webp_magic(
             b"<svg xmlns='http://www.w3.org/2000/svg'/>"
         ));
+
+        assert!(validate_raster_image_magic(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        ));
+        assert!(validate_raster_image_magic(b"\xFF\xD8\xFF\xE0\x00\x10JFIF"));
+        assert!(validate_raster_image_magic(b"RIFF\x24\x00\x00\x00WEBPVP8 "));
+        assert!(!validate_raster_image_magic(
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>"
+        ));
+        assert!(!validate_raster_image_magic(b"<html>not an image</html>"));
+        assert!(!validate_raster_image_magic(b"%PDF-1.7"));
+        assert!(!validate_raster_image_magic(b""));
+    }
+
+    #[test]
+    fn validates_cover_presets_strictly() {
+        assert!(validate_cover_preset("editorial:indigo").is_ok());
+        assert!(validate_cover_preset("minimal:ivory").is_ok());
+        assert!(validate_cover_preset("framed:crimson").is_ok());
+        assert!(validate_cover_preset("grid:sage").is_ok());
+        assert!(validate_cover_preset("paper:amber").is_ok());
+        assert!(validate_cover_preset("").is_err());
+        assert!(validate_cover_preset("editorial").is_err());
+        assert!(validate_cover_preset("editorial:indigo:extra").is_err());
+        assert!(validate_cover_preset("unknown:indigo").is_err());
+        assert!(validate_cover_preset("editorial:neon").is_err());
+        assert!(validate_cover_preset("Editorial:indigo").is_err());
     }
 
     #[test]

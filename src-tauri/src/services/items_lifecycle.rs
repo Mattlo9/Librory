@@ -91,6 +91,7 @@ mod tests {
                 status: None,
                 file_path: "books/real-1.pdf".to_string(),
                 cover_path: Some("covers/real-1.webp".to_string()),
+                cover_preset: None,
                 file_format: "pdf".to_string(),
                 file_hash: None,
                 file_size: Some(12),

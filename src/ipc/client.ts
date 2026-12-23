@@ -33,13 +33,20 @@ export async function invokeCommand<K extends keyof IpcCommandMap>(
  * Invokes a binary-response Tauri command (raw `ArrayBuffer` payload).
  */
 export async function invokeBinaryRead(
-  command: 'read_book_file' | 'epub_read_cover_image',
-  args: { relativePath: string },
+  command:
+    | 'read_book_file'
+    | 'epub_read_cover_image'
+    | 'read_cover_file'
+    | 'pick_cover_image'
+    | 'read_dropped_cover_image',
+  args?: { relativePath?: string; sourcePath?: string },
 ): Promise<ArrayBuffer> {
   if (!isTauriRuntime()) {
     throw new Error('El sistema de archivos local solo está disponible dentro de Tauri.');
   }
-  return invoke<ArrayBuffer>(command, args);
+  return args === undefined
+    ? invoke<ArrayBuffer>(command)
+    : invoke<ArrayBuffer>(command, args);
 }
 
 /**

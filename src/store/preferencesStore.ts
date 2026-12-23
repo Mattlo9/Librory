@@ -11,7 +11,6 @@ import {
 } from '@/lib/storageKeys';
 import { createDedupLocalStorage } from '@/store/persistStorage';
 import type {
-  CoverFitMode,
   SortOption,
   ThemePreference,
   ViewMode,
@@ -37,7 +36,6 @@ export interface PreferencesState {
   // Persisted UI preferences
   coverSize: number;
   listCoverSize: number;
-  coverFit: CoverFitMode;
   viewMode: ViewMode;
   sortBy: SortOption;
   groupByShelf: boolean;
@@ -59,7 +57,6 @@ export interface PreferencesState {
   // UI actions
   setCoverSize: (size: number) => void;
   setListCoverSize: (size: number) => void;
-  setCoverFit: (fit: CoverFitMode) => void;
   setViewMode: (mode: ViewMode) => void;
   setSortBy: (sort: SortOption) => void;
   setGroupByShelf: (grouped: boolean) => void;
@@ -87,7 +84,6 @@ type PersistedPreferences = Pick<
   PreferencesState,
   | 'coverSize'
   | 'listCoverSize'
-  | 'coverFit'
   | 'viewMode'
   | 'sortBy'
   | 'groupByShelf'
@@ -191,7 +187,6 @@ export const usePreferencesStore = create<PreferencesState>()(
     (set, get) => ({
       coverSize: 158,
       listCoverSize: 56,
-      coverFit: 'contain',
       viewMode: 'grid',
       sortBy: 'created_desc',
       groupByShelf: true,
@@ -222,8 +217,6 @@ export const usePreferencesStore = create<PreferencesState>()(
         if (next === get().listCoverSize) return;
         set({ listCoverSize: next });
       },
-
-      setCoverFit: (coverFit) => set({ coverFit }),
 
       setViewMode: (viewMode) => set({ viewMode }),
 
@@ -365,7 +358,6 @@ export const usePreferencesStore = create<PreferencesState>()(
       partialize: (state) => ({
         coverSize: state.coverSize,
         listCoverSize: state.listCoverSize,
-        coverFit: state.coverFit,
         viewMode: state.viewMode,
         sortBy: state.sortBy,
         groupByShelf: state.groupByShelf,
@@ -396,10 +388,6 @@ export const usePreferencesStore = create<PreferencesState>()(
           Number.isFinite(raw.listCoverSize)
             ? Math.min(104, Math.max(36, Math.round(raw.listCoverSize)))
             : currentState.listCoverSize;
-        const coverFit: CoverFitMode =
-          raw.coverFit === 'contain' || raw.coverFit === 'cover'
-            ? raw.coverFit
-            : currentState.coverFit;
         const viewMode: ViewMode =
           raw.viewMode === 'grid' || raw.viewMode === 'list'
             ? raw.viewMode
@@ -477,7 +465,6 @@ export const usePreferencesStore = create<PreferencesState>()(
           ...currentState,
           coverSize,
           listCoverSize,
-          coverFit,
           viewMode,
           sortBy,
           groupByShelf,

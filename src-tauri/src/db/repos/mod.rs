@@ -27,11 +27,11 @@ pub const MAX_BOOK_CONTENT_TOTAL_BYTES: usize = 24 * 1024 * 1024;
 pub const NOTE_SNIPPET_SOURCE_CHARS: usize = 400;
 
 pub const ITEMS_COLUMNS: &str = "id, title, author, type, status, file_path, cover_path, \
-    file_format, file_hash, file_size, page_count, current_page, is_favorite, notes, \
+    cover_preset, file_format, file_hash, file_size, page_count, current_page, is_favorite, notes, \
     finished_at, last_opened_at, created_at, updated_at";
 
 pub const ITEMS_COLUMNS_ALIASED: &str = "i.id, i.title, i.author, i.type, i.status, i.file_path, \
-    i.cover_path, i.file_format, i.file_hash, i.file_size, i.page_count, i.current_page, \
+    i.cover_path, i.cover_preset, i.file_format, i.file_hash, i.file_size, i.page_count, i.current_page, \
     i.is_favorite, i.notes, i.finished_at, i.last_opened_at, i.created_at, i.updated_at";
 
 pub const SHELF_COLUMNS: &str = "id, name, parent_id, category, sort_order, created_at, updated_at";
@@ -266,17 +266,18 @@ pub fn map_library_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem
         status: row.get(4)?,
         file_path: row.get(5)?,
         cover_path: row.get(6)?,
-        file_format: row.get(7)?,
-        file_hash: row.get(8)?,
-        file_size: row.get(9)?,
-        page_count: row.get(10)?,
-        current_page: row.get(11)?,
-        is_favorite: row.get(12)?,
-        notes: row.get(13)?,
-        finished_at: row.get(14)?,
-        last_opened_at: row.get(15)?,
-        created_at: row.get(16)?,
-        updated_at: row.get(17)?,
+        cover_preset: row.get(7)?,
+        file_format: row.get(8)?,
+        file_hash: row.get(9)?,
+        file_size: row.get(10)?,
+        page_count: row.get(11)?,
+        current_page: row.get(12)?,
+        is_favorite: row.get(13)?,
+        notes: row.get(14)?,
+        finished_at: row.get(15)?,
+        last_opened_at: row.get(16)?,
+        created_at: row.get(17)?,
+        updated_at: row.get(18)?,
     })
 }
 
