@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  DatabaseBackup,
   Download,
   Folder,
   Hash,
@@ -19,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   Star,
   TextSearch,
   Trash2,
@@ -26,9 +26,7 @@ import {
 import {
   memo,
   useCallback,
-  useEffect,
   useMemo,
-  useRef,
   useState,
   type MouseEvent,
   type ReactNode,
@@ -69,10 +67,8 @@ import {
   useDeleteShelf,
   useDeleteTag,
 } from '@/features/shelves/hooks/useShelvesAndTags';
-import { isTauriRuntime } from '@/ipc/client';
 import { buildShelfTree, collectDescendantShelfIds } from '@/lib/shelfTree';
 import { cn } from '@/lib/utils';
-import { backupDatabase } from '@/services/fileService';
 import { isSameNavigationSection, useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useUpdaterStore } from '@/store/updaterStore';
@@ -115,6 +111,7 @@ const SECTION_ICONS: Record<BuiltinSectionId, ReactNode> = {
   search: <TextSearch className="size-4" />,
   notes: <NotebookPen className="size-4" />,
   stats: <BarChart3 className="size-4" />,
+  settings: <Settings className="size-4" />,
 };
 
 interface PrimaryNavItemProps {
@@ -482,7 +479,9 @@ export const Sidebar = memo(function Sidebar({
             <nav aria-label="Navegación principal">
               <SidebarGroup className="py-1.5">
                 <SidebarMenu className="gap-0.5">
-                  {SECTION_REGISTRY.map((entry) => (
+                  {SECTION_REGISTRY.filter(
+                    (entry) => entry.sidebarGroup !== 'system',
+                  ).map((entry) => (
                     <PrimaryNavItem
                       key={entry.id}
                       icon={SECTION_ICONS[entry.id]}
@@ -584,9 +583,18 @@ export const Sidebar = memo(function Sidebar({
           </ScrollArea>
         </SidebarContent>
 
-        <SidebarFooter className="space-y-1.5 border-t border-sidebar-border px-3 py-2.5 group-data-[collapsible=icon]:hidden">
-          <SidebarBackupButton />
-          <SidebarUpdateStatus />
+        <SidebarFooter className="space-y-1.5 border-t border-sidebar-border px-2 py-2">
+          <SidebarMenu className="gap-0.5">
+            <PrimaryNavItem
+              icon={SECTION_ICONS.settings}
+              label="Ajustes"
+              active={activeSection === 'settings'}
+              onSelect={navActions.settings}
+            />
+          </SidebarMenu>
+          <div className="px-1 group-data-[collapsible=icon]:hidden">
+            <SidebarUpdateStatus />
+          </div>
         </SidebarFooter>
       </ShadcnSidebar>
 
@@ -754,80 +762,6 @@ export const Sidebar = memo(function Sidebar({
         }}
       />
     </>
-  );
-});
-
-const SidebarBackupButton = memo(function SidebarBackupButton() {
-  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const resetTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleBackup = useCallback(async () => {
-    if (state === 'saving') return;
-    setState('saving');
-    try {
-      const report = await backupDatabase();
-      setState(report ? 'saved' : 'idle');
-      if (report) {
-        if (resetTimerRef.current !== null) {
-          window.clearTimeout(resetTimerRef.current);
-        }
-        resetTimerRef.current = window.setTimeout(() => {
-          setState('idle');
-        }, 3000);
-      }
-    } catch {
-      setState('error');
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
-      }
-      resetTimerRef.current = window.setTimeout(() => {
-        setState('idle');
-      }, 3000);
-    }
-  }, [state]);
-
-  if (!isTauriRuntime()) {
-    return null;
-  }
-
-  return (
-    <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
-      <span className="truncate">Copia SQLite</span>
-      <button
-        type="button"
-        disabled={state === 'saving'}
-        onClick={() => void handleBackup()}
-        title="Guardar copia de seguridad de la base de datos SQLite"
-        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-60"
-      >
-        {state === 'saving' ? (
-          <span aria-hidden="true" className="inline-flex animate-spin">
-            <Loader2 className="size-2.5" />
-          </span>
-        ) : state === 'saved' ? (
-          <Check className="size-2.5 text-emerald-500" />
-        ) : (
-          <DatabaseBackup className="size-2.5" />
-        )}
-        <span>
-          {state === 'saving'
-            ? 'Guardando...'
-            : state === 'saved'
-              ? 'Respaldada'
-              : state === 'error'
-                ? 'Error'
-                : 'Respaldar'}
-        </span>
-      </button>
-    </div>
   );
 });
 

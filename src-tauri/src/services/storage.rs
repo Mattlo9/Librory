@@ -1,4 +1,5 @@
 use crate::db::dto::GcReport;
+use crate::db::DbState;
 use crate::error::AppError;
 use crate::validation::{
     ensure_not_symlink, ensure_within_dir, strip_windows_verbatim_prefix,
@@ -27,6 +28,37 @@ pub struct StorageDiagnostics {
     pub db_expected_path: String,
     pub books_ready: bool,
     pub covers_ready: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct StorageUsageReport {
+    pub app_data_path: String,
+    pub app_config_path: String,
+    pub db_path: String,
+    pub books_path: String,
+    pub covers_path: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub db_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub books_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub covers_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub safety_backups_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub total_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub books_file_count: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub covers_file_count: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub safety_backups_count: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub schema_version: i64,
+    pub journal_mode: String,
+    pub quick_check_ok: bool,
 }
 
 #[cfg(unix)]
@@ -110,6 +142,119 @@ pub fn ensure_local_storage(app: &tauri::AppHandle) -> Result<(), Box<dyn std::e
     let app_config = app.path().app_config_dir()?;
     ensure_local_storage_dirs(&app_data, &app_config)?;
     Ok(())
+}
+
+fn sum_dir_regular_files(dir: &Path) -> (u64, u64) {
+    if !dir.is_dir() {
+        return (0, 0);
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let mut count = 0u64;
+    let mut bytes = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_file() && !meta.file_type().is_symlink() {
+            count = count.saturating_add(1);
+            bytes = bytes.saturating_add(meta.len());
+        }
+    }
+    (count, bytes)
+}
+
+fn file_len_if_regular(path: &Path) -> u64 {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => meta.len(),
+        _ => 0,
+    }
+}
+
+/// Computes local storage footprint and read-only SQLite health diagnostics.
+pub fn compute_storage_usage(
+    db: &DbState,
+    app_data: &Path,
+    app_config: &Path,
+) -> Result<StorageUsageReport, AppError> {
+    let (books_dir, covers_dir) =
+        ensure_local_storage_dirs(app_data, app_config).map_err(AppError::io)?;
+    let backups_dir = app_config.join("backups");
+    let db_path = app_config.join("library.db");
+    let db_wal = app_config.join("library.db-wal");
+    let db_shm = app_config.join("library.db-shm");
+
+    let db_bytes = file_len_if_regular(&db_path)
+        .saturating_add(file_len_if_regular(&db_wal))
+        .saturating_add(file_len_if_regular(&db_shm));
+    let (books_file_count, books_bytes) = sum_dir_regular_files(&books_dir);
+    let (covers_file_count, covers_bytes) = sum_dir_regular_files(&covers_dir);
+    let (safety_backups_count, safety_backups_bytes) = sum_dir_regular_files(&backups_dir);
+    let total_bytes = db_bytes
+        .saturating_add(books_bytes)
+        .saturating_add(covers_bytes)
+        .saturating_add(safety_backups_bytes);
+
+    let (schema_version, journal_mode, quick_check_ok) = db.with_read(|conn| {
+        let schema_version: i64 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|err| AppError::from_sqlite("Error consultando versión de esquema", err))?;
+        let journal_mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .map_err(|err| AppError::from_sqlite("Error consultando modo journal", err))?;
+        let check: String = conn
+            .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+            .map_err(|err| AppError::from_sqlite("Error ejecutando quick_check", err))?;
+        Ok((
+            schema_version,
+            journal_mode,
+            check.eq_ignore_ascii_case("ok"),
+        ))
+    })?;
+
+    Ok(StorageUsageReport {
+        app_data_path: strip_windows_verbatim_prefix(app_data),
+        app_config_path: strip_windows_verbatim_prefix(app_config),
+        db_path: strip_windows_verbatim_prefix(&db_path),
+        books_path: strip_windows_verbatim_prefix(&books_dir),
+        covers_path: strip_windows_verbatim_prefix(&covers_dir),
+        db_bytes,
+        books_bytes,
+        covers_bytes,
+        safety_backups_bytes,
+        total_bytes,
+        books_file_count,
+        covers_file_count,
+        safety_backups_count,
+        schema_version,
+        journal_mode,
+        quick_check_ok,
+    })
+}
+
+pub fn open_data_directory_sync(app: &tauri::AppHandle) -> Result<(), AppError> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| AppError::io("No se pudo resolver el directorio local de datos."))?;
+    let app_config = app
+        .path()
+        .app_config_dir()
+        .map_err(|_| AppError::io("No se pudo resolver el directorio local de configuración."))?;
+    let _ = ensure_local_storage_dirs(&app_data, &app_config).map_err(AppError::io)?;
+    let canonical = fs::canonicalize(&app_data)
+        .map_err(|_| AppError::io("No se pudo resolver la carpeta local de datos."))?;
+    let open_target = strip_windows_verbatim_prefix(&canonical);
+
+    app.opener()
+        .open_path(open_target.as_str(), None::<&str>)
+        .map_err(|_| AppError::io("No se pudo abrir la carpeta de datos en el explorador."))
 }
 
 pub fn get_storage_diagnostics(app: &tauri::AppHandle) -> Result<StorageDiagnostics, String> {
@@ -511,5 +656,51 @@ mod tests {
         assert!(!books_dir.join("orphan.pdf").exists());
         assert!(!covers_dir.join("orphan.webp").exists());
         assert!(!books_dir.join(".import_temp.pdf").exists());
+    }
+
+    #[test]
+    fn computes_storage_usage_and_db_health_accurately() {
+        use ts_rs::{Config, TS};
+
+        let root = TempTestDir::new("usage");
+        let app_data = root.0.join("data");
+        let app_config = root.0.join("config");
+        let (books_dir, covers_dir) = ensure_local_storage_dirs(&app_data, &app_config).unwrap();
+        let backups_dir = app_config.join("backups");
+        fs::create_dir_all(&backups_dir).unwrap();
+
+        let db = DbState::open_file(&app_config.join("library.db"), 2).unwrap();
+        fs::write(books_dir.join("b1.pdf"), b"%PDF-1.7\n123456").unwrap();
+        fs::write(
+            covers_dir.join("b1.webp"),
+            b"RIFF\x24\x00\x00\x00WEBPVP8 \x00\x00",
+        )
+        .unwrap();
+        fs::write(backups_dir.join("pre-restore-1.db"), b"backup-bytes").unwrap();
+
+        let report = compute_storage_usage(&db, &app_data, &app_config).unwrap();
+        assert_eq!(report.books_file_count, 1);
+        assert_eq!(report.books_bytes, 15);
+        assert_eq!(report.covers_file_count, 1);
+        assert_eq!(report.covers_bytes, 16);
+        assert_eq!(report.safety_backups_count, 1);
+        assert_eq!(report.safety_backups_bytes, 12);
+        assert!(report.db_bytes > 0);
+        assert_eq!(
+            report.total_bytes,
+            report.db_bytes
+                + report.books_bytes
+                + report.covers_bytes
+                + report.safety_backups_bytes
+        );
+        assert_eq!(report.schema_version, 10);
+        assert_eq!(report.journal_mode.to_ascii_lowercase(), "wal");
+        assert!(report.quick_check_ok);
+
+        let cfg = Config::default().with_large_int("number");
+        let decl = StorageUsageReport::decl(&cfg);
+        assert!(decl.contains("quickCheckOk: boolean"));
+        assert!(decl.contains("schemaVersion: number"));
+        db.shutdown_maintenance();
     }
 }

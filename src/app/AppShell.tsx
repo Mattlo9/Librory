@@ -104,6 +104,11 @@ const LazyBookSearchView = lazy(() =>
     default: m.BookSearchView,
   })),
 );
+const LazySettingsView = lazy(() =>
+  import('@/features/settings/components/SettingsView').then((m) => ({
+    default: m.SettingsView,
+  })),
+);
 
 function ConnectedSidebarProvider({ children }: { children: ReactNode }) {
   const sidebarOpen = usePreferencesStore((s) => s.sidebarOpen);
@@ -433,6 +438,7 @@ function AppShellInner() {
   const isSearchView = activeSection === 'search';
   const isNotesView = activeSection === 'notes';
   const isStatsView = activeSection === 'stats';
+  const isSettingsView = activeSection === 'settings';
   const isSecondaryView = isSecondarySection(activeSection);
   const sectionKey = getNavigationSectionKey(activeSection);
   const hasActiveFilters =
@@ -537,6 +543,10 @@ function AppShellInner() {
                       onNavigateSection={navigate}
                       onImportFiles={() => void importFromDialog()}
                     />
+                  </Suspense>
+                ) : isSettingsView ? (
+                  <Suspense fallback={LIBRARY_LOADING_SKELETON}>
+                    <LazySettingsView />
                   </Suspense>
                 ) : itemsQuery.isLoading ? (
                   LIBRARY_LOADING_SKELETON

@@ -52,6 +52,7 @@ pub fn run() {
             });
         })
         .manage(services::import::ApprovedImportPaths::default())
+        .manage(services::backup::PendingRestoreState::default())
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
                 let approved = window
@@ -76,6 +77,11 @@ pub fn run() {
             commands::files::export_obsidian_vault_from_db,
             commands::files::export_anki_tsv_from_db,
             commands::files::backup_database,
+            commands::files::backup_full_library,
+            commands::files::pick_and_inspect_backup,
+            commands::files::restore_backup,
+            commands::files::get_storage_usage,
+            commands::files::open_data_directory,
             commands::files::epub_extract_metadata,
             commands::files::epub_read_cover_image,
             commands::files::epub_open_book,

@@ -1,7 +1,11 @@
 use crate::db::dto::GcReport;
 use crate::db::DbState;
 use crate::error::AppError;
-use crate::services::backup::{backup_database_service, BackupReport};
+use crate::services::backup::{
+    backup_database_service, backup_full_library_service, pick_and_inspect_backup_service,
+    restore_backup_service, BackupInspectReport, BackupReport, FullBackupReport,
+    PendingRestoreState, RestoreReport,
+};
 use crate::services::epub::{
     extract_epub_metadata, open_epub_book, read_epub_chapter, read_epub_cover_image,
     EpubBookManifest, EpubChapterPayload, EpubMetadataReport,
@@ -16,8 +20,9 @@ use crate::services::import::{
 };
 use crate::services::items_lifecycle;
 use crate::services::storage::{
-    self, get_storage_diagnostics, open_external_url_sync, open_stored_book_sync,
-    read_book_file_from_dir, reveal_stored_book_sync, write_cover_webp_in_dir, StorageDiagnostics,
+    self, compute_storage_usage, get_storage_diagnostics, open_data_directory_sync,
+    open_external_url_sync, open_stored_book_sync, read_book_file_from_dir,
+    reveal_stored_book_sync, write_cover_webp_in_dir, StorageDiagnostics, StorageUsageReport,
 };
 use tauri::Manager;
 
@@ -203,6 +208,66 @@ pub async fn backup_database(
     state: tauri::State<'_, DbState>,
 ) -> Result<Option<BackupReport>, AppError> {
     backup_database_service(app, state.inner().clone()).await
+}
+
+#[tauri::command]
+pub async fn backup_full_library(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DbState>,
+) -> Result<Option<FullBackupReport>, AppError> {
+    backup_full_library_service(app, state.inner().clone()).await
+}
+
+#[tauri::command]
+pub async fn pick_and_inspect_backup(
+    app: tauri::AppHandle,
+    pending: tauri::State<'_, PendingRestoreState>,
+) -> Result<Option<BackupInspectReport>, AppError> {
+    pick_and_inspect_backup_service(app, pending.inner().clone()).await
+}
+
+#[tauri::command]
+pub async fn restore_backup(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DbState>,
+    pending: tauri::State<'_, PendingRestoreState>,
+    restore_token: String,
+) -> Result<RestoreReport, AppError> {
+    restore_backup_service(
+        app,
+        state.inner().clone(),
+        pending.inner().clone(),
+        restore_token,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_storage_usage(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DbState>,
+) -> Result<StorageUsageReport, AppError> {
+    let pool = state.inner().clone();
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| AppError::io("No se pudo resolver el directorio local de datos."))?;
+    let app_config = app
+        .path()
+        .app_config_dir()
+        .map_err(|_| AppError::io("No se pudo resolver el directorio local de configuración."))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        compute_storage_usage(&pool, &app_data, &app_config)
+    })
+    .await
+    .map_err(|_| AppError::internal("Error interno calculando uso de almacenamiento."))?
+}
+
+#[tauri::command]
+pub async fn open_data_directory(app: tauri::AppHandle) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || open_data_directory_sync(&app))
+        .await
+        .map_err(|_| AppError::internal("Error interno abriendo la carpeta de datos."))?
 }
 
 #[tauri::command]

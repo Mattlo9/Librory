@@ -99,6 +99,7 @@ export type NavigationSection =
   | 'search'
   | 'notes'
   | 'stats'
+  | 'settings'
   | { kind: 'shelf'; shelfId: string }
   | { kind: 'tag'; tagId: string };
 
@@ -708,6 +709,68 @@ export interface BackupReport {
   path: string;
   sizeBytes: number;
   createdAt: string;
+}
+
+export interface BackupCounts {
+  items: number;
+  highlights: number;
+  notes: number;
+  flashcards: number;
+  shelves: number;
+  tags: number;
+  studySessions: number;
+  bookFiles: number;
+  coverFiles: number;
+}
+
+export type BackupArchiveKind = 'full_zip' | 'sqlite_only';
+
+export interface FullBackupReport {
+  path: string;
+  sizeBytes: number;
+  createdAt: string;
+  appVersion: string;
+  schemaVersion: number;
+  counts: BackupCounts;
+  missingFiles: string[];
+}
+
+export interface BackupInspectReport {
+  restoreToken: string;
+  sourceFilename: string;
+  kind: BackupArchiveKind;
+  sizeBytes: number;
+  createdAt: string | null;
+  appVersion: string | null;
+  schemaVersion: number;
+  counts: BackupCounts;
+  warnings: string[];
+}
+
+export interface RestoreReport {
+  kind: BackupArchiveKind;
+  restoredAt: string;
+  counts: BackupCounts;
+  safetyBackupPath: string | null;
+}
+
+export interface StorageUsageReport {
+  appDataPath: string;
+  appConfigPath: string;
+  dbPath: string;
+  booksPath: string;
+  coversPath: string;
+  dbBytes: number;
+  booksBytes: number;
+  coversBytes: number;
+  safetyBackupsBytes: number;
+  totalBytes: number;
+  booksFileCount: number;
+  coversFileCount: number;
+  safetyBackupsCount: number;
+  schemaVersion: number;
+  journalMode: string;
+  quickCheckOk: boolean;
 }
 
 export interface EpubMetadataReport {

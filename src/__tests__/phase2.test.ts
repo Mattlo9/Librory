@@ -241,12 +241,12 @@ describe('Phase 2 state split & zero-churn hot paths', () => {
 });
 
 describe('Phase 2 navigation SSOT & query key contracts', () => {
-  test('SECTION_REGISTRY and ALT_SHORTCUT_TO_SECTION cover 1..9 consistently', () => {
-    expect(SECTION_REGISTRY.length).toBe(9);
+  test('SECTION_REGISTRY and ALT_SHORTCUT_TO_SECTION cover 1..9 and 0 consistently', () => {
+    expect(SECTION_REGISTRY.length).toBe(10);
     const ids = new Set(SECTION_REGISTRY.map((s) => s.id));
     const keys = new Set(SECTION_REGISTRY.map((s) => s.shortcutKey));
-    expect(ids.size).toBe(9);
-    expect(keys.size).toBe(9);
+    expect(ids.size).toBe(10);
+    expect(keys.size).toBe(10);
 
     for (const entry of SECTION_REGISTRY) {
       expect(ALT_SHORTCUT_TO_SECTION[entry.shortcutKey]).toBe(entry.id);
@@ -257,6 +257,7 @@ describe('Phase 2 navigation SSOT & query key contracts', () => {
     expect(isSecondarySection('stats')).toBe(true);
     expect(isSecondarySection('review')).toBe(true);
     expect(isSecondarySection('search')).toBe(true);
+    expect(isSecondarySection('settings')).toBe(true);
     expect(isSecondarySection('all')).toBe(false);
     expect(isSecondarySection({ kind: 'shelf', shelfId: 's1' })).toBe(false);
   });

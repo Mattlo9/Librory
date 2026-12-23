@@ -2,6 +2,7 @@ import type {
   ActivityRange,
   ActivityStatsSqlPayload,
   AnkiExportReport,
+  BackupInspectReport,
   BackupReport,
   BookContentSearchResponse,
   BookIndexStatus,
@@ -22,6 +23,7 @@ import type {
   FlashcardType,
   FlashcardWithItem,
   FtsSearchResult,
+  FullBackupReport,
   GcReport,
   Highlight,
   HighlightColor,
@@ -38,6 +40,7 @@ import type {
   PomodoroBookOption,
   ReadingStatsSnapshot,
   ReplaceBookContentInput,
+  RestoreReport,
   ReviewFlashcardInput,
   ReviewFlashcardResult,
   RustImportReport,
@@ -45,6 +48,7 @@ import type {
   Shelf,
   ShelfWithCount,
   StorageDiagnostics,
+  StorageUsageReport,
   StudyEvolutionGranularity,
   StudyEvolutionSqlPayload,
   StudyOverviewSqlPayload,
@@ -90,6 +94,26 @@ export interface IpcCommandMap {
   backup_database: {
     args: void;
     result: BackupReport | null;
+  };
+  backup_full_library: {
+    args: void;
+    result: FullBackupReport | null;
+  };
+  pick_and_inspect_backup: {
+    args: void;
+    result: BackupInspectReport | null;
+  };
+  restore_backup: {
+    args: { restoreToken: string };
+    result: RestoreReport;
+  };
+  get_storage_usage: {
+    args: void;
+    result: StorageUsageReport;
+  };
+  open_data_directory: {
+    args: void;
+    result: void;
   };
   epub_extract_metadata: {
     args: { relativePath: string };

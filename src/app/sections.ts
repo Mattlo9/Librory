@@ -6,7 +6,7 @@ export interface SectionDescriptor {
   id: BuiltinSectionId;
   label: string;
   shortcutKey: string;
-  sidebarGroup: 'library' | 'workspace';
+  sidebarGroup: 'library' | 'workspace' | 'system';
   isSecondary: boolean;
   navCountKey?: keyof NavigationCounts;
   paletteKeywords: string;
@@ -94,6 +94,15 @@ export const SECTION_REGISTRY: readonly SectionDescriptor[] = [
     paletteKeywords:
       'ir a navegar buscar contenido texto completo pdf epub fts5 pasajes',
   },
+  {
+    id: 'settings',
+    label: 'Ajustes',
+    shortcutKey: '0',
+    sidebarGroup: 'system',
+    isSecondary: true,
+    paletteKeywords:
+      'ir a navegar ajustes configuracion settings backup respaldo restaurar zip preferencias diagnostico almacenamiento atajos',
+  },
 ] as const;
 
 export const SECTION_BY_ID: Record<BuiltinSectionId, SectionDescriptor> = {
@@ -106,6 +115,7 @@ export const SECTION_BY_ID: Record<BuiltinSectionId, SectionDescriptor> = {
   notes: SECTION_REGISTRY[6]!,
   review: SECTION_REGISTRY[7]!,
   search: SECTION_REGISTRY[8]!,
+  settings: SECTION_REGISTRY[9]!,
 };
 
 export const ALT_SHORTCUT_TO_SECTION: Record<string, BuiltinSectionId> =

@@ -16,13 +16,17 @@ import {
 } from '@/lib/validation';
 import type {
   AnkiExportReport,
+  BackupInspectReport,
   BackupReport,
   EpubBookManifest,
   EpubChapterPayload,
   EpubMetadataReport,
+  FullBackupReport,
   GcReport,
+  RestoreReport,
   RustImportReport,
   StorageDiagnostics,
+  StorageUsageReport,
   VaultExportResult,
 } from '@/types/domain';
 
@@ -287,6 +291,26 @@ export function buildEpubAssetUrl(
 
 export async function backupDatabase(): Promise<BackupReport | null> {
   return invokeCommand('backup_database');
+}
+
+export async function backupFullLibrary(): Promise<FullBackupReport | null> {
+  return invokeCommand('backup_full_library');
+}
+
+export async function pickAndInspectBackup(): Promise<BackupInspectReport | null> {
+  return invokeCommand('pick_and_inspect_backup');
+}
+
+export async function restoreBackup(restoreToken: string): Promise<RestoreReport> {
+  return invokeCommand('restore_backup', { restoreToken });
+}
+
+export async function getStorageUsage(): Promise<StorageUsageReport> {
+  return invokeCommand('get_storage_usage');
+}
+
+export async function openDataDirectory(): Promise<void> {
+  return invokeCommand('open_data_directory');
 }
 
 export async function exportObsidianVaultFromDb(): Promise<VaultExportResult | null> {

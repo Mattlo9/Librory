@@ -9,8 +9,9 @@ import { useSelectionStore } from '@/store/selectionStore';
  * - Ctrl/Cmd+K: toggle command palette
  * - Ctrl/Cmd+Shift+F: open full-text book content search
  * - Ctrl/Cmd+I: open native file import picker
+ * - Ctrl/Cmd+,: open Settings view
  * - Ctrl/Cmd+A: select all visible library items
- * - Alt+1..9: jump to built-in sections
+ * - Alt+1..9 / Alt+0: jump to built-in sections
  */
 export function useGlobalShortcuts(
   enabled: boolean,
@@ -122,6 +123,21 @@ export function useGlobalShortcuts(
         }
         event.preventDefault();
         importHandlerRef.current?.();
+        return;
+      }
+
+      if (
+        event.key === ',' &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !isEditableTarget(event.target)
+      ) {
+        if (useNavigationStore.getState().readerTarget !== null) {
+          return;
+        }
+        event.preventDefault();
+        useNavigationStore.getState().navigate('settings');
         return;
       }
 

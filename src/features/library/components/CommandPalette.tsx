@@ -13,6 +13,8 @@ import {
   Monitor,
   Moon,
   NotebookPen,
+  RotateCcw,
+  Settings,
   Sparkles,
   Star,
   Sun,
@@ -57,7 +59,7 @@ import { useBookContentSearch } from '@/features/search/hooks/useBookContentSear
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
 import { normalizeForSearch } from '@/lib/text';
-import { backupDatabase } from '@/services/fileService';
+import { backupDatabase, backupFullLibrary } from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useSelectionStore } from '@/store/selectionStore';
@@ -86,6 +88,7 @@ const SECTION_ICONS: Record<BuiltinSectionId, ReactNode> = {
   search: <TextSearch className="size-4" />,
   notes: <NotebookPen className="size-4" />,
   stats: <BarChart3 className="size-4" />,
+  settings: <Settings className="size-4" />,
 };
 
 const ACTION_ICONS = {
@@ -100,6 +103,7 @@ const ACTION_ICONS = {
   clearFilter: <X className="size-4" />,
   sample: <Sparkles className="size-4" />,
   backupDb: <DatabaseBackup className="size-4" />,
+  restoreBackup: <RotateCcw className="size-4" />,
   importFiles: <Upload className="size-4" />,
 } as const;
 
@@ -203,7 +207,12 @@ function CommandPaletteContent({
       id: `nav-${entry.id}`,
       label: `Ir a ${entry.label}`,
       keywords: entry.paletteKeywords,
-      shortcut: entry.id === 'search' ? 'Ctrl+Shift+F' : `Alt+${entry.shortcutKey}`,
+      shortcut:
+        entry.id === 'search'
+          ? 'Ctrl+Shift+F'
+          : entry.id === 'settings'
+            ? 'Ctrl+,'
+            : `Alt+${entry.shortcutKey}`,
       icon: SECTION_ICONS[entry.id],
       run:
         entry.id === 'search'
@@ -325,6 +334,26 @@ function CommandPaletteContent({
             },
           ]
         : []),
+      {
+        id: 'backup-full-zip',
+        label: 'Respaldo completo (.zip)',
+        keywords: 'respaldar backup completo zip biblioteca libros portadas',
+        icon: ACTION_ICONS.backupDb,
+        run: () => {
+          void backupFullLibrary().catch((err) => {
+            if (import.meta.env.DEV) {
+              console.error('Error creando respaldo completo:', err);
+            }
+          });
+        },
+      },
+      {
+        id: 'restore-backup-open',
+        label: 'Restaurar respaldo...',
+        keywords: 'restaurar importar backup respaldo zip sqlite recuperar',
+        icon: ACTION_ICONS.restoreBackup,
+        run: () => navigate('settings'),
+      },
       {
         id: 'backup-sqlite-db',
         label: 'Respaldar base de datos (SQLite)',

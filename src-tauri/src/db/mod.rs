@@ -3,22 +3,29 @@ pub mod migrations;
 pub mod repos;
 
 use crate::error::AppError;
-use crate::services::storage::restrict_file_permissions;
+use crate::services::storage::{restrict_file_permissions, retry_fs_op};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 use tauri::Manager;
 
 pub const DEFAULT_READ_POOL_SIZE: usize = 3;
 
+struct ReaderPoolState {
+    available: Vec<Connection>,
+    total_open: usize,
+    paused: bool,
+}
+
 struct ReaderPool {
-    available: Mutex<Vec<Connection>>,
+    state: Mutex<ReaderPoolState>,
     condvar: Condvar,
-    has_readers: bool,
 }
 
 impl ReaderPool {
-    fn open(db_path: &Path, size: usize) -> Result<Self, AppError> {
+    fn open_connections(db_path: &Path, size: usize) -> Result<Vec<Connection>, AppError> {
         let mut conns = Vec::with_capacity(size);
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         for _ in 0..size {
@@ -27,39 +34,47 @@ impl ReaderPool {
             migrations::configure_readonly_connection(&mut conn)?;
             conns.push(conn);
         }
+        Ok(conns)
+    }
+
+    fn open(db_path: &Path, size: usize) -> Result<Self, AppError> {
+        let conns = Self::open_connections(db_path, size)?;
         Ok(Self {
-            available: Mutex::new(conns),
+            state: Mutex::new(ReaderPoolState {
+                total_open: conns.len(),
+                available: conns,
+                paused: false,
+            }),
             condvar: Condvar::new(),
-            has_readers: size > 0,
         })
     }
 
     fn in_memory() -> Self {
         Self {
-            available: Mutex::new(Vec::new()),
+            state: Mutex::new(ReaderPoolState {
+                available: Vec::new(),
+                total_open: 0,
+                paused: false,
+            }),
             condvar: Condvar::new(),
-            has_readers: false,
         }
     }
 
     fn acquire(&self) -> Result<Option<Connection>, AppError> {
-        if !self.has_readers {
-            return Ok(None);
-        }
         let mut guard = self
-            .available
+            .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        while guard.is_empty() {
-            if !self.has_readers {
-                return Ok(None);
-            }
+        while guard.paused || (guard.available.is_empty() && guard.total_open > 0) {
             guard = self
                 .condvar
                 .wait(guard)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
         }
-        Ok(guard.pop())
+        if guard.total_open == 0 {
+            return Ok(None);
+        }
+        Ok(guard.available.pop())
     }
 
     fn release(&self, conn: Connection) {
@@ -67,19 +82,84 @@ impl ReaderPool {
             let _ = conn.execute_batch("ROLLBACK;");
         }
         let mut guard = self
-            .available
+            .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.push(conn);
-        self.condvar.notify_one();
+        guard.available.push(conn);
+        self.condvar.notify_all();
+    }
+
+    fn pause_and_drain(&self, timeout: Duration) -> Result<(), AppError> {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.paused = true;
+        let deadline = std::time::Instant::now() + timeout;
+        while guard.available.len() < guard.total_open {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                guard.paused = false;
+                self.condvar.notify_all();
+                return Err(AppError::database(
+                    "La base de datos está ocupada temporalmente; inténtalo de nuevo.",
+                ));
+            }
+            let remaining = deadline - now;
+            let (next_guard, wait_res) = self
+                .condvar
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard = next_guard;
+            if wait_res.timed_out() && guard.available.len() < guard.total_open {
+                guard.paused = false;
+                self.condvar.notify_all();
+                return Err(AppError::database(
+                    "La base de datos está ocupada temporalmente; inténtalo de nuevo.",
+                ));
+            }
+        }
+        guard.available.clear();
+        guard.total_open = 0;
+        Ok(())
+    }
+
+    fn reopen_and_resume(&self, db_path: &Path, size: usize) -> Result<(), AppError> {
+        let conns = if size > 0 {
+            Self::open_connections(db_path, size)?
+        } else {
+            Vec::new()
+        };
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.total_open = conns.len();
+        guard.available = conns;
+        guard.paused = false;
+        self.condvar.notify_all();
+        Ok(())
+    }
+
+    fn resume_empty(&self) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.available.clear();
+        guard.total_open = 0;
+        guard.paused = false;
+        self.condvar.notify_all();
     }
 
     fn drain(&self) {
         let mut guard = self
-            .available
+            .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.clear();
+        guard.paused = true;
+        guard.available.clear();
+        guard.total_open = 0;
         self.condvar.notify_all();
     }
 }
@@ -106,11 +186,14 @@ impl Drop for ReaderGuard<'_> {
     }
 }
 
-/// Real WAL SQLite pool: 1 mutex-guarded writer + up to 3 read-only WAL connections.
+/// Real WAL SQLite pool: 1 mutex-guarded writer + up to 3 read-only WAL connections,
+/// supporting coordinated handle draining and atomic file hot-swap for backup restore.
 #[derive(Clone)]
 pub struct DbPool {
-    writer: Arc<Mutex<Connection>>,
+    writer: Arc<Mutex<Option<Connection>>>,
     readers: Arc<ReaderPool>,
+    db_path: Option<PathBuf>,
+    read_pool_size: usize,
 }
 
 pub type DbState = DbPool;
@@ -131,8 +214,10 @@ impl DbPool {
         };
 
         Ok(Self {
-            writer: Arc::new(Mutex::new(writer_conn)),
+            writer: Arc::new(Mutex::new(Some(writer_conn))),
             readers: Arc::new(readers),
+            db_path: Some(db_path.to_path_buf()),
+            read_pool_size,
         })
     }
 
@@ -143,18 +228,22 @@ impl DbPool {
             .map_err(|err| AppError::from_sqlite("Error abriendo base de datos en memoria", err))?;
         migrations::configure_and_migrate_connection(&mut writer_conn)?;
         Ok(Self {
-            writer: Arc::new(Mutex::new(writer_conn)),
+            writer: Arc::new(Mutex::new(Some(writer_conn))),
             readers: Arc::new(ReaderPool::in_memory()),
+            db_path: None,
+            read_pool_size: 0,
         })
     }
 
-    fn lock_writer_recovered(&self) -> std::sync::MutexGuard<'_, Connection> {
-        let guard = self
+    fn lock_writer_recovered(&self) -> std::sync::MutexGuard<'_, Option<Connection>> {
+        let mut guard = self
             .writer
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !guard.is_autocommit() {
-            let _ = guard.execute_batch("ROLLBACK;");
+        if let Some(conn) = guard.as_mut() {
+            if !conn.is_autocommit() {
+                let _ = conn.execute_batch("ROLLBACK;");
+            }
         }
         guard
     }
@@ -173,8 +262,11 @@ impl DbPool {
                 .ok_or_else(|| AppError::internal("Conexión de lectura no disponible."))?;
             return f(conn_ref);
         }
-        let writer = self.lock_writer_recovered();
-        f(&writer)
+        let writer_guard = self.lock_writer_recovered();
+        let writer = writer_guard
+            .as_ref()
+            .ok_or_else(|| AppError::database("La base de datos no está disponible."))?;
+        f(writer)
     }
 
     /// Executes multi-SELECT reads inside a `BEGIN DEFERRED` snapshot transaction on a WAL reader.
@@ -193,7 +285,10 @@ impl DbPool {
                 .map_err(|err| AppError::from_sqlite("Error iniciando lectura consistente", err))?;
             return f(&tx);
         }
-        let mut writer = self.lock_writer_recovered();
+        let mut writer_guard = self.lock_writer_recovered();
+        let writer = writer_guard
+            .as_mut()
+            .ok_or_else(|| AppError::database("La base de datos no está disponible."))?;
         let tx = writer
             .transaction_with_behavior(TransactionBehavior::Deferred)
             .map_err(|err| AppError::from_sqlite("Error iniciando lectura consistente", err))?;
@@ -205,8 +300,11 @@ impl DbPool {
         &self,
         f: impl FnOnce(&mut Connection) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let mut writer = self.lock_writer_recovered();
-        f(&mut writer)
+        let mut writer_guard = self.lock_writer_recovered();
+        let writer = writer_guard
+            .as_mut()
+            .ok_or_else(|| AppError::database("La base de datos no está disponible."))?;
+        f(writer)
     }
 
     /// Executes a write operation inside a `BEGIN IMMEDIATE` transaction.
@@ -214,7 +312,10 @@ impl DbPool {
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let mut writer = self.lock_writer_recovered();
+        let mut writer_guard = self.lock_writer_recovered();
+        let writer = writer_guard
+            .as_mut()
+            .ok_or_else(|| AppError::database("La base de datos no está disponible."))?;
         let tx = writer
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| AppError::from_sqlite("Error iniciando transacción", err))?;
@@ -222,6 +323,107 @@ impl DbPool {
         tx.commit()
             .map_err(|err| AppError::from_sqlite("Error confirmando transacción", err))?;
         Ok(result)
+    }
+
+    /// Drains all SQLite writer and WAL reader handles, atomically swaps `library.db` with
+    /// `staged_db_path`, runs `on_swap_files` (for swapping `books/` and `covers/`), and reopens
+    /// the pool. If any step fails after closing handles, rolls back files and DB cleanly.
+    pub fn replace_database_with_hook<FSwap, FRollback>(
+        &self,
+        staged_db_path: &Path,
+        on_swap_files: FSwap,
+        on_rollback_files: FRollback,
+    ) -> Result<(), AppError>
+    where
+        FSwap: FnOnce() -> Result<(), AppError>,
+        FRollback: FnOnce(),
+    {
+        let Some(ref db_path) = self.db_path else {
+            return Err(AppError::validation(
+                "No se puede restaurar sobre una base de datos en memoria.",
+            ));
+        };
+        let parent = db_path
+            .parent()
+            .ok_or_else(|| AppError::io("No se pudo resolver la carpeta de la base de datos."))?;
+        let rollback_db_path =
+            parent.join(format!(".librory_restore_prev_{}.db", uuid::Uuid::new_v4()));
+
+        // Lock ordering: always `writer` -> `readers` to prevent deadlocks.
+        let mut writer_guard = self.lock_writer_recovered();
+        self.readers.pause_and_drain(Duration::from_secs(5))?;
+
+        // Flush WAL and release the writer OS file handle completely before renaming on Windows.
+        if let Some(conn) = writer_guard.as_ref() {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+        let _ = writer_guard.take();
+
+        remove_wal_sidecars(db_path);
+
+        let reopen_pool = |target_db: &Path, pool_readers: &ReaderPool, size: usize| {
+            let mut new_conn = Connection::open(target_db)
+                .map_err(|err| AppError::from_sqlite("Error reabriendo base de datos", err))?;
+            restrict_file_permissions(target_db);
+            migrations::configure_and_migrate_connection(&mut new_conn)?;
+            restrict_wal_sidecar_permissions(target_db);
+            pool_readers.reopen_and_resume(target_db, size)?;
+            Ok::<Connection, AppError>(new_conn)
+        };
+
+        let restore_original_db = |writer_slot: &mut Option<Connection>| {
+            remove_wal_sidecars(db_path);
+            if rollback_db_path.exists() {
+                if db_path.exists() {
+                    let _ = retry_fs_op(|| fs::remove_file(db_path));
+                }
+                let _ = retry_fs_op(|| fs::rename(&rollback_db_path, db_path));
+            }
+            match reopen_pool(db_path, &self.readers, self.read_pool_size) {
+                Ok(orig_conn) => {
+                    *writer_slot = Some(orig_conn);
+                }
+                Err(_) => {
+                    self.readers.resume_empty();
+                }
+            }
+        };
+
+        if db_path.exists() && retry_fs_op(|| fs::rename(db_path, &rollback_db_path)).is_err() {
+            restore_original_db(&mut writer_guard);
+            return Err(AppError::io(
+                "No se pudo apartar la base de datos actual para restaurar el respaldo.",
+            ));
+        }
+
+        if retry_fs_op(|| fs::rename(staged_db_path, db_path)).is_err() {
+            restore_original_db(&mut writer_guard);
+            return Err(AppError::io(
+                "No se pudo colocar la base de datos restaurada en su ubicación.",
+            ));
+        }
+        restrict_file_permissions(db_path);
+
+        if let Err(err) = on_swap_files() {
+            restore_original_db(&mut writer_guard);
+            return Err(err);
+        }
+
+        match reopen_pool(db_path, &self.readers, self.read_pool_size) {
+            Ok(new_conn) => {
+                *writer_guard = Some(new_conn);
+                if rollback_db_path.exists() {
+                    let _ = retry_fs_op(|| fs::remove_file(&rollback_db_path));
+                }
+                Ok(())
+            }
+            Err(err) => {
+                self.readers.drain();
+                on_rollback_files();
+                restore_original_db(&mut writer_guard);
+                Err(err)
+            }
+        }
     }
 
     pub async fn run_read<T, F>(&self, f: F) -> Result<T, AppError>
@@ -274,12 +476,26 @@ impl DbPool {
     /// and `PRAGMA wal_checkpoint(TRUNCATE)` cleanly on shutdown.
     pub fn shutdown_maintenance(&self) {
         self.readers.drain();
-        let writer = self.lock_writer_recovered();
-        let _ = writer.execute_batch(
-            "PRAGMA incremental_vacuum(64);
-             PRAGMA optimize;
-             PRAGMA wal_checkpoint(TRUNCATE);",
-        );
+        let writer_guard = self.lock_writer_recovered();
+        if let Some(writer) = writer_guard.as_ref() {
+            let _ = writer.execute_batch(
+                "PRAGMA incremental_vacuum(64);
+                 PRAGMA optimize;
+                 PRAGMA wal_checkpoint(TRUNCATE);",
+            );
+        }
+    }
+}
+
+pub(crate) fn remove_wal_sidecars(db_path: &Path) {
+    let base = db_path.to_string_lossy();
+    let wal_path = Path::new(&format!("{base}-wal")).to_path_buf();
+    let shm_path = Path::new(&format!("{base}-shm")).to_path_buf();
+    if wal_path.exists() {
+        let _ = retry_fs_op(|| fs::remove_file(&wal_path));
+    }
+    if shm_path.exists() {
+        let _ = retry_fs_op(|| fs::remove_file(&shm_path));
     }
 }
 

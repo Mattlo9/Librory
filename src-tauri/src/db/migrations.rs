@@ -127,6 +127,91 @@ fn matches_known_migration_checksum(stored: &[u8], sql: &str, canonical_sha256_l
     }
 }
 
+pub fn latest_schema_version() -> i64 {
+    migration_specs()
+        .into_iter()
+        .map(|s| s.version)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Validates on a read-only connection that the database belongs to Librory, contains all core
+/// tables, has no migrations from a newer app version, and matches known checksums.
+pub fn verify_migration_compatibility(conn: &Connection) -> Result<i64, AppError> {
+    const REQUIRED_TABLES: [&str; 7] = [
+        "items",
+        "shelves",
+        "tags",
+        "highlights",
+        "notes",
+        "flashcards",
+        "_sqlx_migrations",
+    ];
+    for table_name in REQUIRED_TABLES {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                params![table_name],
+                |row| row.get(0),
+            )
+            .map_err(|err| {
+                AppError::from_sqlite("Error inspeccionando tablas del respaldo", err)
+            })?;
+        if exists == 0 {
+            return Err(AppError::validation(
+                "El archivo no es una base de datos válida de Librory.",
+            ));
+        }
+    }
+
+    let applied: Vec<(i64, Vec<u8>)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT version, checksum FROM _sqlx_migrations WHERE success = 1 ORDER BY version",
+            )
+            .map_err(|err| {
+                AppError::from_sqlite("Error consultando migraciones del respaldo", err)
+            })?;
+        stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
+        .map_err(|err| AppError::from_sqlite("Error leyendo migraciones del respaldo", err))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| AppError::from_sqlite("Error iterando migraciones del respaldo", err))?
+    };
+
+    if applied.is_empty() {
+        return Err(AppError::validation(
+            "El archivo no es una base de datos válida de Librory.",
+        ));
+    }
+
+    let latest = latest_schema_version();
+    let specs = migration_specs();
+    let mut max_version = 0i64;
+
+    for (version, stored_checksum) in applied {
+        if version > latest {
+            return Err(AppError::validation(format!(
+                "Este respaldo fue creado con una versión más reciente de Librory (esquema v{version}). Actualiza Librory antes de restaurarlo."
+            )));
+        }
+        if let Some(spec) = specs.iter().find(|s| s.version == version) {
+            let canonical_checksum = sha256_lf_normalized(spec.sql);
+            if !matches_known_migration_checksum(&stored_checksum, spec.sql, &canonical_checksum) {
+                return Err(AppError::database(format!(
+                    "Checksum incompatible para migración {version} en el respaldo."
+                )));
+            }
+        }
+        if version > max_version {
+            max_version = version;
+        }
+    }
+
+    Ok(max_version)
+}
+
 pub fn install_security_authorizer(conn: &mut Connection) -> Result<(), AppError> {
     conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
         AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,

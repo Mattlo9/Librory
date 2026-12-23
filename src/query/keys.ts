@@ -9,6 +9,7 @@ export const FTS_GC_TIME = 30_000;
 export const queryKeys = {
   all: ['library'] as const,
   storageDirs: ['app', 'storage-dirs'] as const,
+  storageUsage: ['app', 'storage-usage'] as const,
 
   navCountsRoot: ['library', 'nav-counts'] as const,
   navCounts: (localDate: string) => ['library', 'nav-counts', localDate] as const,
