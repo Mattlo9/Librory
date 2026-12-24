@@ -31,6 +31,7 @@ pub struct LibraryItem {
     pub last_opened_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub source_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,6 +79,8 @@ pub struct CreateItemInput {
     pub current_page: Option<i64>,
     pub is_favorite: Option<i64>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -98,6 +101,8 @@ pub struct UpdateItemInput {
     pub notes: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub last_opened_at: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub source_url: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

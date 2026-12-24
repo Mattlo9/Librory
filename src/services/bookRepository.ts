@@ -2,7 +2,11 @@ import { invokeCommand } from '@/ipc/client';
 import { isValidCoverPreset } from '@/lib/coverPresets';
 import { formatLocalDateKey } from '@/lib/date';
 import { sanitizeFtsQuery } from '@/lib/text';
-import { isSafeItemFilePath, isSafeStoredCoverPath } from '@/lib/validation';
+import {
+  isSafeHttpUrl,
+  isSafeItemFilePath,
+  isSafeStoredCoverPath,
+} from '@/lib/validation';
 import type {
   CreateItemInput,
   FtsSearchResult,
@@ -32,6 +36,17 @@ export async function getItemWithRelationsById(
   return invokeCommand('db_get_item_with_relations_by_id', { id });
 }
 
+export async function findItemsBySourceUrl(
+  sourceUrl: string,
+): Promise<LibraryItem[]> {
+  if (!isSafeHttpUrl(sourceUrl)) {
+    return [];
+  }
+  return invokeCommand('db_find_items_by_source_url', {
+    sourceUrl: sourceUrl.trim(),
+  });
+}
+
 export async function createItem(input: CreateItemInput): Promise<LibraryItem> {
   if (!isSafeItemFilePath(input.file_path)) {
     throw new Error('Ruta de archivo del recurso no permitida.');
@@ -41,6 +56,9 @@ export async function createItem(input: CreateItemInput): Promise<LibraryItem> {
   }
   if (input.cover_preset && !isValidCoverPreset(input.cover_preset)) {
     throw new Error('Plantilla de portada no permitida.');
+  }
+  if (input.source_url && !isSafeHttpUrl(input.source_url)) {
+    throw new Error('URL de origen no permitida.');
   }
   return invokeCommand('db_create_item', { input });
 }
@@ -54,6 +72,9 @@ export async function updateItem(
   }
   if (patch.cover_preset && !isValidCoverPreset(patch.cover_preset)) {
     throw new Error('Plantilla de portada no permitida.');
+  }
+  if (patch.source_url && !isSafeHttpUrl(patch.source_url)) {
+    throw new Error('URL de origen no permitida.');
   }
   return invokeCommand('db_update_item', { id, patch });
 }

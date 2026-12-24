@@ -35,6 +35,7 @@ export interface NavigationState {
   activeTypeFilter: ItemType | 'all';
   activeStatusFilter: ItemStatus | 'all';
   commandPaletteOpen: boolean;
+  saveArticleDialogOpen: boolean;
   selectedItemId: string | null;
   coverEditorItemId: string | null;
   readerTarget: { itemId: string; page?: number; searchQuery?: string } | null;
@@ -51,6 +52,7 @@ export interface NavigationState {
   setActiveTypeFilter: (type: ItemType | 'all') => void;
   setActiveStatusFilter: (status: ItemStatus | 'all') => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setSaveArticleDialogOpen: (open: boolean) => void;
   setSelectedItemId: (id: string | null) => void;
   setCoverEditorItemId: (id: string | null) => void;
   openReader: (itemId: string, page?: number, searchQuery?: string) => void;
@@ -81,6 +83,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   activeTypeFilter: 'all',
   activeStatusFilter: 'all',
   commandPaletteOpen: false,
+  saveArticleDialogOpen: false,
   selectedItemId: null,
   coverEditorItemId: null,
   readerTarget: null,
@@ -159,6 +162,9 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
 
+  setSaveArticleDialogOpen: (saveArticleDialogOpen) =>
+    set({ saveArticleDialogOpen }),
+
   setSelectedItemId: (selectedItemId) =>
     set((state) => ({
       selectedItemId,
@@ -174,6 +180,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       selectedItemId: null,
       coverEditorItemId: null,
       commandPaletteOpen: false,
+      saveArticleDialogOpen: false,
     });
     useSelectionStore.getState().clearSelection();
   },
@@ -202,6 +209,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
           selectedItemId: null,
           coverEditorItemId: null,
           commandPaletteOpen: false,
+          saveArticleDialogOpen: false,
         });
         useSelectionStore.getState().clearSelection();
       }
@@ -228,6 +236,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
         selectedItemId: null,
         coverEditorItemId: null,
         commandPaletteOpen: false,
+        saveArticleDialogOpen: false,
       });
       useSelectionStore.getState().clearSelection();
     }
@@ -263,6 +272,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       coverEditorItemId: null,
       readerTarget: null,
       commandPaletteOpen: false,
+      saveArticleDialogOpen: false,
     });
     get().navigate('notes');
   },

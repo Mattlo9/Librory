@@ -21,6 +21,7 @@ import type {
   EpubBookManifest,
   EpubChapterPayload,
   EpubMetadataReport,
+  FetchedWebPage,
   FileFormat,
   FlashcardStatsSummary,
   FlashcardType,
@@ -47,7 +48,9 @@ import type {
   ReviewFlashcardInput,
   ReviewFlashcardResult,
   RustImportReport,
+  SavedWebArticleEpubReport,
   SaveReadingProgressInput,
+  SaveWebArticleEpubInput,
   Shelf,
   ShelfWithCount,
   StorageDiagnostics,
@@ -131,6 +134,14 @@ export interface IpcCommandMap {
     args: { relativePath: string; chapterIndex: number };
     result: EpubChapterPayload;
   };
+  web_fetch_article_html: {
+    args: { url: string };
+    result: FetchedWebPage;
+  };
+  save_web_article_epub: {
+    args: { input: SaveWebArticleEpubInput };
+    result: SavedWebArticleEpubReport;
+  };
 
   // Library Items
   db_list_items: { args: { filter?: ItemFilter }; result: LibraryItem[] };
@@ -141,6 +152,10 @@ export interface IpcCommandMap {
   db_get_item_with_relations_by_id: {
     args: { id: string };
     result: LibraryItemWithRelations | null;
+  };
+  db_find_items_by_source_url: {
+    args: { sourceUrl: string };
+    result: LibraryItem[];
   };
   db_create_item: { args: { input: CreateItemInput }; result: LibraryItem };
   db_update_item: {

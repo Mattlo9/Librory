@@ -3,9 +3,11 @@ import {
   BookMarked,
   BookOpen,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Globe,
   LayoutGrid,
   List,
   Search,
@@ -17,10 +19,12 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Kbd, KbdGroup } from '@/components/ui/kbd';
@@ -48,6 +52,7 @@ interface LibraryHeaderProps {
   showViewControls: boolean;
   isImporting?: boolean;
   onImportFiles?: () => void;
+  onSaveWebArticle?: () => void;
   onPreloadCommandPalette?: () => void;
 }
 
@@ -213,6 +218,7 @@ export const LibraryHeader = memo(function LibraryHeader({
   showViewControls,
   isImporting = false,
   onImportFiles,
+  onSaveWebArticle,
   onPreloadCommandPalette,
 }: LibraryHeaderProps) {
   const historyIndex = useNavigationStore((s) => s.historyIndex);
@@ -402,26 +408,46 @@ export const LibraryHeader = memo(function LibraryHeader({
 
         <ThemeMenu />
 
-        {onImportFiles ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
+        {onImportFiles || onSaveWebArticle ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 disabled={isImporting}
-                aria-keyshortcuts="Control+I Meta+I"
-                onClick={onImportFiles}
+                aria-label="Importar archivo o guardar artículo web"
                 className="h-8 gap-1.5 px-2.5 text-xs"
               >
                 <Upload className="size-3.5" />
                 <span className="hidden sm:inline">Importar</span>
+                <ChevronDown className="size-3 opacity-65" />
               </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              Importar PDF o EPUB (Ctrl+I)
-            </TooltipContent>
-          </Tooltip>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              {onImportFiles ? (
+                <DropdownMenuItem
+                  disabled={isImporting}
+                  onSelect={() => onImportFiles()}
+                  className="text-xs"
+                >
+                  <Upload className="size-3.5" />
+                  <span>Importar PDF / EPUB</span>
+                  <DropdownMenuShortcut>Ctrl+I</DropdownMenuShortcut>
+                </DropdownMenuItem>
+              ) : null}
+              {onSaveWebArticle ? (
+                <DropdownMenuItem
+                  onSelect={() => onSaveWebArticle()}
+                  className="text-xs"
+                >
+                  <Globe className="size-3.5" />
+                  <span>Guardar artículo web</span>
+                  <DropdownMenuShortcut>Ctrl+Shift+U</DropdownMenuShortcut>
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : null}
 
         <Button

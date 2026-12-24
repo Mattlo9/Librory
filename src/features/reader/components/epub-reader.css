@@ -113,6 +113,36 @@
   margin: 2rem 0;
 }
 
+.epub-prose header.article-header {
+  margin-bottom: 1.5rem;
+}
+
+.epub-prose .article-meta {
+  font-family: var(--font-sans);
+  font-size: 0.78em;
+  opacity: 0.72;
+  margin-top: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.epub-prose .article-source {
+  font-family: var(--font-sans);
+  font-size: 0.78em;
+  margin-bottom: 0;
+}
+
+.epub-prose figure {
+  margin: 1.5rem 0;
+}
+
+.epub-prose figcaption {
+  font-family: var(--font-sans);
+  font-size: 0.78em;
+  opacity: 0.7;
+  text-align: center;
+  margin-top: 0.45rem;
+}
+
 /* CSS Custom Highlight API overlays for saved EPUB highlights */
 .epub-prose::highlight(librory-hl-amber) {
   background-color: rgba(251, 191, 36, 0.32);

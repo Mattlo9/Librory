@@ -99,6 +99,7 @@ mod tests {
                 current_page: Some(0),
                 is_favorite: Some(0),
                 notes: None,
+                source_url: None,
             })?;
             repos::items::create_item(conn, item)?;
             Ok(())

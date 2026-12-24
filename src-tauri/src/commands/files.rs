@@ -25,6 +25,10 @@ use crate::services::storage::{
     read_cover_file_from_dir, read_validated_user_cover_image, reveal_stored_book_sync,
     write_cover_webp_in_dir, StorageDiagnostics, StorageUsageReport,
 };
+use crate::services::web_article::{
+    fetch_web_article_html_service, fetch_web_image_preview_service, save_web_article_epub_service,
+    FetchedWebPage, SaveWebArticleEpubInput, SavedWebArticleEpubReport,
+};
 use tauri::Manager;
 
 #[tauri::command]
@@ -382,4 +386,23 @@ pub async fn epub_get_chapter(
     })
     .await
     .map_err(|_| AppError::internal("Error interno leyendo capítulo del EPUB."))?
+}
+
+#[tauri::command]
+pub async fn web_fetch_article_html(url: String) -> Result<FetchedWebPage, AppError> {
+    fetch_web_article_html_service(url).await
+}
+
+#[tauri::command]
+pub async fn web_fetch_image_preview(url: String) -> Result<tauri::ipc::Response, AppError> {
+    let bytes = fetch_web_image_preview_service(url).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn save_web_article_epub(
+    app: tauri::AppHandle,
+    input: SaveWebArticleEpubInput,
+) -> Result<SavedWebArticleEpubReport, AppError> {
+    save_web_article_epub_service(app, input).await
 }

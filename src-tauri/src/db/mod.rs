@@ -567,7 +567,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 
             // Redundant indexes dropped in 009 must be gone
             let dropped_count: i64 = conn
@@ -735,7 +735,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 
             let (raw_len, zstd_len): (i64, i64) = tx
                 .query_row(
@@ -1039,6 +1039,65 @@ mod tests {
                 rusqlite::params![oversized_v2],
             );
             assert!(bad_oversize.is_err());
+
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn migration_14_validates_source_url_triggers_and_index() {
+        let pool = DbPool::open_in_memory().unwrap();
+        pool.with_write(|conn| {
+            let has_source_url: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'source_url')",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+                != 0;
+            assert!(has_source_url);
+
+            let has_idx: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_items_source_url')",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+                != 0;
+            assert!(has_idx);
+
+            conn.execute(
+                "INSERT INTO items (id, title, type, status, file_path, file_format, source_url)
+                 VALUES ('src-ok', 'Artículo', 'article', 'inbox', 'books/src-ok.epub', 'epub', 'https://example.org/read')",
+                [],
+            )
+            .unwrap();
+
+            assert!(conn
+                .execute(
+                    "INSERT INTO items (id, title, type, status, file_path, file_format, source_url)
+                     VALUES ('src-bad-js', 'Mal', 'article', 'inbox', 'books/src-bad-js.epub', 'epub', 'javascript:alert(1)')",
+                    [],
+                )
+                .is_err());
+
+            assert!(conn
+                .execute(
+                    "UPDATE items SET source_url = 'file:///etc/passwd' WHERE id = 'src-ok'",
+                    [],
+                )
+                .is_err());
+
+            let too_long = format!("https://example.org/{}", "a".repeat(2040));
+            assert!(conn
+                .execute(
+                    "UPDATE items SET source_url = ?1 WHERE id = 'src-ok'",
+                    rusqlite::params![too_long],
+                )
+                .is_err());
 
             Ok(())
         })

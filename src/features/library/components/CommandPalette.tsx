@@ -8,6 +8,7 @@ import {
   DatabaseBackup,
   FileText,
   FolderPlus,
+  Globe,
   Highlighter,
   Inbox,
   LayoutGrid,
@@ -82,6 +83,7 @@ interface CommandPaletteProps {
   onCreateShelf: () => void;
   onCreateTag: () => void;
   onImportFiles?: () => void;
+  onSaveWebArticle?: () => void;
 }
 
 const MAX_MATCHED_RESULTS = 20;
@@ -116,6 +118,7 @@ const ACTION_ICONS = {
   backupDb: <DatabaseBackup className="size-4" />,
   restoreBackup: <RotateCcw className="size-4" />,
   importFiles: <Upload className="size-4" />,
+  saveArticle: <Globe className="size-4" />,
 } as const;
 
 function CommandPaletteContent({
@@ -125,6 +128,7 @@ function CommandPaletteContent({
   onCreateShelf,
   onCreateTag,
   onImportFiles,
+  onSaveWebArticle,
   onClose,
 }: CommandPaletteProps & { onClose: () => void }) {
   const activeSection = useNavigationStore((s) => s.activeSection);
@@ -281,6 +285,19 @@ function CommandPaletteContent({
               shortcut: 'Ctrl+I',
               icon: ACTION_ICONS.importFiles,
               run: onImportFiles,
+            },
+          ]
+        : []),
+      ...(onSaveWebArticle
+        ? [
+            {
+              id: 'save-web-article',
+              label: 'Guardar artículo web (URL)',
+              keywords:
+                'guardar articulo web url read it later offline enlace pagina blog leer despues',
+              shortcut: 'Ctrl+Shift+U',
+              icon: ACTION_ICONS.saveArticle,
+              run: onSaveWebArticle,
             },
           ]
         : []),
@@ -477,6 +494,7 @@ function CommandPaletteContent({
     onCreateShelf,
     onCreateTag,
     onImportFiles,
+    onSaveWebArticle,
     openContentSearch,
     openNote,
     readerTabsCount,

@@ -21,10 +21,13 @@ import type {
   EpubBookManifest,
   EpubChapterPayload,
   EpubMetadataReport,
+  FetchedWebPage,
   FullBackupReport,
   GcReport,
   RestoreReport,
   RustImportReport,
+  SavedWebArticleEpubReport,
+  SaveWebArticleEpubInput,
   StorageDiagnostics,
   StorageUsageReport,
   VaultExportResult,
@@ -395,4 +398,32 @@ export async function epubGetChapter(
     throw new Error('Ruta de archivo EPUB inválida.');
   }
   return invokeCommand('epub_get_chapter', { relativePath, chapterIndex });
+}
+
+export async function fetchWebArticleHtml(url: string): Promise<FetchedWebPage> {
+  if (!isSafeHttpUrl(url)) {
+    throw new Error('Introduce una URL http:// o https:// válida.');
+  }
+  return invokeCommand('web_fetch_article_html', { url: url.trim() });
+}
+
+export async function fetchWebImagePreview(
+  url: string,
+): Promise<Uint8Array | null> {
+  if (!isSafeHttpUrl(url)) {
+    return null;
+  }
+  const buffer = await invokeBinaryRead('web_fetch_image_preview', {
+    url: url.trim(),
+  });
+  return buffer.byteLength > 0 ? new Uint8Array(buffer) : null;
+}
+
+export async function saveWebArticleEpub(
+  input: SaveWebArticleEpubInput,
+): Promise<SavedWebArticleEpubReport> {
+  if (!isSafeItemId(input.itemId)) {
+    throw new Error('Identificador de artículo inválido.');
+  }
+  return invokeCommand('save_web_article_epub', { input });
 }

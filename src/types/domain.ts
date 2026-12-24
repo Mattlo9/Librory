@@ -127,6 +127,7 @@ export interface LibraryItem {
   current_page: number;
   is_favorite: number;
   notes: string;
+  source_url: string | null;
   finished_at: string | null;
   last_opened_at: string | null;
   created_at: string;
@@ -149,6 +150,7 @@ export interface CreateItemInput {
   current_page?: number;
   is_favorite?: number;
   notes?: string;
+  source_url?: string | null;
 }
 
 export interface UpdateItemInput {
@@ -162,6 +164,7 @@ export interface UpdateItemInput {
   current_page?: number;
   is_favorite?: number;
   notes?: string;
+  source_url?: string | null;
   last_opened_at?: string | null;
 }
 
@@ -846,6 +849,46 @@ export interface EpubChapterPayload {
   title: string;
   isHtml: boolean;
   rawMarkup: string;
+}
+
+export interface FetchedWebPage {
+  requestedUrl: string;
+  finalUrl: string;
+  statusCode: number;
+  contentType: string;
+  html: string;
+  byteLength: number;
+}
+
+export interface WebArticleTocEntry {
+  id: string;
+  label: string;
+  depth: number;
+}
+
+export interface SaveWebArticleEpubInput {
+  itemId: string;
+  title: string;
+  author: string;
+  siteName: string | null;
+  sourceUrl: string | null;
+  publishedAt: string | null;
+  language: string | null;
+  readingMinutes: number | null;
+  bodyXhtml: string;
+  imageUrls: string[];
+  coverImageUrl: string | null;
+  tocEntries: WebArticleTocEntry[];
+}
+
+export interface SavedWebArticleEpubReport {
+  itemId: string;
+  filePath: string;
+  fileSize: number;
+  fileHash: string;
+  embeddedImages: number;
+  failedImages: number;
+  hasCover: boolean;
 }
 
 export interface ActivityBucketCount {

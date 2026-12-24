@@ -80,6 +80,16 @@ pub async fn db_get_item_with_relations_by_id(
 }
 
 #[tauri::command]
+pub async fn db_find_items_by_source_url(
+    state: tauri::State<'_, DbState>,
+    source_url: String,
+) -> Result<Vec<LibraryItem>, AppError> {
+    state
+        .run_read(move |conn| repos::items::find_items_by_source_url(conn, &source_url))
+        .await
+}
+
+#[tauri::command]
 pub async fn db_create_item(
     state: tauri::State<'_, DbState>,
     input: CreateItemInput,

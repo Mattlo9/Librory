@@ -10,8 +10,8 @@ use crate::db::repos::{
 use crate::error::AppError;
 use crate::time;
 use crate::validation::{
-    clamp_limit, sanitize_fts_query, validate_cover_preset, validate_cover_relative_path,
-    validate_iso_date_key, validate_item_file_path, validate_item_id,
+    clamp_limit, normalize_article_source_url, sanitize_fts_query, validate_cover_preset,
+    validate_cover_relative_path, validate_iso_date_key, validate_item_file_path, validate_item_id,
 };
 use rusqlite::{
     params, params_from_iter, types::Value, Connection, OptionalExtension, Transaction,
@@ -310,6 +310,7 @@ pub struct PreparedCreateItem {
     pub current_page: i64,
     pub is_favorite: i64,
     pub notes: String,
+    pub source_url: Option<String>,
     pub finished_at: Option<String>,
     pub now: String,
 }
@@ -340,6 +341,17 @@ pub fn prepare_create_item(input: CreateItemInput) -> Result<PreparedCreateItem,
     if let Some(ref preset) = input.cover_preset {
         validate_cover_preset(preset).map_err(AppError::validation)?;
     }
+    let source_url = match input.source_url {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(normalize_article_source_url(trimmed).map_err(AppError::validation)?)
+            }
+        }
+        None => None,
+    };
     let now = time::utc_now_iso();
     let finished_at = if status == "finished" {
         Some(now.clone())
@@ -367,6 +379,7 @@ pub fn prepare_create_item(input: CreateItemInput) -> Result<PreparedCreateItem,
             0
         },
         notes: clean_bounded_text(input.notes.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN),
+        source_url,
         finished_at,
         now,
     })
@@ -380,8 +393,8 @@ pub fn create_item(
         "INSERT INTO items (
             id, title, author, type, status, file_path, cover_path, cover_preset,
             file_format, file_hash, file_size, page_count, current_page,
-            is_favorite, notes, finished_at, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)
+            is_favorite, notes, source_url, finished_at, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18)
          RETURNING {ITEMS_COLUMNS}"
     );
     let mut stmt = conn
@@ -404,6 +417,7 @@ pub fn create_item(
             prepared.current_page,
             prepared.is_favorite,
             prepared.notes,
+            prepared.source_url,
             prepared.finished_at,
             prepared.now,
         ],
@@ -508,6 +522,22 @@ pub fn update_item(
             None => values.push(Value::Null),
         }
         assignments.push(format!("last_opened_at = ?{}", values.len()));
+    }
+    if let Some(source_url_opt) = patch.source_url {
+        match source_url_opt {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    values.push(Value::Null);
+                } else {
+                    let normalized =
+                        normalize_article_source_url(trimmed).map_err(AppError::validation)?;
+                    values.push(Value::Text(normalized));
+                }
+            }
+            None => values.push(Value::Null),
+        }
+        assignments.push(format!("source_url = ?{}", values.len()));
     }
 
     if assignments.is_empty() {
@@ -717,7 +747,7 @@ pub fn search_items_fts(
     let rows = stmt
         .query_map(params![match_expr, safe_limit], |r| {
             let item = map_library_item(r)?;
-            let rank: f64 = r.get(19)?;
+            let rank: f64 = r.get(20)?;
             Ok(FtsSearchResult { item, rank })
         })
         .map_err(|err| AppError::from_sqlite("Error ejecutando búsqueda FTS5", err))?;
@@ -897,6 +927,37 @@ pub fn list_referenced_storage_paths(conn: &Connection) -> Result<HashSet<String
     Ok(paths)
 }
 
+pub fn find_items_by_source_url(
+    conn: &Connection,
+    raw_url: &str,
+) -> Result<Vec<LibraryItem>, AppError> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Ok(normalized) = normalize_article_source_url(trimmed) else {
+        return Ok(Vec::new());
+    };
+    let sql = format!(
+        "SELECT {ITEMS_COLUMNS}
+         FROM items
+         WHERE source_url = ?1 OR source_url = ?2
+         ORDER BY created_at DESC
+         LIMIT 5"
+    );
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|err| AppError::from_sqlite("Error preparando búsqueda por URL", err))?;
+    let rows = stmt
+        .query_map(params![normalized, trimmed], map_library_item)
+        .map_err(|err| AppError::from_sqlite("Error buscando artículos por URL", err))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| AppError::from_sqlite("Error leyendo artículo por URL", err))?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -923,6 +984,7 @@ mod tests {
                     current_page: Some(200),
                     is_favorite: Some(0),
                     notes: None,
+                    source_url: None,
                 })?;
                 create_item(conn, prepared)
             })
@@ -999,6 +1061,7 @@ mod tests {
             current_page: Some(0),
             is_favorite: Some(0),
             notes: None,
+            source_url: None,
         });
         assert!(bad_create.is_err());
 
@@ -1020,6 +1083,7 @@ mod tests {
                     current_page: Some(0),
                     is_favorite: Some(0),
                     notes: None,
+                    source_url: None,
                 })?;
                 create_item(conn, prepared)
             })
@@ -1076,5 +1140,98 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(cleared.cover_preset.is_none());
+    }
+
+    #[test]
+    fn source_url_create_update_clear_lookup_and_validation() {
+        let pool = DbPool::open_in_memory().unwrap();
+
+        let bad_create = prepare_create_item(CreateItemInput {
+            id: Some("art-bad".to_string()),
+            title: "Mal enlace".to_string(),
+            author: None,
+            item_type: Some("article".to_string()),
+            status: Some("inbox".to_string()),
+            file_path: "books/art-bad.epub".to_string(),
+            cover_path: None,
+            cover_preset: None,
+            file_format: "epub".to_string(),
+            file_hash: None,
+            file_size: Some(128),
+            page_count: Some(1),
+            current_page: Some(0),
+            is_favorite: Some(0),
+            notes: None,
+            source_url: Some("javascript:alert(1)".to_string()),
+        });
+        assert!(bad_create.is_err());
+
+        let created = pool
+            .with_write(|conn| {
+                let prepared = prepare_create_item(CreateItemInput {
+                    id: Some("art-1".to_string()),
+                    title: "Artículo Offline".to_string(),
+                    author: Some("Autora Web".to_string()),
+                    item_type: Some("article".to_string()),
+                    status: Some("inbox".to_string()),
+                    file_path: "books/art-1.epub".to_string(),
+                    cover_path: None,
+                    cover_preset: None,
+                    file_format: "epub".to_string(),
+                    file_hash: None,
+                    file_size: Some(1024),
+                    page_count: Some(1),
+                    current_page: Some(0),
+                    is_favorite: Some(0),
+                    notes: None,
+                    source_url: Some(
+                        "https://example.org/essays/offline/?utm_source=hn#intro".to_string(),
+                    ),
+                })?;
+                create_item(conn, prepared)
+            })
+            .unwrap();
+        assert_eq!(
+            created.source_url.as_deref(),
+            Some("https://example.org/essays/offline")
+        );
+
+        let matches = pool
+            .with_read(|conn| {
+                find_items_by_source_url(
+                    conn,
+                    "https://example.org/essays/offline?fbclid=xyz#other",
+                )
+            })
+            .unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, "art-1");
+
+        let bad_update = pool.with_write(|conn| {
+            update_item(
+                conn,
+                "art-1",
+                UpdateItemInput {
+                    source_url: Some(Some("http://localhost:8080/secret".to_string())),
+                    ..Default::default()
+                },
+            )
+        });
+        assert!(bad_update.is_err());
+
+        let cleared = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "art-1",
+                    UpdateItemInput {
+                        source_url: Some(None),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(cleared.source_url.is_none());
     }
 }

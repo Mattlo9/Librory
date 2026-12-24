@@ -180,6 +180,65 @@ export function isSafeHttpUrl(rawUrl: string): boolean {
   }
 }
 
+const TRACKING_QUERY_PARAMS = new Set([
+  'fbclid',
+  'gclid',
+  'mc_cid',
+  'mc_eid',
+  'ref_src',
+  'igshid',
+]);
+
+/**
+ * Normalizes an article `source_url` for storage and duplicate detection:
+ * validates `http(s)`, strips fragments, removes tracking query parameters,
+ * and trims trailing slashes on non-root paths. Returns `null` if invalid.
+ */
+export function normalizeArticleUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!isSafeHttpUrl(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = '';
+
+    const keysToDelete: string[] = [];
+    for (const key of parsed.searchParams.keys()) {
+      const lower = key.toLowerCase();
+      if (lower.startsWith('utm_') || TRACKING_QUERY_PARAMS.has(lower)) {
+        keysToDelete.push(key);
+      }
+    }
+    for (const key of keysToDelete) {
+      parsed.searchParams.delete(key);
+    }
+
+    if (parsed.pathname.length > 1 && parsed.pathname.endsWith('/')) {
+      const stripped = parsed.pathname.replace(/\/+$/, '');
+      parsed.pathname = stripped || '/';
+    }
+
+    const normalized = parsed.toString();
+    return normalized.length <= 2048 ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extracts a clean display hostname (without leading `www.`) from an `http(s)` URL.
+ */
+export function getDisplayDomain(rawUrl: string | null | undefined): string {
+  if (!rawUrl || !isSafeHttpUrl(rawUrl)) return '';
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase();
+    return host.startsWith('www.') ? host.slice(4) : host;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Linear O(N) trimmer for leading/trailing dots and whitespace (avoids regex backtracking).
  */

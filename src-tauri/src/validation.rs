@@ -518,6 +518,150 @@ pub fn validate_external_http_url(raw: &str) -> Result<Url, String> {
     Ok(parsed)
 }
 
+fn is_forbidden_ssrf_ipv4(v4: std::net::Ipv4Addr) -> bool {
+    let oct = v4.octets();
+    v4.is_unspecified()
+        || v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_multicast()
+        || v4.is_broadcast()
+        // 0.0.0.0/8 ("this host on this network")
+        || oct[0] == 0
+        // 100.64.0.0/10 (Carrier-Grade NAT)
+        || (oct[0] == 100 && (oct[1] & 0b1100_0000) == 64)
+        // 192.0.0.0/24 (IETF Protocol Assignments) & 192.0.2.0/24 (TEST-NET-1)
+        || (oct[0] == 192 && oct[1] == 0 && (oct[2] == 0 || oct[2] == 2))
+        // 198.18.0.0/15 (Benchmarking)
+        || (oct[0] == 198 && (oct[1] == 18 || oct[1] == 19))
+        // 198.51.100.0/24 (TEST-NET-2)
+        || (oct[0] == 198 && oct[1] == 51 && oct[2] == 100)
+        // 203.0.113.0/24 (TEST-NET-3)
+        || (oct[0] == 203 && oct[1] == 0 && oct[2] == 113)
+        // 240.0.0.0/4 (Reserved for future use)
+        || oct[0] >= 240
+}
+
+/// Returns true for loopback, private, link-local, metadata, CGNAT, multicast,
+/// reserved, documentation, NAT64, or unspecified IP addresses (SSRF protection).
+pub fn is_forbidden_ssrf_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_forbidden_ssrf_ipv4(v4),
+        IpAddr::V6(v6) => {
+            if v6.is_unspecified() || v6.is_loopback() || v6.is_multicast() {
+                return true;
+            }
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_forbidden_ssrf_ipv4(mapped);
+            }
+            let segs = v6.segments();
+            // IPv4-compatible IPv6 (::/96)
+            if segs[0..6] == [0; 6] {
+                let compat = std::net::Ipv4Addr::new(
+                    (segs[6] >> 8) as u8,
+                    segs[6] as u8,
+                    (segs[7] >> 8) as u8,
+                    segs[7] as u8,
+                );
+                return is_forbidden_ssrf_ipv4(compat);
+            }
+            // Unique Local Address fc00::/7
+            if (segs[0] & 0xfe00) == 0xfc00 {
+                return true;
+            }
+            // Link-local fe80::/10
+            if (segs[0] & 0xffc0) == 0xfe80 {
+                return true;
+            }
+            // Documentation 2001:db8::/32
+            if segs[0] == 0x2001 && segs[1] == 0x0db8 {
+                return true;
+            }
+            // NAT64 well-known prefix 64:ff9b::/96
+            if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0; 4] {
+                return true;
+            }
+            false
+        }
+    }
+}
+
+/// Validates a URL intended for server-side HTTP/HTTPS fetching (strict anti-SSRF).
+pub fn validate_web_fetch_url(raw: &str) -> Result<Url, String> {
+    let parsed = validate_external_http_url(raw)?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("No se permiten credenciales incrustadas en la URL.".to_string());
+    }
+    let host_lower = parsed
+        .host_str()
+        .ok_or_else(|| "La URL no contiene un host válido.".to_string())?
+        .to_ascii_lowercase();
+    if host_lower == "localhost"
+        || host_lower.ends_with(".localhost")
+        || host_lower.ends_with(".local")
+        || host_lower.ends_with(".internal")
+    {
+        return Err("No se permite descargar desde hosts locales o internos.".to_string());
+    }
+
+    let bare_host = host_lower.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare_host.parse::<IpAddr>() {
+        if is_forbidden_ssrf_ip(ip) {
+            return Err(
+                "No se permite descargar desde direcciones IP privadas o locales.".to_string(),
+            );
+        }
+    }
+
+    Ok(parsed)
+}
+
+fn is_tracking_query_param(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    lower.starts_with("utm_")
+        || matches!(
+            lower.as_str(),
+            "fbclid" | "gclid" | "mc_cid" | "mc_eid" | "ref_src" | "igshid"
+        )
+}
+
+/// Normalizes an article `source_url` for storage and duplicate detection:
+/// validates `http(s)`, strips fragments, removes tracking query parameters,
+/// and trims trailing slashes on non-root paths.
+pub fn normalize_article_source_url(raw: &str) -> Result<String, String> {
+    let mut parsed = validate_external_http_url(raw)?;
+    parsed.set_fragment(None);
+
+    let kept_pairs: Vec<(String, String)> = parsed
+        .query_pairs()
+        .filter(|(k, _)| !is_tracking_query_param(k))
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    if parsed.query().is_some() {
+        if kept_pairs.is_empty() {
+            parsed.set_query(None);
+        } else {
+            let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+            for (k, v) in kept_pairs {
+                serializer.append_pair(&k, &v);
+            }
+            parsed.set_query(Some(&serializer.finish()));
+        }
+    }
+
+    let path = parsed.path().to_string();
+    if path.len() > 1 && path.ends_with('/') {
+        let trimmed = path.trim_end_matches('/');
+        parsed.set_path(if trimmed.is_empty() { "/" } else { trimmed });
+    }
+
+    let out = parsed.to_string();
+    if out.len() > 2048 {
+        return Err("La URL de origen excede la longitud máxima permitida.".to_string());
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,6 +806,54 @@ mod tests {
         assert!(validate_external_http_url("http://[0:0:0:0:0:ffff:7f00:1]/").is_err());
         assert!(validate_external_http_url("http://[::127.0.0.1]/").is_err());
         assert!(validate_external_http_url("https://[2606:4700:4700::1111]/").is_ok());
+    }
+
+    #[test]
+    fn validates_web_fetch_ssrf_and_normalizes_article_urls() {
+        assert!(is_forbidden_ssrf_ip("127.0.0.1".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("10.0.0.5".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("172.16.0.1".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("192.168.1.10".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("169.254.169.254".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("100.64.0.1".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("0.0.0.0".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("224.0.0.1".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("::1".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("fc00::1".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip("fe80::1".parse().unwrap()));
+        assert!(is_forbidden_ssrf_ip(
+            "::ffff:169.254.169.254".parse().unwrap()
+        ));
+        assert!(is_forbidden_ssrf_ip("64:ff9b::127.0.0.1".parse().unwrap()));
+        assert!(!is_forbidden_ssrf_ip("93.184.216.34".parse().unwrap()));
+        assert!(!is_forbidden_ssrf_ip(
+            "2606:4700:4700::1111".parse().unwrap()
+        ));
+
+        assert!(validate_web_fetch_url("https://example.org/post").is_ok());
+        assert!(validate_web_fetch_url("http://user:pass@example.org/post").is_err());
+        assert!(validate_web_fetch_url("http://service.local/api").is_err());
+        assert!(validate_web_fetch_url("http://metadata.internal/latest").is_err());
+        assert!(validate_web_fetch_url("http://169.254.169.254/latest/meta-data/").is_err());
+        assert!(validate_web_fetch_url("http://192.168.1.1/").is_err());
+        assert!(validate_web_fetch_url("http://[fe80::1]/").is_err());
+
+        assert_eq!(
+            normalize_article_source_url(
+                "https://example.org/articles/rust-async/?utm_source=hn&id=42&fbclid=abc#section-2"
+            )
+            .unwrap(),
+            "https://example.org/articles/rust-async?id=42"
+        );
+        assert_eq!(
+            normalize_article_source_url("https://example.org/post/?utm_medium=email").unwrap(),
+            "https://example.org/post"
+        );
+        assert_eq!(
+            normalize_article_source_url("https://example.org/").unwrap(),
+            "https://example.org/"
+        );
+        assert!(normalize_article_source_url("javascript:alert(1)").is_err());
     }
 
     #[test]

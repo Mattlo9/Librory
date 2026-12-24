@@ -127,6 +127,21 @@ export function useGlobalShortcuts(
       }
 
       if (
+        event.key.toLowerCase() === 'u' &&
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        !isEditableTarget(event.target)
+      ) {
+        if (useNavigationStore.getState().readerTarget !== null) {
+          return;
+        }
+        event.preventDefault();
+        useNavigationStore.getState().setSaveArticleDialogOpen(true);
+        return;
+      }
+
+      if (
         event.key === ',' &&
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&

@@ -38,8 +38,9 @@ export async function invokeBinaryRead(
     | 'epub_read_cover_image'
     | 'read_cover_file'
     | 'pick_cover_image'
-    | 'read_dropped_cover_image',
-  args?: { relativePath?: string; sourcePath?: string },
+    | 'read_dropped_cover_image'
+    | 'web_fetch_image_preview',
+  args?: { relativePath?: string; sourcePath?: string; url?: string },
 ): Promise<ArrayBuffer> {
   if (!isTauriRuntime()) {
     throw new Error('El sistema de archivos local solo está disponible dentro de Tauri.');

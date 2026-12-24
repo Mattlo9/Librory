@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   ExternalLink,
+  Globe,
   List,
   Minus,
   Plus,
@@ -819,13 +820,34 @@ export function EpubReaderView({
       }
       pendingScrollRef.current = null;
       const clamped = clampChapterIndex(nextIndex, manifest.chapterCount);
+      if (clamped === chapterIndex) {
+        pendingAnchorRef.current = null;
+        pendingInitialScrollRef.current = false;
+        setSelectionPrompt(null);
+        window.getSelection()?.removeAllRanges();
+        if (anchorId && proseRef.current) {
+          const escaped =
+            typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+              ? CSS.escape(anchorId)
+              : anchorId.replace(/"/g, '\\"');
+          const targetEl = proseRef.current.querySelector(
+            `[data-epub-id="${escaped}"]`,
+          );
+          if (targetEl instanceof HTMLElement) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            return;
+          }
+        }
+        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
       pendingAnchorRef.current = anchorId;
       pendingInitialScrollRef.current = false;
       setSelectionPrompt(null);
       window.getSelection()?.removeAllRanges();
       setChapterIndex(clamped);
     },
-    [manifest],
+    [chapterIndex, manifest],
   );
 
   const handleJumpToHighlight = useCallback(
@@ -1264,8 +1286,24 @@ export function EpubReaderView({
     );
   }
 
+  const hasSourceUrl = Boolean(item.source_url && isSafeHttpUrl(item.source_url));
+
   const headerControls = (
     <div className="flex items-center gap-1.5">
+      {hasSourceUrl && item.source_url ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          title="Abrir artículo original en el navegador"
+          onClick={() => void openExternalUrl(item.source_url ?? '')}
+          className="gap-1.5"
+        >
+          <Globe className="size-3.5" />
+          {!compact ? <span className="hidden lg:inline">Original</span> : null}
+        </Button>
+      ) : null}
+
       <Button
         type="button"
         variant={leftDrawerTab !== null ? 'secondary' : 'outline'}
@@ -1607,35 +1645,52 @@ export function EpubReaderView({
                 dangerouslySetInnerHTML={{ __html: chapterContent.html }}
               />
 
-              <footer className="mt-14 flex items-center justify-between border-t border-current/15 pt-6">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={chapterIndex <= 0}
-                  onClick={() => navigateToChapter(chapterIndex - 1)}
-                  className="gap-1.5"
-                >
-                  <ChevronLeft className="size-4" />
-                  <span>Capítulo anterior</span>
-                </Button>
+              {manifest.chapterCount > 1 ? (
+                <footer className="mt-14 flex items-center justify-between border-t border-current/15 pt-6">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={chapterIndex <= 0}
+                    onClick={() => navigateToChapter(chapterIndex - 1)}
+                    className="gap-1.5"
+                  >
+                    <ChevronLeft className="size-4" />
+                    <span>Capítulo anterior</span>
+                  </Button>
 
-                <span className="font-mono text-xs tabular-nums opacity-65">
-                  cap. {currentChapterNumber} / {manifest.chapterCount}
-                </span>
+                  <span className="font-mono text-xs tabular-nums opacity-65">
+                    cap. {currentChapterNumber} / {manifest.chapterCount}
+                  </span>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={chapterIndex >= manifest.chapterCount - 1}
-                  onClick={() => navigateToChapter(chapterIndex + 1)}
-                  className="gap-1.5"
-                >
-                  <span>Siguiente capítulo</span>
-                  <ChevronRight className="size-4" />
-                </Button>
-              </footer>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={chapterIndex >= manifest.chapterCount - 1}
+                    onClick={() => navigateToChapter(chapterIndex + 1)}
+                    className="gap-1.5"
+                  >
+                    <span>Siguiente capítulo</span>
+                    <ChevronRight className="size-4" />
+                  </Button>
+                </footer>
+              ) : (
+                <footer className="mt-14 flex flex-wrap items-center justify-between gap-2 border-t border-current/15 pt-5 text-xs opacity-70">
+                  <span>Fin del artículo</span>
+                  {hasSourceUrl && item.source_url ? (
+                    <button
+                      type="button"
+                      onClick={() => void openExternalUrl(item.source_url ?? '')}
+                      className="inline-flex items-center gap-1 font-medium text-accent-brand hover:underline"
+                    >
+                      <Globe className="size-3" />
+                      <span>Ver página original</span>
+                      <ExternalLink className="size-2.5" />
+                    </button>
+                  ) : null}
+                </footer>
+              )}
             </div>
           </div>
         </>

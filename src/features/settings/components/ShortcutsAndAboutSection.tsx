@@ -7,6 +7,7 @@ const SHORTCUTS = [
   { keys: ['Ctrl', 'K'], label: 'Paleta de comandos' },
   { keys: ['Ctrl', 'Shift', 'F'], label: 'Buscar texto en libros' },
   { keys: ['Ctrl', 'I'], label: 'Importar PDF o EPUB' },
+  { keys: ['Ctrl', 'Shift', 'U'], label: 'Guardar artículo web (URL)' },
   { keys: ['Ctrl', ','], label: 'Abrir Ajustes' },
   { keys: ['Ctrl', 'A'], label: 'Seleccionar visibles' },
   { keys: ['Esc'], label: 'Limpiar selección o cerrar' },

@@ -4,6 +4,7 @@ import {
   Database,
   ExternalLink,
   FolderOpen,
+  Globe,
   ImageDown,
   ImagePlus,
   Loader2,
@@ -25,6 +26,8 @@ import {
 import { useItemIndexStatus } from '@/features/search/hooks/useBookContentSearch';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
+import { getDisplayDomain, isSafeHttpUrl } from '@/lib/validation';
+import { openExternalUrl } from '@/services/fileService';
 import { useIndexingStore } from '@/store/indexingStore';
 import { useNavigationStore } from '@/store/navigationStore';
 import type { LibraryItemWithRelations } from '@/types/domain';
@@ -54,6 +57,8 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const hasLocalBookFile = isItemReadableLocally(item.file_path, item.file_format);
+  const hasSourceUrl = Boolean(item.source_url && isSafeHttpUrl(item.source_url));
+  const sourceDomain = hasSourceUrl ? getDisplayDomain(item.source_url) : '';
   const isEpub = item.file_format === 'epub';
   const readingPercent =
     item.page_count > 0 && item.current_page > 0
@@ -108,6 +113,20 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
           <p className="break-all font-mono text-[10.5px] text-muted-foreground">
             {item.file_path}
           </p>
+          {hasSourceUrl && item.source_url ? (
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(item.source_url ?? '')}
+              title={item.source_url}
+              className="inline-flex max-w-full items-center gap-1 rounded text-[11px] font-medium text-accent-brand hover:underline outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Globe className="size-3 shrink-0" />
+              <span className="truncate">
+                {sourceDomain || 'Artículo original'}
+              </span>
+              <ExternalLink className="size-2.5 shrink-0 opacity-75" />
+            </button>
+          ) : null}
           {item.page_count > 0 && item.current_page > 0 ? (
             <div className="flex items-center gap-2 pt-0.5">
               <div className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">

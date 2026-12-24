@@ -1,4 +1,4 @@
-import { FolderPlus, Library, Sparkles, Terminal, Upload } from 'lucide-react';
+import { FolderPlus, Globe, Library, Sparkles, Terminal, Upload } from 'lucide-react';
 import {
   lazy,
   Suspense,
@@ -198,6 +198,9 @@ function AppShellInner() {
   const activeStatusFilter = useNavigationStore((s) => s.activeStatusFilter);
   const setActiveStatusFilter = useNavigationStore(
     (s) => s.setActiveStatusFilter,
+  );
+  const setSaveArticleDialogOpen = useNavigationStore(
+    (s) => s.setSaveArticleDialogOpen,
   );
   const setSelectedItemId = useNavigationStore((s) => s.setSelectedItemId);
   const readerTarget = useNavigationStore((s) => s.readerTarget);
@@ -482,6 +485,7 @@ function AppShellInner() {
               showViewControls={!isSecondaryView}
               isImporting={isImporting}
               onImportFiles={importFromDialog}
+              onSaveWebArticle={() => setSaveArticleDialogOpen(true)}
               onPreloadCommandPalette={preloadCommandPalette}
             />
 
@@ -568,6 +572,15 @@ function AppShellInner() {
                             >
                               <Upload className="size-4" />
                               Importar PDF / EPUB
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setSaveArticleDialogOpen(true)}
+                            >
+                              <Globe className="size-4" />
+                              Guardar artículo web
                             </Button>
                             <Button
                               type="button"

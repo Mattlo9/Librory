@@ -4,6 +4,7 @@ import {
   CircleDot,
   Columns2,
   ExternalLink,
+  Globe,
   ImagePlus,
   MoreHorizontal,
   Pencil,
@@ -25,7 +26,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS } from '@/lib/text';
-import { isSafeStoredBookPath } from '@/lib/validation';
+import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
+import { openExternalUrl } from '@/services/fileService';
 import { cn } from '@/lib/utils';
 import {
   ITEM_STATUSES,
@@ -60,6 +62,7 @@ function BookMenuBody({
 }) {
   const canReadLocally = isItemReadableLocally(item.file_path, item.file_format);
   const hasLocalBookFile = isSafeStoredBookPath(item.file_path);
+  const hasSourceUrl = Boolean(item.source_url && isSafeHttpUrl(item.source_url));
   const isFavorite = item.is_favorite === 1;
 
   return (
@@ -91,6 +94,18 @@ function BookMenuBody({
         >
           <ExternalLink className="size-3.5" />
           <span>Abrir en app externa</span>
+        </DropdownMenuItem>
+      ) : null}
+
+      {hasSourceUrl && item.source_url ? (
+        <DropdownMenuItem
+          className="text-xs"
+          onSelect={() => {
+            void openExternalUrl(item.source_url ?? '');
+          }}
+        >
+          <Globe className="size-3.5" />
+          <span>Abrir enlace original</span>
         </DropdownMenuItem>
       ) : null}
 

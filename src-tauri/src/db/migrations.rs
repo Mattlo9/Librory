@@ -20,6 +20,7 @@ const PHASE3_COMPRESSED_BOOK_CONTENT_SQL: &str =
 const ADD_COVER_PRESET_SQL: &str = include_str!("../../migrations/011_add_cover_preset.sql");
 const ADD_BOOKMARKS_SQL: &str = include_str!("../../migrations/012_add_bookmarks.sql");
 const EXPAND_COVER_PRESET_SQL: &str = include_str!("../../migrations/013_expand_cover_preset.sql");
+const ADD_SOURCE_URL_SQL: &str = include_str!("../../migrations/014_add_source_url.sql");
 
 pub const WRITER_STMT_CACHE_CAPACITY: usize = 96;
 pub const READER_STMT_CACHE_CAPACITY: usize = 64;
@@ -96,6 +97,11 @@ pub fn migration_specs() -> Vec<MigrationSpec> {
             version: 13,
             description: "expand_cover_preset_options",
             sql: EXPAND_COVER_PRESET_SQL,
+        },
+        MigrationSpec {
+            version: 14,
+            description: "add_item_source_url",
+            sql: ADD_SOURCE_URL_SQL,
         },
     ]
 }

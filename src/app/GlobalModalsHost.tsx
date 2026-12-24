@@ -30,6 +30,11 @@ const LazyCoverEditorDialog = lazy(() =>
     default: m.CoverEditorDialog,
   })),
 );
+const LazySaveArticleDialog = lazy(() =>
+  import('@/features/library/components/SaveArticleDialog').then((m) => ({
+    default: m.SaveArticleDialog,
+  })),
+);
 const LazyShelfDialog = lazy(() =>
   import('@/features/shelves/components/ShelfDialog').then((m) => ({
     default: m.ShelfDialog,
@@ -60,6 +65,7 @@ const CommandPaletteHost = memo(function CommandPaletteHost({
   onCreateShelf,
   onCreateTag,
   onImportFiles,
+  onSaveWebArticle,
 }: {
   shelves: ShelfWithCount[];
   tags: TagWithCount[];
@@ -67,6 +73,7 @@ const CommandPaletteHost = memo(function CommandPaletteHost({
   onCreateShelf: () => void;
   onCreateTag: () => void;
   onImportFiles: () => void;
+  onSaveWebArticle: () => void;
 }) {
   const commandPaletteOpen = useNavigationStore((s) => s.commandPaletteOpen);
   const shouldMount = useLatchedMount(commandPaletteOpen);
@@ -82,6 +89,7 @@ const CommandPaletteHost = memo(function CommandPaletteHost({
         onCreateShelf={onCreateShelf}
         onCreateTag={onCreateTag}
         onImportFiles={onImportFiles}
+        onSaveWebArticle={onSaveWebArticle}
       />
     </Suspense>
   );
@@ -142,6 +150,27 @@ const CoverEditorHost = memo(function CoverEditorHost() {
   );
 });
 
+const SaveArticleDialogHost = memo(function SaveArticleDialogHost({
+  shelves,
+  tags,
+}: {
+  shelves: ShelfWithCount[];
+  tags: TagWithCount[];
+}) {
+  const saveArticleDialogOpen = useNavigationStore(
+    (s) => s.saveArticleDialogOpen,
+  );
+  const shouldMount = useLatchedMount(saveArticleDialogOpen);
+
+  if (!shouldMount) return null;
+
+  return (
+    <Suspense fallback={null}>
+      <LazySaveArticleDialog shelves={shelves} tags={tags} />
+    </Suspense>
+  );
+});
+
 export interface ShelfDialogState {
   open: boolean;
   editingShelf: ShelfWithCount | null;
@@ -182,7 +211,14 @@ export function GlobalModalsHost({
 }: GlobalModalsHostProps) {
   const openReader = useNavigationStore((s) => s.openReader);
   const setSelectedItemId = useNavigationStore((s) => s.setSelectedItemId);
+  const setSaveArticleDialogOpen = useNavigationStore(
+    (s) => s.setSaveArticleDialogOpen,
+  );
   const { importFromDialog } = useImportTrigger();
+  const handleOpenSaveArticle = useCallback(
+    () => setSaveArticleDialogOpen(true),
+    [setSaveArticleDialogOpen],
+  );
   const hasSampleQuery = useHasSampleItems(libraryQueriesEnabled);
   const deleteItem = useDeleteItem();
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -200,6 +236,8 @@ export function GlobalModalsHost({
       />
 
       <CoverEditorHost />
+
+      <SaveArticleDialogHost shelves={shelves} tags={tags} />
 
       {shouldMountShelfDialog ? (
         <Suspense fallback={null}>
@@ -230,6 +268,7 @@ export function GlobalModalsHost({
         onCreateShelf={onCreateShelf}
         onCreateTag={onCreateTag}
         onImportFiles={importFromDialog}
+        onSaveWebArticle={handleOpenSaveArticle}
       />
 
       {shouldMountDeleteDialog ? (
