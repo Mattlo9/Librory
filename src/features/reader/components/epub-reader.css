@@ -113,21 +113,19 @@
   margin: 2rem 0;
 }
 
-.epub-prose header.article-header {
+.epub-prose article > header {
   margin-bottom: 1.5rem;
 }
 
-.epub-prose .article-meta {
+.epub-prose article > header > p {
   font-family: var(--font-sans);
   font-size: 0.78em;
-  opacity: 0.72;
-  margin-top: 0.5rem;
-  margin-bottom: 0.35rem;
+  opacity: 0.78;
+  margin-top: 0.45rem;
+  margin-bottom: 0.25rem;
 }
 
-.epub-prose .article-source {
-  font-family: var(--font-sans);
-  font-size: 0.78em;
+.epub-prose article > header > p:last-child {
   margin-bottom: 0;
 }
 

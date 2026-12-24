@@ -1436,7 +1436,15 @@ export function EpubReaderView({
   const tocContent = manifest ? (
     <ul className="space-y-0.5 p-2">
       {manifest.toc.map((entry) => {
-        const isActive = entry.chapterIndex === chapterIndex;
+        const isActive =
+          entry.chapterIndex === chapterIndex &&
+          (manifest.chapterCount > 1
+            ? entry.anchorId === null ||
+              !manifest.toc.some(
+                (other) =>
+                  other.chapterIndex === chapterIndex && other.anchorId === null,
+              )
+            : entry.anchorId === null);
         return (
           <li key={entry.id}>
             <button
