@@ -33,7 +33,7 @@ pub const MAX_TOC_ENTRIES: usize = 200;
 const MAX_REDIRECTS: usize = 6;
 const IMAGE_FETCH_CONCURRENCY: usize = 4;
 const USER_AGENT: &str =
-    "Mozilla/5.0 (compatible; Librory/0.11; +https://github.com/Mattlo9/Librory)";
+    "Mozilla/5.0 (compatible; Librory/0.12; +https://github.com/Mattlo9/Librory)";
 
 static RUSTLS_INIT: OnceLock<()> = OnceLock::new();
 
