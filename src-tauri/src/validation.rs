@@ -239,16 +239,29 @@ pub fn validate_raster_image_magic(bytes: &[u8]) -> bool {
     bytes.starts_with(&PNG_SIG) || bytes.starts_with(&JPEG_SIG) || validate_webp_magic(bytes)
 }
 
-/// Validates a dynamic editorial cover preset (`<style>:<palette>`) against the strict allowlist.
-pub fn validate_cover_preset(preset: &str) -> Result<(), String> {
-    if preset.is_empty() || preset.len() > 64 {
-        return Err("Plantilla de portada inválida.".to_string());
-    }
-    let Some((style, palette)) = preset.split_once(':') else {
-        return Err("Formato de plantilla de portada inválido.".to_string());
-    };
-    let valid_style = matches!(style, "editorial" | "minimal" | "framed" | "grid" | "paper");
-    let valid_palette = matches!(
+fn is_valid_cover_style(style: &str) -> bool {
+    matches!(
+        style,
+        "editorial"
+            | "minimal"
+            | "framed"
+            | "grid"
+            | "paper"
+            | "gradient"
+            | "swiss"
+            | "orbit"
+            | "manifesto"
+            | "collage"
+            | "compass"
+            | "horizon"
+            | "arc"
+            | "bauhaus"
+            | "network"
+    )
+}
+
+fn is_valid_cover_palette(palette: &str) -> bool {
+    matches!(
         palette,
         "indigo"
             | "emerald"
@@ -260,8 +273,91 @@ pub fn validate_cover_preset(preset: &str) -> Result<(), String> {
             | "ivory"
             | "sage"
             | "amber"
-    );
-    if !valid_style || !valid_palette {
+            | "obsidian"
+            | "cobalt"
+            | "forest"
+            | "sand"
+            | "blush"
+    )
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoverPresetV2Payload {
+    v: u8,
+    style: String,
+    palette: String,
+    font: Option<String>,
+    size: Option<String>,
+    align: Option<String>,
+    pattern: Option<String>,
+    bg: Option<String>,
+    accent: Option<String>,
+    #[serde(rename = "showAuthor")]
+    show_author: Option<bool>,
+    #[serde(rename = "showBadge")]
+    show_badge: Option<bool>,
+}
+
+/// Validates a dynamic editorial cover preset (`<style>:<palette>` or v2 JSON config)
+/// against strict allowlists and color bounds.
+pub fn validate_cover_preset(preset: &str) -> Result<(), String> {
+    if preset.is_empty() || preset.len() > 512 || preset.chars().any(|ch| ch.is_control()) {
+        return Err("Plantilla de portada inválida.".to_string());
+    }
+
+    if preset.starts_with('{') {
+        if !preset.starts_with("{\"v\":2,") || !preset.ends_with('}') {
+            return Err("Formato de plantilla de portada v2 inválido.".to_string());
+        }
+        let parsed: CoverPresetV2Payload = serde_json::from_str(preset)
+            .map_err(|_| "Configuración de plantilla de portada no válida.".to_string())?;
+        if parsed.v != 2 {
+            return Err("Versión de plantilla de portada no soportada.".to_string());
+        }
+        if !is_valid_cover_style(&parsed.style) || !is_valid_cover_palette(&parsed.palette) {
+            return Err("Plantilla o paleta de portada no reconocida.".to_string());
+        }
+        if let Some(ref font) = parsed.font {
+            if !matches!(font.as_str(), "serif" | "sans" | "mono") {
+                return Err("Tipografía de portada no reconocida.".to_string());
+            }
+        }
+        if let Some(ref size) = parsed.size {
+            if !matches!(size.as_str(), "sm" | "md" | "lg" | "xl") {
+                return Err("Tamaño de texto de portada no reconocido.".to_string());
+            }
+        }
+        if let Some(ref align) = parsed.align {
+            if !matches!(align.as_str(), "left" | "center" | "right") {
+                return Err("Alineación de portada no reconocida.".to_string());
+            }
+        }
+        if let Some(ref pattern) = parsed.pattern {
+            if !matches!(
+                pattern.as_str(),
+                "none" | "dots" | "lines" | "grid" | "diagonal"
+            ) {
+                return Err("Trama de portada no reconocida.".to_string());
+            }
+        }
+        if let Some(ref bg) = parsed.bg {
+            validate_hex_color(bg)?;
+        }
+        if let Some(ref accent) = parsed.accent {
+            validate_hex_color(accent)?;
+        }
+        let _ = (parsed.show_author, parsed.show_badge);
+        return Ok(());
+    }
+
+    if preset.len() > 64 {
+        return Err("Plantilla de portada inválida.".to_string());
+    }
+    let Some((style, palette)) = preset.split_once(':') else {
+        return Err("Formato de plantilla de portada inválido.".to_string());
+    };
+    if !is_valid_cover_style(style) || !is_valid_cover_palette(palette) {
         return Err("Plantilla o paleta de portada no reconocida.".to_string());
     }
     Ok(())
@@ -514,12 +610,40 @@ mod tests {
         assert!(validate_cover_preset("framed:crimson").is_ok());
         assert!(validate_cover_preset("grid:sage").is_ok());
         assert!(validate_cover_preset("paper:amber").is_ok());
+        assert!(validate_cover_preset("gradient:obsidian").is_ok());
+        assert!(validate_cover_preset("swiss:forest").is_ok());
+        assert!(validate_cover_preset("orbit:ivory").is_ok());
+        assert!(validate_cover_preset("manifesto:obsidian").is_ok());
+        assert!(validate_cover_preset("collage:sand").is_ok());
+        assert!(validate_cover_preset("compass:cobalt").is_ok());
+        assert!(validate_cover_preset("horizon:forest").is_ok());
+        assert!(validate_cover_preset("arc:plum").is_ok());
+        assert!(validate_cover_preset("bauhaus:ivory").is_ok());
+        assert!(validate_cover_preset("network:ivory").is_ok());
+        assert!(validate_cover_preset("minimal:blush").is_ok());
+        assert!(validate_cover_preset(
+            r##"{"v":2,"style":"swiss","palette":"indigo","font":"sans","size":"xl","align":"center","pattern":"diagonal","bg":"#1a1a2e","accent":"#f59e0b","showAuthor":false,"showBadge":true}"##
+        )
+        .is_ok());
         assert!(validate_cover_preset("").is_err());
         assert!(validate_cover_preset("editorial").is_err());
         assert!(validate_cover_preset("editorial:indigo:extra").is_err());
         assert!(validate_cover_preset("unknown:indigo").is_err());
         assert!(validate_cover_preset("editorial:neon").is_err());
         assert!(validate_cover_preset("Editorial:indigo").is_err());
+        assert!(
+            validate_cover_preset(r#"{"v":2,"style":"swiss","palette":"indigo","extra":1}"#)
+                .is_err()
+        );
+        assert!(
+            validate_cover_preset(r#"{"v":2,"style":"swiss","palette":"indigo","bg":"red"}"#)
+                .is_err()
+        );
+        assert!(validate_cover_preset(
+            r#"{"v":2,"style":"swiss","palette":"indigo","size":"huge"}"#
+        )
+        .is_err());
+        assert!(validate_cover_preset(r#"{"v":1,"style":"swiss","palette":"indigo"}"#).is_err());
     }
 
     #[test]

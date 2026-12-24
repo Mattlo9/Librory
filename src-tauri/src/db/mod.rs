@@ -567,7 +567,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 
             // Redundant indexes dropped in 009 must be gone
             let dropped_count: i64 = conn
@@ -725,7 +725,7 @@ mod tests {
             .unwrap();
         }
 
-        // Opening with DbPool must accept legacy checksums, apply 9..=12, and compress legacy rows.
+        // Opening with DbPool must accept legacy checksums, apply 9..=13, and compress legacy rows.
         let pool = DbPool::open_file(&db_path, 2).expect("legacy db must upgrade cleanly");
         pool.with_read_tx(|tx| {
             let applied: Vec<i64> = tx
@@ -735,7 +735,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 
             let (raw_len, zstd_len): (i64, i64) = tx
                 .query_row(
@@ -983,6 +983,63 @@ mod tests {
             )?;
             assert_eq!(fc_mature.len(), 1);
             assert_eq!(fc_mature[0].card.id, "fc-mature-due");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn migration_13_validates_legacy_and_v2_cover_presets_in_sqlite_triggers() {
+        let pool = DbPool::open_in_memory().unwrap();
+        pool.with_write(|conn| {
+            // Accepts legacy style:palette
+            conn.execute(
+                "INSERT INTO items (id, title, author, status, file_path, file_format, cover_preset)
+                 VALUES ('cov-legacy', 'Libro Legacy', 'Autor', 'to_read', 'books/cov-legacy.pdf', 'pdf', 'orbit:sand')",
+                [],
+            )
+            .unwrap();
+
+            // Accepts extended v2 JSON cover preset
+            let v2_preset = r##"{"v":2,"style":"collage","palette":"sand","size":"xl","bg":"#f4efe3","accent":"#d97706","showAuthor":false}"##;
+            conn.execute(
+                "INSERT INTO items (id, title, author, status, file_path, file_format, cover_preset)
+                 VALUES ('cov-v2', 'Libro V2', 'Autor', 'to_read', 'books/cov-v2.pdf', 'pdf', ?1)",
+                rusqlite::params![v2_preset],
+            )
+            .unwrap();
+
+            // Update to another valid v2 preset succeeds
+            conn.execute(
+                "UPDATE items SET cover_preset = ?1 WHERE id = 'cov-legacy'",
+                rusqlite::params![r#"{"v":2,"style":"bauhaus","palette":"ivory","size":"lg"}"#],
+            )
+            .unwrap();
+
+            // Rejects invalid strings on insert and update
+            let bad_insert = conn.execute(
+                "INSERT INTO items (id, title, author, status, file_path, file_format, cover_preset)
+                 VALUES ('cov-bad', 'Bad', 'Autor', 'to_read', 'books/cov-bad.pdf', 'pdf', 'invalid-no-colon')",
+                [],
+            );
+            assert!(bad_insert.is_err());
+
+            let bad_v1_json = conn.execute(
+                "UPDATE items SET cover_preset = ?1 WHERE id = 'cov-v2'",
+                rusqlite::params![r#"{"v":1,"style":"orbit","palette":"sand"}"#],
+            );
+            assert!(bad_v1_json.is_err());
+
+            let oversized_v2 = format!(
+                r#"{{"v":2,"style":"orbit","palette":"sand","pad":"{}"}}"#,
+                "a".repeat(500)
+            );
+            let bad_oversize = conn.execute(
+                "UPDATE items SET cover_preset = ?1 WHERE id = 'cov-v2'",
+                rusqlite::params![oversized_v2],
+            );
+            assert!(bad_oversize.is_err());
+
             Ok(())
         })
         .unwrap();

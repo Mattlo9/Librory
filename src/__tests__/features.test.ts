@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { resolveSmartCoverFit } from '@/components/ui/cover-image';
 import {
+  buildEffectiveCoverPalette,
+  COVER_PRESET_PALETTES,
+  COVER_PRESET_STYLES,
+  FEATURED_COVER_PRESETS,
   formatCoverPreset,
   isValidCoverPreset,
   parseCoverPreset,
+  resolveCoverPreset,
 } from '@/lib/coverPresets';
 import { computeCoverDrawRect } from '@/lib/imageEncoding';
 import { parsePomodoroDurationInput } from '@/features/pomodoro/lib/formatTime';
@@ -207,6 +212,89 @@ describe('Normalized 2:3 cover fitting, presets, and composition geometry', () =
     expect(parseCoverPreset('editorial:indigo:extra')).toBe(null);
     expect(parseCoverPreset('')).toBe(null);
     expect(parseCoverPreset(null)).toBe(null);
+  });
+
+  test('supports all 15 illustrated & classic cover styles, extended v2 JSON options, and contrast palettes', () => {
+    expect(COVER_PRESET_STYLES.length).toBe(15);
+    expect(COVER_PRESET_PALETTES.length).toBe(15);
+    expect(FEATURED_COVER_PRESETS.length).toBe(8);
+
+    // Illustrated styles serialize compactly when options match style defaults
+    expect(formatCoverPreset('orbit', 'sand')).toBe('orbit:sand');
+    expect(formatCoverPreset('manifesto', 'obsidian', { font: 'sans', pattern: 'diagonal', size: 'md' })).toBe(
+      'manifesto:obsidian',
+    );
+    expect(formatCoverPreset('compass', 'cobalt', { align: 'center', font: 'serif' })).toBe(
+      'compass:cobalt',
+    );
+
+    // Extended options serialize to v2 JSON and round-trip cleanly
+    const rich = formatCoverPreset('collage', 'sand', {
+      size: 'xl',
+      font: 'mono',
+      align: 'center',
+      pattern: 'grid',
+      bg: '#F4EFE3',
+      accent: '#D97706',
+      showAuthor: false,
+      showBadge: false,
+    });
+    expect(rich.startsWith('{"v":2,')).toBe(true);
+    expect(isValidCoverPreset(rich)).toBe(true);
+    expect(parseCoverPreset(rich)).toEqual({
+      style: 'collage',
+      palette: 'sand',
+      font: 'mono',
+      size: 'xl',
+      align: 'center',
+      pattern: 'grid',
+      bg: '#f4efe3',
+      accent: '#d97706',
+      showAuthor: false,
+      showBadge: false,
+    });
+
+    const resolved = resolveCoverPreset('horizon:forest');
+    expect(resolved).toEqual({
+      style: 'horizon',
+      palette: 'forest',
+      font: 'serif',
+      size: 'md',
+      align: 'left',
+      pattern: 'none',
+      showAuthor: true,
+      showBadge: true,
+    });
+
+    // Featured cover presets are all valid
+    for (const featured of FEATURED_COVER_PRESETS) {
+      const encoded = formatCoverPreset(
+        featured.style,
+        featured.palette,
+        featured.options,
+      );
+      expect(isValidCoverPreset(encoded)).toBe(true);
+    }
+
+    // Strict rejection of invalid v2 JSON payloads
+    expect(parseCoverPreset('{"v":1,"style":"orbit","palette":"sand"}')).toBe(null);
+    expect(parseCoverPreset('{"v":2,"style":"orbit","palette":"sand","size":"huge"}')).toBe(null);
+    expect(parseCoverPreset('{"v":2,"style":"orbit","palette":"sand","bg":"red"}')).toBe(null);
+    expect(parseCoverPreset('{"v":2,"style":"orbit","palette":"sand","extra":true}')).toBe(null);
+    expect(parseCoverPreset('{"v":2,"style":"orbit","palette":"sand","showAuthor":"no"}')).toBe(null);
+
+    // Custom hex contrast palette derivation
+    const darkDerived = buildEffectiveCoverPalette('ivory', '#121826', '#f59e0b');
+    expect(darkDerived.isLight).toBe(false);
+    expect(darkDerived.bg).toBe('#121826');
+    expect(darkDerived.accent).toBe('#f59e0b');
+    expect(darkDerived.ink).toBe('#f6f7fa');
+
+    const lightDerived = buildEffectiveCoverPalette('obsidian', '#f8f5ec', '#c2410c');
+    expect(lightDerived.isLight).toBe(true);
+    expect(lightDerived.bg).toBe('#f8f5ec');
+    expect(lightDerived.accent).toBe('#c2410c');
+    expect(lightDerived.ink).toBe('#17171b');
   });
 
   test('computes fill and contain draw rectangles with clamped zoom and pan', () => {

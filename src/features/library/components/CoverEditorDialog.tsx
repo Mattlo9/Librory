@@ -1,5 +1,10 @@
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ClipboardPaste,
+  Eye,
+  EyeOff,
   ImageDown,
   ImagePlus,
   Loader2,
@@ -39,12 +44,24 @@ import {
 import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import { isTauriRuntime } from '@/ipc/client';
 import {
+  buildEffectiveCoverPalette,
+  COVER_PRESET_ALIGNS,
+  COVER_PRESET_FONTS,
   COVER_PRESET_PALETTES,
+  COVER_PRESET_PATTERNS,
+  COVER_PRESET_SIZES,
   COVER_PRESET_STYLES,
+  FEATURED_COVER_PRESETS,
   formatCoverPreset,
-  parseCoverPreset,
+  getCoverPresetStyle,
+  resolveCoverPreset,
+  type CoverPresetAlign,
+  type CoverPresetFont,
   type CoverPresetPalette,
+  type CoverPresetPattern,
   type CoverPresetStyle,
+  type CoverPresetTitleSize,
+  type FeaturedCoverPreset,
 } from '@/lib/coverPresets';
 import {
   canvasToWebpBytes,
@@ -110,8 +127,8 @@ function CoverEditorBody({
   const saveCustomCover = useSaveCustomItemCover();
   const applyPreset = useApplyItemCoverPreset();
 
-  const initialParsedPreset = useMemo(
-    () => parseCoverPreset(item.cover_preset),
+  const initialResolvedPreset = useMemo(
+    () => resolveCoverPreset(item.cover_preset),
     [item.cover_preset],
   );
 
@@ -135,13 +152,43 @@ function CoverEditorBody({
 
   // Template editor state
   const [useAutoTemplate, setUseAutoTemplate] = useState(
-    () => !initialParsedPreset,
+    () => !initialResolvedPreset,
   );
   const [selectedStyle, setSelectedStyle] = useState<CoverPresetStyle>(
-    () => initialParsedPreset?.style ?? 'editorial',
+    () => initialResolvedPreset?.style ?? 'collage',
   );
   const [selectedPalette, setSelectedPalette] = useState<CoverPresetPalette>(
-    () => initialParsedPreset?.palette ?? 'indigo',
+    () => initialResolvedPreset?.palette ?? 'sand',
+  );
+  const [selectedFont, setSelectedFont] = useState<CoverPresetFont>(
+    () =>
+      initialResolvedPreset?.font ??
+      getCoverPresetStyle(initialResolvedPreset?.style ?? 'collage').defaultFont,
+  );
+  const [selectedSize, setSelectedSize] = useState<CoverPresetTitleSize>(
+    () => initialResolvedPreset?.size ?? 'md',
+  );
+  const [selectedAlign, setSelectedAlign] = useState<CoverPresetAlign>(
+    () =>
+      initialResolvedPreset?.align ??
+      getCoverPresetStyle(initialResolvedPreset?.style ?? 'collage').defaultAlign,
+  );
+  const [selectedPattern, setSelectedPattern] = useState<CoverPresetPattern>(
+    () =>
+      initialResolvedPreset?.pattern ??
+      getCoverPresetStyle(initialResolvedPreset?.style ?? 'collage').defaultPattern,
+  );
+  const [customBg, setCustomBg] = useState<string | null>(
+    () => initialResolvedPreset?.bg ?? null,
+  );
+  const [customAccent, setCustomAccent] = useState<string | null>(
+    () => initialResolvedPreset?.accent ?? null,
+  );
+  const [showAuthor, setShowAuthor] = useState<boolean>(
+    () => initialResolvedPreset?.showAuthor ?? true,
+  );
+  const [showBadge, setShowBadge] = useState<boolean>(
+    () => initialResolvedPreset?.showBadge ?? true,
   );
 
   const [error, setError] = useState<string | null>(null);
@@ -536,9 +583,111 @@ function CoverEditorBody({
     setImageDirty(true);
   };
 
-  const selectedPresetKey = useAutoTemplate
-    ? null
-    : formatCoverPreset(selectedStyle, selectedPalette);
+  const handleSelectStyle = useCallback(
+    (nextStyle: CoverPresetStyle) => {
+      const prevSpec = getCoverPresetStyle(selectedStyle);
+      const nextSpec = getCoverPresetStyle(nextStyle);
+      setUseAutoTemplate(false);
+      setSelectedStyle(nextStyle);
+      if (selectedFont === prevSpec.defaultFont) {
+        setSelectedFont(nextSpec.defaultFont);
+      }
+      if (selectedAlign === prevSpec.defaultAlign) {
+        setSelectedAlign(nextSpec.defaultAlign);
+      }
+      if (selectedPattern === prevSpec.defaultPattern) {
+        setSelectedPattern(nextSpec.defaultPattern);
+      }
+    },
+    [selectedAlign, selectedFont, selectedPattern, selectedStyle],
+  );
+
+  const handleSelectFeaturedPreset = useCallback(
+    (featured: FeaturedCoverPreset) => {
+      const styleSpec = getCoverPresetStyle(featured.style);
+      setUseAutoTemplate(false);
+      setSelectedStyle(featured.style);
+      setSelectedPalette(featured.palette);
+      setSelectedFont(featured.options?.font ?? styleSpec.defaultFont);
+      setSelectedAlign(featured.options?.align ?? styleSpec.defaultAlign);
+      setSelectedPattern(featured.options?.pattern ?? styleSpec.defaultPattern);
+      setCustomBg(featured.options?.bg ?? null);
+      setCustomAccent(featured.options?.accent ?? null);
+    },
+    [],
+  );
+
+  const handleResetTemplateCustomizations = useCallback(() => {
+    const spec = getCoverPresetStyle(selectedStyle);
+    setSelectedFont(spec.defaultFont);
+    setSelectedSize('md');
+    setSelectedAlign(spec.defaultAlign);
+    setSelectedPattern(spec.defaultPattern);
+    setCustomBg(null);
+    setCustomAccent(null);
+    setShowAuthor(true);
+    setShowBadge(true);
+  }, [selectedStyle]);
+
+  const effectiveTemplatePalette = useMemo(
+    () =>
+      buildEffectiveCoverPalette(
+        selectedPalette,
+        customBg ?? undefined,
+        customAccent ?? undefined,
+      ),
+    [customAccent, customBg, selectedPalette],
+  );
+
+  const hasTemplateCustomizations = useMemo(() => {
+    const spec = getCoverPresetStyle(selectedStyle);
+    return (
+      selectedFont !== spec.defaultFont ||
+      selectedSize !== 'md' ||
+      selectedAlign !== spec.defaultAlign ||
+      selectedPattern !== spec.defaultPattern ||
+      customBg !== null ||
+      customAccent !== null ||
+      !showAuthor ||
+      !showBadge
+    );
+  }, [
+    customAccent,
+    customBg,
+    selectedAlign,
+    selectedFont,
+    selectedPattern,
+    selectedSize,
+    selectedStyle,
+    showAuthor,
+    showBadge,
+  ]);
+
+  const selectedPresetKey = useMemo(() => {
+    if (useAutoTemplate) return null;
+    return formatCoverPreset(selectedStyle, selectedPalette, {
+      font: selectedFont,
+      size: selectedSize,
+      align: selectedAlign,
+      pattern: selectedPattern,
+      bg: customBg ?? undefined,
+      accent: customAccent ?? undefined,
+      showAuthor,
+      showBadge,
+    });
+  }, [
+    customAccent,
+    customBg,
+    selectedAlign,
+    selectedFont,
+    selectedPalette,
+    selectedPattern,
+    selectedSize,
+    selectedStyle,
+    showAuthor,
+    showBadge,
+    useAutoTemplate,
+  ]);
 
   const handleSave = async () => {
     if (isSaving) return;
@@ -615,7 +764,7 @@ function CoverEditorBody({
       onDragLeave={handleDomDragLeave}
       onDrop={handleDomDrop}
       className={cn(
-        'flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[740px]',
+        'flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[840px]',
         isDragOver && 'ring-2 ring-accent-brand',
       )}
     >
@@ -636,13 +785,13 @@ function CoverEditorBody({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="grid min-h-0 min-w-0 flex-1 gap-6 overflow-y-auto p-6 md:grid-cols-[220px_minmax(0,1fr)]">
-        {/* Left column: live 2:3 preview */}
-        <div className="flex flex-col items-center gap-3">
+      <div className="grid min-h-0 min-w-0 flex-1 overflow-y-auto md:grid-cols-[264px_minmax(0,1fr)] md:overflow-hidden">
+        {/* Left column: live 2:3 preview (pinned on desktop while right controls scroll) */}
+        <div className="flex flex-col items-center gap-3 p-6 md:border-r md:border-border/60 md:bg-secondary/15">
           <div
             ref={previewFrameRef}
             className={cn(
-              'relative aspect-[2/3] w-full max-w-[220px] overflow-hidden rounded-lg border bg-secondary/50 shadow-lg ring-1 ring-black/10 dark:ring-white/10',
+              'relative aspect-[2/3] w-full max-w-[240px] overflow-hidden rounded-lg border bg-secondary/50 shadow-lg ring-1 ring-black/10 dark:ring-white/10',
               isDragOver ? 'border-accent-brand ring-2 ring-accent-brand/50' : 'border-border',
             )}
           >
@@ -729,7 +878,7 @@ function CoverEditorBody({
         </div>
 
         {/* Right column: tabs and controls */}
-        <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-h-0 min-w-0 flex-col gap-4 p-6 md:overflow-y-auto">
           <div
             role="tablist"
             aria-label="Modo de portada"
@@ -970,34 +1119,313 @@ function CoverEditorBody({
             </div>
           ) : (
             <div className="space-y-4">
+              {/* Automatic preset toggle */}
               <button
                 type="button"
                 onClick={() => setUseAutoTemplate(true)}
                 className={cn(
-                  'flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   useAutoTemplate
                     ? 'border-accent-brand bg-accent-brand/10'
                     : 'border-border bg-secondary/25 hover:bg-secondary/50',
                 )}
               >
-                <div className="flex items-center gap-2.5">
-                  <Sparkles className="size-4 text-accent-brand" />
-                  <div>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Sparkles className="size-4 shrink-0 text-accent-brand" />
+                  <div className="min-w-0">
                     <p className="text-xs font-medium text-foreground">
                       Automática según tipo
                     </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Diseño y color elegidos por Librory para este recurso.
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      Diseño ilustrado elegido automáticamente para este recurso.
                     </p>
                   </div>
                 </div>
+                {useAutoTemplate ? (
+                  <span className="shrink-0 rounded-full bg-accent-brand/15 px-2 py-0.5 text-[10px] font-medium text-accent-brand">
+                    Activa
+                  </span>
+                ) : null}
               </button>
 
+              {/* Visual gallery of 8 signature illustrated designs */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    Diseños destacados
+                  </p>
+                  <span className="text-[10.5px] text-muted-foreground">
+                    Ilustraciones vectoriales
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {FEATURED_COVER_PRESETS.map((featured) => {
+                    const thumbPreset = formatCoverPreset(
+                      featured.style,
+                      featured.palette,
+                      featured.options,
+                    );
+                    const active =
+                      !useAutoTemplate &&
+                      selectedStyle === featured.style &&
+                      selectedPalette === featured.palette &&
+                      (customBg ?? undefined) === featured.options?.bg &&
+                      (customAccent ?? undefined) === featured.options?.accent;
+                    return (
+                      <button
+                        key={featured.id}
+                        type="button"
+                        aria-label={`Diseño destacado ${featured.label}`}
+                        aria-pressed={active}
+                        onClick={() => handleSelectFeaturedPreset(featured)}
+                        className={cn(
+                          'group flex min-w-0 flex-col items-center gap-1 rounded-lg border p-1.5 transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          active
+                            ? 'border-accent-brand bg-accent-brand/10 ring-1 ring-accent-brand/40'
+                            : 'border-border/80 bg-secondary/20 hover:border-border hover:bg-secondary/50',
+                        )}
+                      >
+                        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[5px] shadow-xs">
+                          <TypographicCover
+                            id={item.id}
+                            title={item.title}
+                            author={item.author}
+                            type={item.type}
+                            fileFormat={item.file_format}
+                            coverPreset={thumbPreset}
+                            className="rounded-none"
+                          />
+                        </div>
+                        <span
+                          className={cn(
+                            'w-full truncate text-center text-[10.5px]',
+                            active
+                              ? 'font-medium text-foreground'
+                              : 'text-muted-foreground group-hover:text-foreground',
+                          )}
+                        >
+                          {featured.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Typography & layout controls */}
+              <div className="space-y-3 rounded-lg border border-border/80 bg-secondary/20 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    Tipografía y diseño
+                  </p>
+                  {!useAutoTemplate && hasTemplateCustomizations ? (
+                    <button
+                      type="button"
+                      onClick={handleResetTemplateCustomizations}
+                      className="inline-flex items-center gap-1 text-[10.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      <RotateCcw className="size-3" />
+                      Restablecer
+                    </button>
+                  ) : null}
+                </div>
+
+                {/* Title letter size */}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-medium text-foreground">
+                    Tamaño de letra del título
+                  </p>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {COVER_PRESET_SIZES.map((sizeSpec) => {
+                      const active =
+                        !useAutoTemplate && selectedSize === sizeSpec.id;
+                      return (
+                        <button
+                          key={sizeSpec.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setUseAutoTemplate(false);
+                            setSelectedSize(sizeSpec.id);
+                          }}
+                          className={cn(
+                            'flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            active
+                              ? 'border-accent-brand bg-accent-brand/12 font-semibold text-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <span>{sizeSpec.shortLabel}</span>
+                          <span className="hidden text-[10px] font-normal opacity-75 sm:inline">
+                            {sizeSpec.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Font family & Alignment */}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-foreground">
+                      Fuente
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {COVER_PRESET_FONTS.map((fontSpec) => {
+                        const active =
+                          !useAutoTemplate && selectedFont === fontSpec.id;
+                        return (
+                          <button
+                            key={fontSpec.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              setUseAutoTemplate(false);
+                              setSelectedFont(fontSpec.id);
+                            }}
+                            className={cn(
+                              'rounded-md border px-2 py-1 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                              fontSpec.id === 'serif' && 'font-serif',
+                              fontSpec.id === 'sans' && 'font-sans',
+                              fontSpec.id === 'mono' && 'font-mono',
+                              active
+                                ? 'border-accent-brand bg-accent-brand/12 font-medium text-foreground'
+                                : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {fontSpec.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-foreground">
+                      Alineación
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {COVER_PRESET_ALIGNS.map((alignSpec) => {
+                        const active =
+                          !useAutoTemplate && selectedAlign === alignSpec.id;
+                        const Icon =
+                          alignSpec.id === 'left'
+                            ? AlignLeft
+                            : alignSpec.id === 'center'
+                              ? AlignCenter
+                              : AlignRight;
+                        return (
+                          <button
+                            key={alignSpec.id}
+                            type="button"
+                            title={alignSpec.label}
+                            aria-label={`Alineación ${alignSpec.label}`}
+                            aria-pressed={active}
+                            onClick={() => {
+                              setUseAutoTemplate(false);
+                              setSelectedAlign(alignSpec.id);
+                            }}
+                            className={cn(
+                              'inline-flex items-center justify-center rounded-md border px-2 py-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                              active
+                                ? 'border-accent-brand bg-accent-brand/12 text-foreground'
+                                : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            <Icon className="size-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Background texture pattern */}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-medium text-foreground">
+                    Trama de fondo
+                  </p>
+                  <div className="grid grid-cols-5 gap-1">
+                    {COVER_PRESET_PATTERNS.map((patternSpec) => {
+                      const active =
+                        !useAutoTemplate && selectedPattern === patternSpec.id;
+                      return (
+                        <button
+                          key={patternSpec.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setUseAutoTemplate(false);
+                            setSelectedPattern(patternSpec.id);
+                          }}
+                          className={cn(
+                            'truncate rounded-md border px-1.5 py-1 text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            active
+                              ? 'border-accent-brand bg-accent-brand/12 font-medium text-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {patternSpec.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Visibility toggles */}
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={showAuthor}
+                    onClick={() => {
+                      setUseAutoTemplate(false);
+                      setShowAuthor((prev) => !prev);
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      !useAutoTemplate && showAuthor
+                        ? 'border-accent-brand/70 bg-accent-brand/10 text-foreground'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {showAuthor ? (
+                      <Eye className="size-3" />
+                    ) : (
+                      <EyeOff className="size-3" />
+                    )}
+                    Mostrar autor
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={showBadge}
+                    onClick={() => {
+                      setUseAutoTemplate(false);
+                      setShowBadge((prev) => !prev);
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      !useAutoTemplate && showBadge
+                        ? 'border-accent-brand/70 bg-accent-brand/10 text-foreground'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {showBadge ? (
+                      <Eye className="size-3" />
+                    ) : (
+                      <EyeOff className="size-3" />
+                    )}
+                    Mostrar etiqueta
+                  </button>
+                </div>
+              </div>
+
+              {/* Full list of 15 styles */}
               <div className="space-y-2">
                 <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                  Estilo editorial
+                  Todos los estilos
                 </p>
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
                   {COVER_PRESET_STYLES.map((styleSpec) => {
                     const active =
                       !useAutoTemplate && selectedStyle === styleSpec.id;
@@ -1006,12 +1434,10 @@ function CoverEditorBody({
                         key={styleSpec.id}
                         type="button"
                         title={styleSpec.description}
-                        onClick={() => {
-                          setUseAutoTemplate(false);
-                          setSelectedStyle(styleSpec.id);
-                        }}
+                        aria-pressed={active}
+                        onClick={() => handleSelectStyle(styleSpec.id)}
                         className={cn(
-                          'rounded-md border px-2.5 py-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          'truncate rounded-md border px-2 py-1.5 text-center text-[11.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
                           active
                             ? 'border-accent-brand bg-accent-brand/12 font-medium text-foreground'
                             : 'border-border bg-secondary/25 text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
@@ -1024,14 +1450,18 @@ function CoverEditorBody({
                 </div>
               </div>
 
-              <div className="space-y-2">
+              {/* Curated palettes + custom color pickers */}
+              <div className="space-y-2.5">
                 <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                   Paleta de color
                 </p>
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-5 gap-1.5">
                   {COVER_PRESET_PALETTES.map((paletteSpec) => {
                     const active =
-                      !useAutoTemplate && selectedPalette === paletteSpec.id;
+                      !useAutoTemplate &&
+                      selectedPalette === paletteSpec.id &&
+                      customBg === null &&
+                      customAccent === null;
                     return (
                       <button
                         key={paletteSpec.id}
@@ -1042,6 +1472,8 @@ function CoverEditorBody({
                         onClick={() => {
                           setUseAutoTemplate(false);
                           setSelectedPalette(paletteSpec.id);
+                          setCustomBg(null);
+                          setCustomAccent(null);
                         }}
                         className={cn(
                           'group flex min-w-0 flex-col items-center gap-1 rounded-md border p-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -1051,7 +1483,7 @@ function CoverEditorBody({
                         )}
                       >
                         <span
-                          className="relative flex h-6 w-full items-center justify-center overflow-hidden rounded-sm border border-black/15"
+                          className="relative flex h-5 w-full items-center justify-center overflow-hidden rounded-sm border border-black/15"
                           style={{ backgroundColor: paletteSpec.bg }}
                         >
                           <span
@@ -1065,6 +1497,56 @@ function CoverEditorBody({
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Custom background & accent hex color pickers */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-secondary/20 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
+                      <span>Fondo</span>
+                      <input
+                        type="color"
+                        aria-label="Color de fondo personalizado de plantilla"
+                        value={effectiveTemplatePalette.bg}
+                        onChange={(e) => {
+                          setUseAutoTemplate(false);
+                          setCustomBg(e.target.value.toLowerCase());
+                        }}
+                        className="h-6 w-7 cursor-pointer rounded border border-border bg-transparent p-0"
+                      />
+                      <span className="font-mono text-[10px] uppercase text-muted-foreground">
+                        {effectiveTemplatePalette.bg}
+                      </span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
+                      <span>Acento</span>
+                      <input
+                        type="color"
+                        aria-label="Color de acento personalizado de plantilla"
+                        value={effectiveTemplatePalette.accent}
+                        onChange={(e) => {
+                          setUseAutoTemplate(false);
+                          setCustomAccent(e.target.value.toLowerCase());
+                        }}
+                        className="h-6 w-7 cursor-pointer rounded border border-border bg-transparent p-0"
+                      />
+                      <span className="font-mono text-[10px] uppercase text-muted-foreground">
+                        {effectiveTemplatePalette.accent}
+                      </span>
+                    </label>
+                  </div>
+                  {customBg !== null || customAccent !== null ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomBg(null);
+                        setCustomAccent(null);
+                      }}
+                      className="text-[10.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      Usar paleta
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </div>
