@@ -759,7 +759,7 @@ mod tests {
                 + report.covers_bytes
                 + report.safety_backups_bytes
         );
-        assert_eq!(report.schema_version, 14);
+        assert_eq!(report.schema_version, 15);
         assert_eq!(report.journal_mode.to_ascii_lowercase(), "wal");
         assert!(report.quick_check_ok);
 

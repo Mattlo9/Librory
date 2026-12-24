@@ -66,4 +66,6 @@ export const SORT_OPTION_LABELS: Record<SortOption, string> = {
   created_desc: 'Más recientes primero',
   title_asc: 'Título (A–Z)',
   author_asc: 'Autor (A–Z)',
+  rating_desc: 'Mejor calificados',
+  year_desc: 'Año de publicación',
 };

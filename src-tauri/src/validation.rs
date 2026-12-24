@@ -662,6 +662,70 @@ pub fn normalize_article_source_url(raw: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// Validates an optional user rating in the inclusive range 1..=5.
+pub fn validate_item_rating(rating: i64) -> Result<i64, String> {
+    if (1..=5).contains(&rating) {
+        Ok(rating)
+    } else {
+        Err("La calificación debe ser un número entero entre 1 y 5.".to_string())
+    }
+}
+
+/// Validates an optional bibliographic publication year in the inclusive range 1..=2100.
+pub fn validate_publication_year(year: i64) -> Result<i64, String> {
+    if (1..=2100).contains(&year) {
+        Ok(year)
+    } else {
+        Err("El año de publicación debe estar entre 1 y 2100.".to_string())
+    }
+}
+
+/// Validates and normalizes an optional reading timestamp (`started_at` / `finished_at`).
+/// Accepts a `YYYY-MM-DD` local date key (normalized to `YYYY-MM-DDT12:00:00.000Z`)
+/// or an ISO timestamp beginning with a valid `YYYY-MM-DD` followed by `T` or space.
+pub fn normalize_optional_item_timestamp(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > 64 || trimmed.chars().any(|ch| ch.is_control()) {
+        return Err("La fecha proporcionada no es válida.".to_string());
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes[0..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return Err("Formato de fecha inválido (esperado YYYY-MM-DD o ISO-8601).".to_string());
+    }
+    let year: i64 = trimmed[0..4]
+        .parse()
+        .map_err(|_| "Año de fecha inválido.".to_string())?;
+    let month: i64 = trimmed[5..7]
+        .parse()
+        .map_err(|_| "Mes de fecha inválido.".to_string())?;
+    let day: i64 = trimmed[8..10]
+        .parse()
+        .map_err(|_| "Día de fecha inválido.".to_string())?;
+    if !(1900..=2200).contains(&year) || !(1..=12).contains(&month) {
+        return Err("Fecha fuera de rango válido.".to_string());
+    }
+    let max_day = crate::time::days_in_month(year, month);
+    if !(1..=max_day).contains(&day) {
+        return Err("Día inválido para el mes especificado.".to_string());
+    }
+    if bytes.len() == 10 {
+        return Ok(Some(format!("{trimmed}T12:00:00.000Z")));
+    }
+    if bytes[10] != b'T' && bytes[10] != b' ' {
+        return Err("Formato de fecha inválido (esperado YYYY-MM-DD o ISO-8601).".to_string());
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -21,6 +21,8 @@ const ADD_COVER_PRESET_SQL: &str = include_str!("../../migrations/011_add_cover_
 const ADD_BOOKMARKS_SQL: &str = include_str!("../../migrations/012_add_bookmarks.sql");
 const EXPAND_COVER_PRESET_SQL: &str = include_str!("../../migrations/013_expand_cover_preset.sql");
 const ADD_SOURCE_URL_SQL: &str = include_str!("../../migrations/014_add_source_url.sql");
+const ADD_RATING_YEAR_STARTED_AT_SQL: &str =
+    include_str!("../../migrations/015_add_rating_year_started_at.sql");
 
 pub const WRITER_STMT_CACHE_CAPACITY: usize = 96;
 pub const READER_STMT_CACHE_CAPACITY: usize = 64;
@@ -102,6 +104,11 @@ pub fn migration_specs() -> Vec<MigrationSpec> {
             version: 14,
             description: "add_item_source_url",
             sql: ADD_SOURCE_URL_SQL,
+        },
+        MigrationSpec {
+            version: 15,
+            description: "add_item_rating_year_started_at",
+            sql: ADD_RATING_YEAR_STARTED_AT_SQL,
         },
     ]
 }

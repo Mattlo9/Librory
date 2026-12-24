@@ -1,4 +1,12 @@
-import { FolderPlus, Globe, Library, Sparkles, Terminal, Upload } from 'lucide-react';
+import {
+  Check,
+  FolderPlus,
+  Globe,
+  Library,
+  Sparkles,
+  Terminal,
+  Upload,
+} from 'lucide-react';
 import {
   lazy,
   Suspense,
@@ -50,6 +58,11 @@ import {
 } from '@/features/library/lib/libraryGrouping';
 import { Sidebar } from '@/features/shelves/components/Sidebar';
 import { useShelves, useTags } from '@/features/shelves/hooks/useShelvesAndTags';
+import {
+  CITATION_FORMAT_LABELS,
+  copyTextToClipboard,
+  formatCitation,
+} from '@/lib/citations';
 import {
   getNavigationSectionKey,
   useNavigationStore,
@@ -230,6 +243,27 @@ function AppShellInner() {
   });
   const [itemPendingDelete, setItemPendingDelete] =
     useState<LibraryItemWithRelations | null>(null);
+  const [citationToast, setCitationToast] = useState<string | null>(null);
+  const citationToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (citationToastTimerRef.current !== null) {
+        window.clearTimeout(citationToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showCitationToast = useCallback((message: string) => {
+    setCitationToast(message);
+    if (citationToastTimerRef.current !== null) {
+      window.clearTimeout(citationToastTimerRef.current);
+    }
+    citationToastTimerRef.current = window.setTimeout(() => {
+      setCitationToast(null);
+      citationToastTimerRef.current = null;
+    }, 2200);
+  }, []);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -343,6 +377,19 @@ function AppShellInner() {
       onChangeStatus: (item, status) => {
         updateItemMutate({ id: item.id, patch: { status } });
       },
+      onChangeRating: (item, rating) => {
+        updateItemMutate({ id: item.id, patch: { rating } });
+      },
+      onCopyCitation: (item, format) => {
+        const text = formatCitation(item, format);
+        void copyTextToClipboard(text).then((ok) => {
+          showCitationToast(
+            ok
+              ? `Cita ${CITATION_FORMAT_LABELS[format]} copiada al portapapeles`
+              : 'No se pudo copiar la cita al portapapeles',
+          );
+        });
+      },
       onToggleFavorite: (item) => {
         toggleItemFavoriteMutate({
           id: item.id,
@@ -366,6 +413,7 @@ function AppShellInner() {
       openReaderInSplit,
       selectItemRange,
       setSelectedItemId,
+      showCitationToast,
       toggleItemFavoriteMutate,
       toggleItemSelection,
       updateItemMutate,
@@ -706,6 +754,17 @@ function AppShellInner() {
         onCreateShelf={() => handleCreateShelf(null)}
         onCreateTag={handleCreateTag}
       />
+
+      {citationToast ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-lg border border-border bg-popover px-3.5 py-2 text-xs font-medium text-popover-foreground shadow-lg"
+        >
+          <Check className="size-3.5 text-emerald-500" />
+          <span>{citationToast}</span>
+        </div>
+      ) : null}
     </>
   );
 }

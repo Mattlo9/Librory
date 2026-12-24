@@ -10,8 +10,9 @@ use crate::db::repos::{
 use crate::error::AppError;
 use crate::time;
 use crate::validation::{
-    clamp_limit, normalize_article_source_url, sanitize_fts_query, validate_cover_preset,
-    validate_cover_relative_path, validate_iso_date_key, validate_item_file_path, validate_item_id,
+    clamp_limit, normalize_article_source_url, normalize_optional_item_timestamp,
+    sanitize_fts_query, validate_cover_preset, validate_cover_relative_path, validate_iso_date_key,
+    validate_item_file_path, validate_item_id, validate_item_rating, validate_publication_year,
 };
 use rusqlite::{
     params, params_from_iter, types::Value, Connection, OptionalExtension, Transaction,
@@ -26,6 +27,12 @@ fn resolve_order_clause(sort_by: Option<&str>, recent_only: bool) -> &'static st
         Some("title_asc") => "ORDER BY i.title COLLATE NOCASE ASC",
         Some("author_asc") => {
             "ORDER BY CASE WHEN i.author = '' THEN 1 ELSE 0 END, i.author COLLATE NOCASE ASC, i.title COLLATE NOCASE ASC"
+        }
+        Some("rating_desc") => {
+            "ORDER BY CASE WHEN i.rating IS NULL THEN 1 ELSE 0 END, i.rating DESC, i.updated_at DESC"
+        }
+        Some("year_desc") => {
+            "ORDER BY CASE WHEN i.publication_year IS NULL THEN 1 ELSE 0 END, i.publication_year DESC, i.title COLLATE NOCASE ASC"
         }
         _ => "ORDER BY i.created_at DESC",
     }
@@ -311,6 +318,9 @@ pub struct PreparedCreateItem {
     pub is_favorite: i64,
     pub notes: String,
     pub source_url: Option<String>,
+    pub rating: Option<i64>,
+    pub publication_year: Option<i64>,
+    pub started_at: Option<String>,
     pub finished_at: Option<String>,
     pub now: String,
 }
@@ -352,12 +362,37 @@ pub fn prepare_create_item(input: CreateItemInput) -> Result<PreparedCreateItem,
         }
         None => None,
     };
-    let now = time::utc_now_iso();
-    let finished_at = if status == "finished" {
-        Some(now.clone())
-    } else {
-        None
+    let rating = match input.rating {
+        Some(r) => Some(validate_item_rating(r).map_err(AppError::validation)?),
+        None => None,
     };
+    let publication_year = match input.publication_year {
+        Some(y) => Some(validate_publication_year(y).map_err(AppError::validation)?),
+        None => None,
+    };
+    let now = time::utc_now_iso();
+    let explicit_started_at = match input.started_at {
+        Some(raw) => normalize_optional_item_timestamp(&raw).map_err(AppError::validation)?,
+        None => None,
+    };
+    let started_at = explicit_started_at.or_else(|| {
+        if status == "reading" {
+            Some(now.clone())
+        } else {
+            None
+        }
+    });
+    let explicit_finished_at = match input.finished_at {
+        Some(raw) => normalize_optional_item_timestamp(&raw).map_err(AppError::validation)?,
+        None => None,
+    };
+    let finished_at = explicit_finished_at.or_else(|| {
+        if status == "finished" {
+            Some(now.clone())
+        } else {
+            None
+        }
+    });
 
     Ok(PreparedCreateItem {
         id,
@@ -380,6 +415,9 @@ pub fn prepare_create_item(input: CreateItemInput) -> Result<PreparedCreateItem,
         },
         notes: clean_bounded_text(input.notes.as_deref().unwrap_or(""), MAX_TEXT_FIELD_LEN),
         source_url,
+        rating,
+        publication_year,
+        started_at,
         finished_at,
         now,
     })
@@ -393,8 +431,9 @@ pub fn create_item(
         "INSERT INTO items (
             id, title, author, type, status, file_path, cover_path, cover_preset,
             file_format, file_hash, file_size, page_count, current_page,
-            is_favorite, notes, source_url, finished_at, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18)
+            is_favorite, notes, source_url, rating, publication_year, started_at,
+            finished_at, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?21)
          RETURNING {ITEMS_COLUMNS}"
     );
     let mut stmt = conn
@@ -418,6 +457,9 @@ pub fn create_item(
             prepared.is_favorite,
             prepared.notes,
             prepared.source_url,
+            prepared.rating,
+            prepared.publication_year,
+            prepared.started_at,
             prepared.finished_at,
             prepared.now,
         ],
@@ -434,6 +476,9 @@ pub fn update_item(
     let mut assignments: Vec<String> = Vec::new();
     let mut values: Vec<Value> = Vec::new();
     let now = time::utc_now_iso();
+    let has_explicit_started_at = patch.started_at.is_some();
+    let has_explicit_finished_at = patch.finished_at.is_some();
+    let mut assigned_started_at = false;
 
     if let Some(title) = patch.title {
         let cleaned = clean_bounded_text(title.trim(), MAX_TITLE_LEN);
@@ -459,14 +504,24 @@ pub fn update_item(
         validate_item_status(&status)?;
         values.push(Value::Text(status.clone()));
         assignments.push(format!("status = ?{}", values.len()));
-        if status == "finished" {
+        if !has_explicit_finished_at {
+            if status == "finished" {
+                values.push(Value::Text(now.clone()));
+                assignments.push(format!(
+                    "finished_at = COALESCE(finished_at, ?{})",
+                    values.len()
+                ));
+            } else {
+                assignments.push("finished_at = NULL".to_string());
+            }
+        }
+        if !has_explicit_started_at && status == "reading" {
             values.push(Value::Text(now.clone()));
             assignments.push(format!(
-                "finished_at = COALESCE(finished_at, ?{})",
+                "started_at = COALESCE(started_at, ?{})",
                 values.len()
             ));
-        } else {
-            assignments.push("finished_at = NULL".to_string());
+            assigned_started_at = true;
         }
     }
     if let Some(cover_opt) = patch.cover_path {
@@ -518,10 +573,22 @@ pub fn update_item(
     }
     if let Some(last_opened_opt) = patch.last_opened_at {
         match last_opened_opt {
-            Some(ts) => values.push(Value::Text(clean_bounded_text(&ts, 64))),
-            None => values.push(Value::Null),
+            Some(ts) => {
+                let cleaned_ts = clean_bounded_text(&ts, 64);
+                values.push(Value::Text(cleaned_ts.clone()));
+                let idx = values.len();
+                assignments.push(format!("last_opened_at = ?{idx}"));
+                if !has_explicit_started_at && !assigned_started_at && !cleaned_ts.trim().is_empty()
+                {
+                    assignments.push(format!("started_at = COALESCE(started_at, ?{idx})"));
+                    assigned_started_at = true;
+                }
+            }
+            None => {
+                values.push(Value::Null);
+                assignments.push(format!("last_opened_at = ?{}", values.len()));
+            }
         }
-        assignments.push(format!("last_opened_at = ?{}", values.len()));
     }
     if let Some(source_url_opt) = patch.source_url {
         match source_url_opt {
@@ -539,6 +606,51 @@ pub fn update_item(
         }
         assignments.push(format!("source_url = ?{}", values.len()));
     }
+    if let Some(rating_opt) = patch.rating {
+        match rating_opt {
+            Some(r) => {
+                let validated = validate_item_rating(r).map_err(AppError::validation)?;
+                values.push(Value::Integer(validated));
+            }
+            None => values.push(Value::Null),
+        }
+        assignments.push(format!("rating = ?{}", values.len()));
+    }
+    if let Some(year_opt) = patch.publication_year {
+        match year_opt {
+            Some(y) => {
+                let validated = validate_publication_year(y).map_err(AppError::validation)?;
+                values.push(Value::Integer(validated));
+            }
+            None => values.push(Value::Null),
+        }
+        assignments.push(format!("publication_year = ?{}", values.len()));
+    }
+    if let Some(started_opt) = patch.started_at {
+        match started_opt {
+            Some(raw) => {
+                match normalize_optional_item_timestamp(&raw).map_err(AppError::validation)? {
+                    Some(ts) => values.push(Value::Text(ts)),
+                    None => values.push(Value::Null),
+                }
+            }
+            None => values.push(Value::Null),
+        }
+        assignments.push(format!("started_at = ?{}", values.len()));
+    }
+    if let Some(finished_opt) = patch.finished_at {
+        match finished_opt {
+            Some(raw) => {
+                match normalize_optional_item_timestamp(&raw).map_err(AppError::validation)? {
+                    Some(ts) => values.push(Value::Text(ts)),
+                    None => values.push(Value::Null),
+                }
+            }
+            None => values.push(Value::Null),
+        }
+        assignments.push(format!("finished_at = ?{}", values.len()));
+    }
+    let _ = assigned_started_at;
 
     if assignments.is_empty() {
         return query_item_by_id_internal(conn, id);
@@ -581,6 +693,16 @@ pub fn bulk_update_items_status(
             .prepare_cached(
                 "UPDATE items
                  SET status = ?1, finished_at = COALESCE(finished_at, ?2), updated_at = ?2
+                 WHERE id IN (SELECT value FROM json_each(?3))",
+            )
+            .map_err(|err| AppError::from_sqlite("Error preparando actualización en lote", err))?;
+        stmt.execute(params![status, now, ids_json])
+            .map_err(|err| AppError::from_sqlite("Error actualizando estados en lote", err))?;
+    } else if status == "reading" {
+        let mut stmt = tx
+            .prepare_cached(
+                "UPDATE items
+                 SET status = ?1, finished_at = NULL, started_at = COALESCE(started_at, ?2), updated_at = ?2
                  WHERE id IN (SELECT value FROM json_each(?3))",
             )
             .map_err(|err| AppError::from_sqlite("Error preparando actualización en lote", err))?;
@@ -651,10 +773,10 @@ pub fn save_reading_progress(
         _ => None,
     };
 
-    let existing: Option<(i64, String, Option<String>)> = {
+    let existing: Option<(i64, String, Option<String>, Option<String>)> = {
         let mut stmt = tx
             .prepare_cached(
-                "SELECT page_count, status, finished_at FROM items WHERE id = ?1 LIMIT 1",
+                "SELECT page_count, status, finished_at, started_at FROM items WHERE id = ?1 LIMIT 1",
             )
             .map_err(|err| AppError::from_sqlite("Error consultando progreso actual", err))?;
         stmt.query_row(params![&input.item_id], |r| {
@@ -662,13 +784,16 @@ pub fn save_reading_progress(
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
             ))
         })
         .optional()
         .map_err(|err| AppError::from_sqlite("Error leyendo progreso actual", err))?
     };
 
-    let Some((existing_page_count, existing_status, existing_finished_at)) = existing else {
+    let Some((existing_page_count, existing_status, existing_finished_at, existing_started_at)) =
+        existing
+    else {
         return Ok(None);
     };
 
@@ -688,6 +813,7 @@ pub fn save_reading_progress(
     };
 
     let now = time::utc_now_iso();
+    let next_started_at = existing_started_at.or_else(|| Some(now.clone()));
     let next_finished_at = if next_status == "finished" {
         existing_finished_at.or_else(|| Some(now.clone()))
     } else {
@@ -699,10 +825,11 @@ pub fn save_reading_progress(
          SET current_page = ?1,
              page_count = ?2,
              status = ?3,
-             finished_at = ?4,
-             last_opened_at = ?5,
-             updated_at = ?5
-         WHERE id = ?6
+             started_at = ?4,
+             finished_at = ?5,
+             last_opened_at = ?6,
+             updated_at = ?6
+         WHERE id = ?7
          RETURNING {ITEMS_COLUMNS}"
     );
     let mut stmt = tx
@@ -713,6 +840,7 @@ pub fn save_reading_progress(
             clamped_page,
             resolved_page_count,
             next_status,
+            next_started_at,
             next_finished_at,
             now,
             input.item_id
@@ -747,7 +875,7 @@ pub fn search_items_fts(
     let rows = stmt
         .query_map(params![match_expr, safe_limit], |r| {
             let item = map_library_item(r)?;
-            let rank: f64 = r.get(20)?;
+            let rank: f64 = r.get(23)?;
             Ok(FtsSearchResult { item, rank })
         })
         .map_err(|err| AppError::from_sqlite("Error ejecutando búsqueda FTS5", err))?;
@@ -985,6 +1113,10 @@ mod tests {
                     is_favorite: Some(0),
                     notes: None,
                     source_url: None,
+                    rating: None,
+                    publication_year: None,
+                    started_at: None,
+                    finished_at: None,
                 })?;
                 create_item(conn, prepared)
             })
@@ -1062,6 +1194,10 @@ mod tests {
             is_favorite: Some(0),
             notes: None,
             source_url: None,
+            rating: None,
+            publication_year: None,
+            started_at: None,
+            finished_at: None,
         });
         assert!(bad_create.is_err());
 
@@ -1084,6 +1220,10 @@ mod tests {
                     is_favorite: Some(0),
                     notes: None,
                     source_url: None,
+                    rating: None,
+                    publication_year: None,
+                    started_at: None,
+                    finished_at: None,
                 })?;
                 create_item(conn, prepared)
             })
@@ -1163,6 +1303,10 @@ mod tests {
             is_favorite: Some(0),
             notes: None,
             source_url: Some("javascript:alert(1)".to_string()),
+            rating: None,
+            publication_year: None,
+            started_at: None,
+            finished_at: None,
         });
         assert!(bad_create.is_err());
 
@@ -1187,6 +1331,10 @@ mod tests {
                     source_url: Some(
                         "https://example.org/essays/offline/?utm_source=hn#intro".to_string(),
                     ),
+                    rating: None,
+                    publication_year: None,
+                    started_at: None,
+                    finished_at: None,
                 })?;
                 create_item(conn, prepared)
             })
@@ -1233,5 +1381,324 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(cleared.source_url.is_none());
+    }
+
+    #[test]
+    fn rating_year_reading_dates_lifecycle_and_sorting() {
+        let pool = DbPool::open_in_memory().unwrap();
+
+        // Validation rejects out-of-range rating and publication_year on create
+        assert!(prepare_create_item(CreateItemInput {
+            id: Some("bad-rating".to_string()),
+            title: "Bad Rating".to_string(),
+            author: None,
+            item_type: Some("book".to_string()),
+            status: Some("inbox".to_string()),
+            file_path: "books/bad-rating.pdf".to_string(),
+            cover_path: None,
+            cover_preset: None,
+            file_format: "pdf".to_string(),
+            file_hash: None,
+            file_size: Some(100),
+            page_count: Some(10),
+            current_page: Some(0),
+            is_favorite: Some(0),
+            notes: None,
+            source_url: None,
+            rating: Some(6),
+            publication_year: None,
+            started_at: None,
+            finished_at: None,
+        })
+        .is_err());
+
+        assert!(prepare_create_item(CreateItemInput {
+            id: Some("bad-year".to_string()),
+            title: "Bad Year".to_string(),
+            author: None,
+            item_type: Some("book".to_string()),
+            status: Some("inbox".to_string()),
+            file_path: "books/bad-year.pdf".to_string(),
+            cover_path: None,
+            cover_preset: None,
+            file_format: "pdf".to_string(),
+            file_hash: None,
+            file_size: Some(100),
+            page_count: Some(10),
+            current_page: Some(0),
+            is_favorite: Some(0),
+            notes: None,
+            source_url: None,
+            rating: None,
+            publication_year: Some(2200),
+            started_at: None,
+            finished_at: None,
+        })
+        .is_err());
+
+        // Create three items with distinct ratings/years (including NULLs)
+        pool.with_write(|conn| {
+            let i1 = prepare_create_item(CreateItemInput {
+                id: Some("m-1".to_string()),
+                title: "Sistemas".to_string(),
+                author: Some("Donella Meadows".to_string()),
+                item_type: Some("book".to_string()),
+                status: Some("to_read".to_string()),
+                file_path: "books/m-1.epub".to_string(),
+                cover_path: None,
+                cover_preset: None,
+                file_format: "epub".to_string(),
+                file_hash: None,
+                file_size: Some(100),
+                page_count: Some(240),
+                current_page: Some(0),
+                is_favorite: Some(0),
+                notes: None,
+                source_url: None,
+                rating: Some(5),
+                publication_year: Some(2008),
+                started_at: None,
+                finished_at: None,
+            })?;
+            create_item(conn, i1)?;
+
+            let i2 = prepare_create_item(CreateItemInput {
+                id: Some("m-2".to_string()),
+                title: "Diseño".to_string(),
+                author: Some("Autora".to_string()),
+                item_type: Some("paper".to_string()),
+                status: Some("inbox".to_string()),
+                file_path: "books/m-2.pdf".to_string(),
+                cover_path: None,
+                cover_preset: None,
+                file_format: "pdf".to_string(),
+                file_hash: None,
+                file_size: Some(100),
+                page_count: Some(20),
+                current_page: Some(0),
+                is_favorite: Some(0),
+                notes: None,
+                source_url: None,
+                rating: Some(3),
+                publication_year: Some(2024),
+                started_at: None,
+                finished_at: None,
+            })?;
+            create_item(conn, i2)?;
+
+            let i3 = prepare_create_item(CreateItemInput {
+                id: Some("m-3".to_string()),
+                title: "Sin datos".to_string(),
+                author: None,
+                item_type: Some("unsorted".to_string()),
+                status: Some("inbox".to_string()),
+                file_path: "books/m-3.pdf".to_string(),
+                cover_path: None,
+                cover_preset: None,
+                file_format: "pdf".to_string(),
+                file_hash: None,
+                file_size: Some(100),
+                page_count: Some(10),
+                current_page: Some(0),
+                is_favorite: Some(0),
+                notes: None,
+                source_url: None,
+                rating: None,
+                publication_year: None,
+                started_at: None,
+                finished_at: None,
+            })?;
+            create_item(conn, i3)?;
+            Ok(())
+        })
+        .unwrap();
+
+        // Transitioning m-1 to 'reading' auto-fills started_at
+        let reading = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "m-1",
+                    UpdateItemInput {
+                        status: Some("reading".to_string()),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let auto_started_at = reading
+            .started_at
+            .clone()
+            .expect("started_at auto-filled on reading");
+
+        // Transitioning m-1 to 'finished' preserves started_at and sets finished_at
+        let finished = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "m-1",
+                    UpdateItemInput {
+                        status: Some("finished".to_string()),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(finished.started_at.as_ref(), Some(&auto_started_at));
+        assert!(finished.finished_at.is_some());
+
+        // External open (last_opened_at) auto-fills started_at on m-2 when empty
+        let opened = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "m-2",
+                    UpdateItemInput {
+                        last_opened_at: Some(Some("2026-12-20T09:00:00.000Z".to_string())),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            opened.started_at.as_deref(),
+            Some("2026-12-20T09:00:00.000Z")
+        );
+
+        // save_reading_progress auto-fills started_at on m-3 when empty
+        let progressed = pool
+            .with_write_tx(|tx| {
+                save_reading_progress(
+                    tx,
+                    SaveReadingProgressInput {
+                        item_id: "m-3".to_string(),
+                        current_page: 2.0,
+                        page_count: None,
+                        mark_finished: None,
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(progressed.started_at.is_some());
+
+        // Manual override with YYYY-MM-DD and clearing rating/year/dates works
+        let manual = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "m-1",
+                    UpdateItemInput {
+                        started_at: Some(Some("2025-01-15".to_string())),
+                        finished_at: Some(Some("2025-02-01".to_string())),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            manual.started_at.as_deref(),
+            Some("2025-01-15T12:00:00.000Z")
+        );
+        assert_eq!(
+            manual.finished_at.as_deref(),
+            Some("2025-02-01T12:00:00.000Z")
+        );
+
+        let cleared_dates = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "m-1",
+                    UpdateItemInput {
+                        started_at: Some(None),
+                        finished_at: Some(None),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(cleared_dates.started_at.is_none());
+        assert!(cleared_dates.finished_at.is_none());
+
+        // Reject invalid rating/year on update
+        assert!(pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "m-1",
+                    UpdateItemInput {
+                        rating: Some(Some(0)),
+                        ..Default::default()
+                    },
+                )
+            })
+            .is_err());
+        assert!(pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "m-1",
+                    UpdateItemInput {
+                        publication_year: Some(Some(0)),
+                        ..Default::default()
+                    },
+                )
+            })
+            .is_err());
+
+        // Sorting rating_desc and year_desc puts NULLs LAST
+        let by_rating = pool
+            .with_read(|conn| {
+                let parts = build_filter_sql(&ItemFilter::default())?;
+                query_list_items_with_parts(conn, parts, Some("rating_desc"), false, None)
+            })
+            .unwrap();
+        assert_eq!(
+            by_rating.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            vec!["m-1", "m-2", "m-3"]
+        );
+
+        let by_year = pool
+            .with_read(|conn| {
+                let parts = build_filter_sql(&ItemFilter::default())?;
+                query_list_items_with_parts(conn, parts, Some("year_desc"), false, None)
+            })
+            .unwrap();
+        assert_eq!(
+            by_year.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            vec!["m-2", "m-1", "m-3"]
+        );
+
+        // Clearing rating and publication_year sets them to NULL
+        let cleared_meta = pool
+            .with_write(|conn| {
+                update_item(
+                    conn,
+                    "m-2",
+                    UpdateItemInput {
+                        rating: Some(None),
+                        publication_year: Some(None),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(cleared_meta.rating.is_none());
+        assert!(cleared_meta.publication_year.is_none());
+
+        // FTS5 rank column offset (23) works cleanly with the new columns
+        let fts_hits = pool
+            .with_read(|conn| search_items_fts(conn, "Sistemas", Some(5)))
+            .unwrap();
+        assert_eq!(fts_hits.len(), 1);
+        assert_eq!(fts_hits[0].item.rating, Some(5));
+        assert_eq!(fts_hits[0].item.publication_year, Some(2008));
     }
 }

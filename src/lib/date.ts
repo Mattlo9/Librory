@@ -41,3 +41,73 @@ export function parseLocalDateKey(key: string): Date | null {
   }
   return date;
 }
+
+const YEAR_TOKEN_RE = /(?:^|\D)(\d{4})(?:\D|$)/;
+
+/**
+ * Extracts a standalone 4-digit publication year (1000–2100) from a date string.
+ */
+export function extractYearFromDateString(
+  raw: string | null | undefined,
+): number | null {
+  if (!raw) return null;
+  const match = YEAR_TOKEN_RE.exec(raw.trim());
+  if (!match) return null;
+  const year = Number.parseInt(match[1] ?? '', 10);
+  if (!Number.isFinite(year) || year < 1000 || year > 2100) {
+    return null;
+  }
+  return year;
+}
+
+/**
+ * Converts an ISO timestamp or YYYY-MM-DD key to a local calendar YYYY-MM-DD key.
+ * Returns empty string when missing or invalid.
+ */
+export function isoTimestampToLocalDateKey(
+  iso: string | null | undefined,
+): string {
+  if (!iso) return '';
+  const trimmed = iso.trim();
+  if (!trimmed) return '';
+  if (ISO_DATE_KEY_RE.test(trimmed)) {
+    return parseLocalDateKey(trimmed) ? trimmed : '';
+  }
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) {
+    const prefix = trimmed.slice(0, 10);
+    return parseLocalDateKey(prefix) ? prefix : '';
+  }
+  return formatLocalDateKey(date);
+}
+
+/**
+ * Converts a validated local YYYY-MM-DD date key to an ISO timestamp at local noon
+ * so round-trips and SQLite `localtime` queries stay on the exact same calendar day.
+ */
+export function localDateKeyToIsoNoon(dateKey: string): string | null {
+  const trimmed = dateKey.trim();
+  if (!trimmed) return null;
+  const parsed = parseLocalDateKey(trimmed);
+  if (!parsed) return null;
+  return parsed.toISOString();
+}
+
+const HUMAN_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('es', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+/**
+ * Formats an ISO timestamp for read-only display in Spanish.
+ */
+export function formatHumanDateTime(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const trimmed = iso.trim();
+  if (!trimmed) return '';
+  const date = ISO_DATE_KEY_RE.test(trimmed)
+    ? parseLocalDateKey(trimmed)
+    : new Date(trimmed);
+  if (!date || Number.isNaN(date.getTime())) return '';
+  return HUMAN_DATE_TIME_FORMATTER.format(date);
+}

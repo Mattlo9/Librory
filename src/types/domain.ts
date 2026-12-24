@@ -105,7 +105,15 @@ export type NavigationSection =
 
 export type ViewMode = 'grid' | 'list';
 
-export type SortOption = 'created_desc' | 'title_asc' | 'author_asc';
+export type SortOption =
+  | 'created_desc'
+  | 'title_asc'
+  | 'author_asc'
+  | 'rating_desc'
+  | 'year_desc';
+
+export const CITATION_FORMATS = ['apa', 'mla', 'bibtex'] as const;
+export type CitationFormat = (typeof CITATION_FORMATS)[number];
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 
@@ -128,6 +136,9 @@ export interface LibraryItem {
   is_favorite: number;
   notes: string;
   source_url: string | null;
+  rating: number | null;
+  publication_year: number | null;
+  started_at: string | null;
   finished_at: string | null;
   last_opened_at: string | null;
   created_at: string;
@@ -151,6 +162,10 @@ export interface CreateItemInput {
   is_favorite?: number;
   notes?: string;
   source_url?: string | null;
+  rating?: number | null;
+  publication_year?: number | null;
+  started_at?: string | null;
+  finished_at?: string | null;
 }
 
 export interface UpdateItemInput {
@@ -165,6 +180,10 @@ export interface UpdateItemInput {
   is_favorite?: number;
   notes?: string;
   source_url?: string | null;
+  rating?: number | null;
+  publication_year?: number | null;
+  started_at?: string | null;
+  finished_at?: string | null;
   last_opened_at?: string | null;
 }
 
@@ -362,6 +381,7 @@ export interface ImportBatchSummary {
 export interface ExtractedDocumentMeta {
   title: string | null;
   author: string | null;
+  publicationYear?: number | null;
   pageCount: number;
   coverWebpBytes: Uint8Array | null;
 }
@@ -815,6 +835,7 @@ export interface StorageUsageReport {
 export interface EpubMetadataReport {
   title: string | null;
   author: string | null;
+  publicationYear: number | null;
   pageCount: number;
   hasCover: boolean;
   coverMimeType: string | null;

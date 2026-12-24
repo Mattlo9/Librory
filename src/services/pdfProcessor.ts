@@ -284,6 +284,7 @@ export async function extractPdfMetadataAndCover(
     return {
       title,
       author,
+      publicationYear: null,
       pageCount: pageList.pageCount,
       coverWebpBytes,
     };

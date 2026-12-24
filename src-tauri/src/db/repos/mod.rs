@@ -30,11 +30,12 @@ pub const NOTE_SNIPPET_SOURCE_CHARS: usize = 400;
 
 pub const ITEMS_COLUMNS: &str = "id, title, author, type, status, file_path, cover_path, \
     cover_preset, file_format, file_hash, file_size, page_count, current_page, is_favorite, notes, \
-    finished_at, last_opened_at, created_at, updated_at, source_url";
+    finished_at, last_opened_at, created_at, updated_at, source_url, rating, publication_year, started_at";
 
 pub const ITEMS_COLUMNS_ALIASED: &str = "i.id, i.title, i.author, i.type, i.status, i.file_path, \
     i.cover_path, i.cover_preset, i.file_format, i.file_hash, i.file_size, i.page_count, i.current_page, \
-    i.is_favorite, i.notes, i.finished_at, i.last_opened_at, i.created_at, i.updated_at, i.source_url";
+    i.is_favorite, i.notes, i.finished_at, i.last_opened_at, i.created_at, i.updated_at, i.source_url, \
+    i.rating, i.publication_year, i.started_at";
 
 pub const SHELF_COLUMNS: &str = "id, name, parent_id, category, sort_order, created_at, updated_at";
 
@@ -288,6 +289,9 @@ pub fn map_library_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem
         created_at: row.get(17)?,
         updated_at: row.get(18)?,
         source_url: row.get(19)?,
+        rating: row.get(20)?,
+        publication_year: row.get(21)?,
+        started_at: row.get(22)?,
     })
 }
 

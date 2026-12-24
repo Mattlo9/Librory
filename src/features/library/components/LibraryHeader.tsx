@@ -56,7 +56,13 @@ interface LibraryHeaderProps {
   onPreloadCommandPalette?: () => void;
 }
 
-const SORT_OPTIONS: SortOption[] = ['created_desc', 'title_asc', 'author_asc'];
+const SORT_OPTIONS: SortOption[] = [
+  'created_desc',
+  'title_asc',
+  'author_asc',
+  'rating_desc',
+  'year_desc',
+];
 
 function clearLiveCoverVars(): void {
   if (typeof document === 'undefined') return;

@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react';
+import { Trash2, X } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -8,6 +8,11 @@ import {
   useDeleteItem,
   useUpdateItem,
 } from '@/features/library/hooks/useLibraryMutations';
+import {
+  formatHumanDateTime,
+  isoTimestampToLocalDateKey,
+  localDateKeyToIsoNoon,
+} from '@/lib/date';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_SINGULAR } from '@/lib/text';
 import {
   ITEM_STATUSES,
@@ -31,10 +36,18 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
   const updateItem = useUpdateItem();
   const deleteItem = useDeleteItem();
 
+  const initialYearText =
+    item.publication_year !== null ? String(item.publication_year) : '';
+  const initialStartedKey = isoTimestampToLocalDateKey(item.started_at);
+  const initialFinishedKey = isoTimestampToLocalDateKey(item.finished_at);
+
   const [title, setTitle] = useState(item.title);
   const [author, setAuthor] = useState(item.author);
+  const [publicationYear, setPublicationYear] = useState(initialYearText);
   const [type, setType] = useState<ItemType>(item.type);
   const [status, setStatus] = useState<ItemStatus>(item.status);
+  const [startedDate, setStartedDate] = useState(initialStartedKey);
+  const [finishedDate, setFinishedDate] = useState(initialFinishedKey);
   const [notes, setNotes] = useState(item.notes);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -45,8 +58,11 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
     id: item.id,
     title: item.title,
     author: item.author,
+    publicationYear: initialYearText,
     type: item.type,
     status: item.status,
+    startedDate: initialStartedKey,
+    finishedDate: initialFinishedKey,
     notes: item.notes,
   });
 
@@ -69,19 +85,30 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
 
   // Reconcile incoming external updates only for fields the user has not dirtied locally.
   useEffect(() => {
+    const nextYearText =
+      item.publication_year !== null ? String(item.publication_year) : '';
+    const nextStartedKey = isoTimestampToLocalDateKey(item.started_at);
+    const nextFinishedKey = isoTimestampToLocalDateKey(item.finished_at);
     const prev = lastSyncedRef.current;
+
     if (prev.id !== item.id) {
       setTitle(item.title);
       setAuthor(item.author);
+      setPublicationYear(nextYearText);
       setType(item.type);
       setStatus(item.status);
+      setStartedDate(nextStartedKey);
+      setFinishedDate(nextFinishedKey);
       setNotes(item.notes);
       lastSyncedRef.current = {
         id: item.id,
         title: item.title,
         author: item.author,
+        publicationYear: nextYearText,
         type: item.type,
         status: item.status,
+        startedDate: nextStartedKey,
+        finishedDate: nextFinishedKey,
         notes: item.notes,
       };
       return;
@@ -97,11 +124,26 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
         current.trim() === prev.author.trim() ? item.author : current,
       );
     }
+    if (nextYearText !== prev.publicationYear) {
+      setPublicationYear((current) =>
+        current.trim() === prev.publicationYear ? nextYearText : current,
+      );
+    }
     if (item.type !== prev.type) {
       setType((current) => (current === prev.type ? item.type : current));
     }
     if (item.status !== prev.status) {
       setStatus((current) => (current === prev.status ? item.status : current));
+    }
+    if (nextStartedKey !== prev.startedDate) {
+      setStartedDate((current) =>
+        current === prev.startedDate ? nextStartedKey : current,
+      );
+    }
+    if (nextFinishedKey !== prev.finishedDate) {
+      setFinishedDate((current) =>
+        current === prev.finishedDate ? nextFinishedKey : current,
+      );
     }
     if (item.notes !== prev.notes) {
       setNotes((current) => (current === prev.notes ? item.notes : current));
@@ -111,23 +153,81 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
       id: item.id,
       title: item.title,
       author: item.author,
+      publicationYear: nextYearText,
       type: item.type,
       status: item.status,
+      startedDate: nextStartedKey,
+      finishedDate: nextFinishedKey,
       notes: item.notes,
     };
-  }, [item.id, item.title, item.author, item.type, item.status, item.notes]);
+  }, [
+    item.id,
+    item.title,
+    item.author,
+    item.publication_year,
+    item.type,
+    item.status,
+    item.started_at,
+    item.finished_at,
+    item.notes,
+  ]);
 
+  const trimmedYear = publicationYear.trim();
   const hasMetadataChanges =
     title.trim() !== item.title ||
     author.trim() !== item.author ||
+    trimmedYear !== initialYearText ||
     type !== item.type ||
     status !== item.status ||
+    startedDate !== initialStartedKey ||
+    finishedDate !== initialFinishedKey ||
     notes !== item.notes;
 
   async function handleSaveMetadata(event: FormEvent) {
     event.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle) return;
+
+    let parsedYear: number | null = null;
+    if (trimmedYear !== '') {
+      if (!/^\d{1,4}$/.test(trimmedYear)) {
+        setSaveError('El año de publicación debe estar entre 1 y 2100.');
+        return;
+      }
+      parsedYear = Number.parseInt(trimmedYear, 10);
+      if (!Number.isInteger(parsedYear) || parsedYear < 1 || parsedYear > 2100) {
+        setSaveError('El año de publicación debe estar entre 1 y 2100.');
+        return;
+      }
+    }
+
+    let startedPatch: string | null | undefined;
+    if (startedDate !== initialStartedKey) {
+      if (startedDate === '') {
+        startedPatch = null;
+      } else {
+        const converted = localDateKeyToIsoNoon(startedDate);
+        if (!converted) {
+          setSaveError('La fecha de inicio no es válida.');
+          return;
+        }
+        startedPatch = converted;
+      }
+    }
+
+    let finishedPatch: string | null | undefined;
+    if (finishedDate !== initialFinishedKey) {
+      if (finishedDate === '') {
+        finishedPatch = null;
+      } else {
+        const converted = localDateKeyToIsoNoon(finishedDate);
+        if (!converted) {
+          setSaveError('La fecha de finalización no es válida.');
+          return;
+        }
+        finishedPatch = converted;
+      }
+    }
 
     setSaveError(null);
     try {
@@ -136,8 +236,11 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
         patch: {
           title: trimmedTitle,
           author: author.trim(),
+          publication_year: parsedYear,
           type,
           status,
+          ...(startedPatch !== undefined ? { started_at: startedPatch } : {}),
+          ...(finishedPatch !== undefined ? { finished_at: finishedPatch } : {}),
           notes,
         },
       });
@@ -173,21 +276,43 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
           />
         </div>
 
-        <div className="space-y-1.5">
-          <label
-            htmlFor="inspector-author"
-            className="block text-xs font-medium text-muted-foreground"
-          >
-            Autor
-          </label>
-          <Input
-            id="inspector-author"
-            type="text"
-            value={author}
-            onChange={(e) => setAuthor(e.target.value)}
-            placeholder="Sin autor"
-            className="h-9 text-sm"
-          />
+        <div className="grid grid-cols-[1fr_104px] gap-3">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="inspector-author"
+              className="block text-xs font-medium text-muted-foreground"
+            >
+              Autor
+            </label>
+            <Input
+              id="inspector-author"
+              type="text"
+              value={author}
+              onChange={(e) => setAuthor(e.target.value)}
+              placeholder="Sin autor"
+              className="h-9 text-sm"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="inspector-year"
+              className="block text-xs font-medium text-muted-foreground"
+            >
+              Año
+            </label>
+            <Input
+              id="inspector-year"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={2100}
+              value={publicationYear}
+              onChange={(e) => setPublicationYear(e.target.value)}
+              placeholder="Ej. 2024"
+              className="h-9 font-mono text-sm tabular-nums"
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -232,6 +357,77 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
               ))}
             </select>
           </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="inspector-started-at"
+                className="block text-xs font-medium text-muted-foreground"
+              >
+                Inicio de lectura
+              </label>
+              <div className="flex items-center gap-1">
+                <Input
+                  id="inspector-started-at"
+                  type="date"
+                  value={startedDate}
+                  onChange={(e) => setStartedDate(e.target.value)}
+                  className="h-9 text-xs tabular-nums"
+                />
+                {startedDate ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Limpiar fecha de inicio"
+                    title="Limpiar fecha de inicio"
+                    onClick={() => setStartedDate('')}
+                    className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="inspector-finished-at"
+                className="block text-xs font-medium text-muted-foreground"
+              >
+                Finalización
+              </label>
+              <div className="flex items-center gap-1">
+                <Input
+                  id="inspector-finished-at"
+                  type="date"
+                  value={finishedDate}
+                  onChange={(e) => setFinishedDate(e.target.value)}
+                  className="h-9 text-xs tabular-nums"
+                />
+                {finishedDate ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Limpiar fecha de finalización"
+                    title="Limpiar fecha de finalización"
+                    onClick={() => setFinishedDate('')}
+                    className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+          {item.last_opened_at ? (
+            <p className="font-mono text-[10.5px] text-muted-foreground">
+              Última apertura: {formatHumanDateTime(item.last_opened_at)}
+            </p>
+          ) : null}
         </div>
 
         <div className="space-y-1.5">

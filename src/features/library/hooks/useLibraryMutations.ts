@@ -115,6 +115,9 @@ export function useUpdateItem() {
       const hasType = patch.type !== undefined;
       const hasStatus = patch.status !== undefined;
       const hasFavorite = patch.is_favorite !== undefined;
+      const hasRating = patch.rating !== undefined;
+      const hasPublicationYear = patch.publication_year !== undefined;
+      const hasFinishedAt = patch.finished_at !== undefined;
       const hasNotes = patch.notes !== undefined;
       const hasPages =
         patch.page_count !== undefined || patch.current_page !== undefined;
@@ -129,6 +132,8 @@ export function useUpdateItem() {
         hasType ||
         hasStatus ||
         hasFavorite ||
+        hasRating ||
+        hasPublicationYear ||
         hasLastOpened
       ) {
         invalidations.push(
@@ -182,7 +187,7 @@ export function useUpdateItem() {
           }),
         );
       }
-      if (hasStatus) {
+      if (hasStatus || hasFinishedAt) {
         invalidations.push(
           queryClient.invalidateQueries({
             queryKey: queryKeys.activityStatsRoot,
@@ -193,6 +198,7 @@ export function useUpdateItem() {
         hasTitleOrAuthor ||
         hasType ||
         hasStatus ||
+        hasFinishedAt ||
         hasPages ||
         hasLastOpened ||
         hasCover

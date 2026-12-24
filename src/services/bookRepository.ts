@@ -60,6 +60,22 @@ export async function createItem(input: CreateItemInput): Promise<LibraryItem> {
   if (input.source_url && !isSafeHttpUrl(input.source_url)) {
     throw new Error('URL de origen no permitida.');
   }
+  if (
+    input.rating !== undefined &&
+    input.rating !== null &&
+    (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5)
+  ) {
+    throw new Error('La calificación debe ser un número entero entre 1 y 5.');
+  }
+  if (
+    input.publication_year !== undefined &&
+    input.publication_year !== null &&
+    (!Number.isInteger(input.publication_year) ||
+      input.publication_year < 1 ||
+      input.publication_year > 2100)
+  ) {
+    throw new Error('El año de publicación debe estar entre 1 y 2100.');
+  }
   return invokeCommand('db_create_item', { input });
 }
 
@@ -75,6 +91,22 @@ export async function updateItem(
   }
   if (patch.source_url && !isSafeHttpUrl(patch.source_url)) {
     throw new Error('URL de origen no permitida.');
+  }
+  if (
+    patch.rating !== undefined &&
+    patch.rating !== null &&
+    (!Number.isInteger(patch.rating) || patch.rating < 1 || patch.rating > 5)
+  ) {
+    throw new Error('La calificación debe ser un número entero entre 1 y 5.');
+  }
+  if (
+    patch.publication_year !== undefined &&
+    patch.publication_year !== null &&
+    (!Number.isInteger(patch.publication_year) ||
+      patch.publication_year < 1 ||
+      patch.publication_year > 2100)
+  ) {
+    throw new Error('El año de publicación debe estar entre 1 y 2100.');
   }
   return invokeCommand('db_update_item', { id, patch });
 }

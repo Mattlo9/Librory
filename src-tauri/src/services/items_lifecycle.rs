@@ -100,6 +100,10 @@ mod tests {
                 is_favorite: Some(0),
                 notes: None,
                 source_url: None,
+                rating: None,
+                publication_year: None,
+                started_at: None,
+                finished_at: None,
             })?;
             repos::items::create_item(conn, item)?;
             Ok(())

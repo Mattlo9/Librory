@@ -16,12 +16,15 @@ import { memo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CoverImage } from '@/components/ui/cover-image';
+import { CitationCopyPopover } from '@/features/library/components/CitationCopyPopover';
+import { StarRatingInput } from '@/features/library/components/StarRatingInput';
 import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
 import {
   useOpenBookExternally,
   useRegenerateItemCover,
   useRevealBookInExplorer,
   useToggleItemFavorite,
+  useUpdateItem,
 } from '@/features/library/hooks/useLibraryMutations';
 import { useItemIndexStatus } from '@/features/search/hooks/useBookContentSearch';
 import { isItemReadableLocally } from '@/lib/itemGuards';
@@ -43,6 +46,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
 }: InspectorCoverPanelProps) {
   const assetUrl = useAssetUrl(item.cover_path);
   const toggleFavorite = useToggleItemFavorite();
+  const updateItem = useUpdateItem();
   const regenerateCover = useRegenerateItemCover();
   const openBook = useOpenBookExternally();
   const revealBook = useRevealBookInExplorer();
@@ -179,6 +183,22 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
           <ImagePlus className="size-3" />
           Cambiar portada
         </Button>
+
+        <CitationCopyPopover item={item} />
+      </div>
+
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-secondary/35 px-3 py-2">
+        <span className="text-[11px] font-medium text-muted-foreground">
+          Calificación
+        </span>
+        <StarRatingInput
+          size="sm"
+          value={item.rating}
+          disabled={updateItem.isPending}
+          onChange={(rating) =>
+            updateItem.mutate({ id: item.id, patch: { rating } })
+          }
+        />
       </div>
 
       {hasLocalBookFile ? (

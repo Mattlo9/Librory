@@ -11,11 +11,12 @@ import {
 } from '@/lib/storageKeys';
 import { createDedupLocalStorage } from '@/store/persistStorage';
 import type {
+  CitationFormat,
+  PomodoroPhase,
   SortOption,
   ThemePreference,
   ViewMode,
 } from '@/types/domain';
-import type { PomodoroPhase } from '@/types/domain';
 
 export const POMODORO_PHASE_MAX_MINUTES: Record<PomodoroPhase, number> = {
   focus: 240,
@@ -38,6 +39,7 @@ export interface PreferencesState {
   listCoverSize: number;
   viewMode: ViewMode;
   sortBy: SortOption;
+  citationFormat: CitationFormat;
   groupByShelf: boolean;
   theme: ThemePreference;
   sidebarOpen: boolean;
@@ -59,6 +61,7 @@ export interface PreferencesState {
   setListCoverSize: (size: number) => void;
   setViewMode: (mode: ViewMode) => void;
   setSortBy: (sort: SortOption) => void;
+  setCitationFormat: (format: CitationFormat) => void;
   setGroupByShelf: (grouped: boolean) => void;
   setTheme: (theme: ThemePreference) => void;
   setSidebarOpen: (open: boolean) => void;
@@ -86,6 +89,7 @@ type PersistedPreferences = Pick<
   | 'listCoverSize'
   | 'viewMode'
   | 'sortBy'
+  | 'citationFormat'
   | 'groupByShelf'
   | 'theme'
   | 'sidebarOpen'
@@ -189,6 +193,7 @@ export const usePreferencesStore = create<PreferencesState>()(
       listCoverSize: 56,
       viewMode: 'grid',
       sortBy: 'created_desc',
+      citationFormat: 'apa',
       groupByShelf: true,
       theme: 'dark',
       sidebarOpen: true,
@@ -221,6 +226,8 @@ export const usePreferencesStore = create<PreferencesState>()(
       setViewMode: (viewMode) => set({ viewMode }),
 
       setSortBy: (sortBy) => set({ sortBy }),
+
+      setCitationFormat: (citationFormat) => set({ citationFormat }),
 
       setGroupByShelf: (groupByShelf) => set({ groupByShelf }),
 
@@ -360,6 +367,7 @@ export const usePreferencesStore = create<PreferencesState>()(
         listCoverSize: state.listCoverSize,
         viewMode: state.viewMode,
         sortBy: state.sortBy,
+        citationFormat: state.citationFormat,
         groupByShelf: state.groupByShelf,
         theme: state.theme,
         sidebarOpen: state.sidebarOpen,
@@ -395,9 +403,17 @@ export const usePreferencesStore = create<PreferencesState>()(
         const sortBy: SortOption =
           raw.sortBy === 'created_desc' ||
           raw.sortBy === 'title_asc' ||
-          raw.sortBy === 'author_asc'
+          raw.sortBy === 'author_asc' ||
+          raw.sortBy === 'rating_desc' ||
+          raw.sortBy === 'year_desc'
             ? raw.sortBy
             : currentState.sortBy;
+        const citationFormat: CitationFormat =
+          raw.citationFormat === 'apa' ||
+          raw.citationFormat === 'mla' ||
+          raw.citationFormat === 'bibtex'
+            ? raw.citationFormat
+            : currentState.citationFormat;
         const groupByShelf =
           typeof raw.groupByShelf === 'boolean'
             ? raw.groupByShelf
@@ -467,6 +483,7 @@ export const usePreferencesStore = create<PreferencesState>()(
           listCoverSize,
           viewMode,
           sortBy,
+          citationFormat,
           groupByShelf,
           theme,
           sidebarOpen,

@@ -1,3 +1,4 @@
+import { extractYearFromDateString } from '@/lib/date';
 import { encodeRasterBytesToWebp } from '@/lib/imageEncoding';
 import { cleanMetadataString, normalizeArticleUrl } from '@/lib/validation';
 import { indexEpubBook } from '@/services/bookContentRepository';
@@ -103,6 +104,7 @@ export async function saveWebArticleToLibrary(
       page_count: 1,
       current_page: 0,
       source_url: sourceUrl,
+      publication_year: extractYearFromDateString(draft.article.publishedAt),
     });
   } catch (error) {
     if (coverPath) {

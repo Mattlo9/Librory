@@ -150,6 +150,7 @@ async function extractDocumentMetadata(
   return {
     title: meta.title,
     author: meta.author,
+    publicationYear: meta.publicationYear,
     pageCount: meta.pageCount,
     coverWebpBytes,
   };
@@ -248,6 +249,7 @@ export async function importLocalFiles(
           let extracted: ExtractedDocumentMeta = {
             title: null,
             author: null,
+            publicationYear: null,
             pageCount: 0,
             coverWebpBytes: null,
           };
@@ -310,6 +312,7 @@ export async function importLocalFiles(
             file_hash: report.fileHash,
             file_size: report.fileSize,
             page_count: extracted.pageCount,
+            publication_year: extracted.publicationYear ?? null,
           });
 
           summary.imported.push(item);

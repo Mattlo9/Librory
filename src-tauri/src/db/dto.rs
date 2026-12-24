@@ -32,6 +32,9 @@ pub struct LibraryItem {
     pub created_at: String,
     pub updated_at: String,
     pub source_url: Option<String>,
+    pub rating: Option<i64>,
+    pub publication_year: Option<i64>,
+    pub started_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +84,14 @@ pub struct CreateItemInput {
     pub notes: Option<String>,
     #[serde(default)]
     pub source_url: Option<String>,
+    #[serde(default)]
+    pub rating: Option<i64>,
+    #[serde(default)]
+    pub publication_year: Option<i64>,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub finished_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -103,6 +114,14 @@ pub struct UpdateItemInput {
     pub last_opened_at: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub source_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub rating: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub publication_year: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub started_at: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub finished_at: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -814,6 +833,12 @@ pub struct SeedSampleItemPayload {
     pub current_page: i64,
     pub notes: String,
     pub opened_at: Option<String>,
+    #[serde(default)]
+    pub rating: Option<i64>,
+    #[serde(default)]
+    pub publication_year: Option<i64>,
+    #[serde(default)]
+    pub started_at: Option<String>,
     pub shelves: Vec<String>,
     pub tags: Vec<String>,
 }

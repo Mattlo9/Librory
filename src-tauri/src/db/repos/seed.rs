@@ -11,7 +11,10 @@ use crate::db::repos::{
 use crate::error::AppError;
 use crate::srs::DEFAULT_EASE_FACTOR;
 use crate::time;
-use crate::validation::{validate_hex_color, validate_iso_date_key, validate_item_file_path};
+use crate::validation::{
+    validate_hex_color, validate_iso_date_key, validate_item_file_path, validate_item_rating,
+    validate_publication_year,
+};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -128,6 +131,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             notes: "Síntesis práctica sobre decisiones estratégicas iterativas y posicionamiento."
                 .to_string(),
             opened_at: Some(days_ago_iso(2)),
+            rating: Some(4),
+            publication_year: Some(2023),
+            started_at: Some(days_ago_iso(12)),
             shelves: vec!["dialogic".to_string()],
             tags: vec!["strategy".to_string()],
         },
@@ -143,6 +149,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             notes: "Reglas directas de narrativa y comunicación estratégica sin fricción."
                 .to_string(),
             opened_at: Some(days_ago_iso(1)),
+            rating: Some(4),
+            publication_year: Some(2024),
+            started_at: Some(days_ago_iso(4)),
             shelves: vec!["dialogic".to_string()],
             tags: vec!["strategy".to_string(), "essays".to_string()],
         },
@@ -157,6 +166,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             current_page: 19,
             notes: "Sobre la responsabilidad del creador frente a su propio oficio.".to_string(),
             opened_at: None,
+            rating: Some(5),
+            publication_year: Some(1963),
+            started_at: Some(days_ago_iso(18)),
             shelves: vec![
                 "dialogic".to_string(),
                 "baldwin".to_string(),
@@ -177,6 +189,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
                 "Principios de efectuación: partir de los medios disponibles en lugar de predecir."
                     .to_string(),
             opened_at: Some(days_ago_iso(3)),
+            rating: Some(4),
+            publication_year: Some(2011),
+            started_at: Some(days_ago_iso(10)),
             shelves: vec!["dialogic".to_string()],
             tags: vec!["strategy".to_string()],
         },
@@ -192,6 +207,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             notes: "Modelo mental para consultoría independiente y pensamiento sistémico."
                 .to_string(),
             opened_at: None,
+            rating: None,
+            publication_year: Some(2022),
+            started_at: None,
             shelves: vec!["dialogic".to_string(), "systems".to_string()],
             tags: vec!["strategy".to_string()],
         },
@@ -207,6 +225,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             notes: "Baraja visual de estructuras narrativas para presentaciones y ensayos."
                 .to_string(),
             opened_at: None,
+            rating: Some(4),
+            publication_year: Some(2021),
+            started_at: None,
             shelves: vec!["dialogic".to_string()],
             tags: vec!["strategy".to_string()],
         },
@@ -221,6 +242,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             current_page: 10,
             notes: "Sistema táctico de posicionamiento y coherencia visual.".to_string(),
             opened_at: None,
+            rating: None,
+            publication_year: Some(2022),
+            started_at: None,
             shelves: vec!["dialogic".to_string()],
             tags: vec!["strategy".to_string()],
         },
@@ -236,6 +260,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             notes: "Stocks, flujos, bucles de retroalimentación y puntos de apalancamiento."
                 .to_string(),
             opened_at: Some(days_ago_iso(5)),
+            rating: Some(5),
+            publication_year: Some(2008),
+            started_at: Some(days_ago_iso(24)),
             shelves: vec!["meadows".to_string(), "systems".to_string()],
             tags: vec!["architecture".to_string()],
         },
@@ -251,6 +278,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             notes: "Manifiesto fundacional sobre CRDTs, propiedad de datos y apps sin nube."
                 .to_string(),
             opened_at: Some(days_ago_iso(0)),
+            rating: Some(5),
+            publication_year: Some(2019),
+            started_at: Some(days_ago_iso(7)),
             shelves: vec!["systems".to_string(), "flowstate".to_string()],
             tags: vec!["local-first".to_string(), "architecture".to_string()],
         },
@@ -266,6 +296,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             notes: "Notas técnicas sobre BM25, tokenización unicode61 y tablas externas."
                 .to_string(),
             opened_at: None,
+            rating: None,
+            publication_year: Some(2024),
+            started_at: None,
             shelves: vec!["systems".to_string()],
             tags: vec!["local-first".to_string(), "architecture".to_string()],
         },
@@ -280,6 +313,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             current_page: 0,
             notes: "Por clasificar dentro del proyecto Flowstate.".to_string(),
             opened_at: None,
+            rating: None,
+            publication_year: Some(2025),
+            started_at: None,
             shelves: vec!["flowstate".to_string(), "philosophy".to_string()],
             tags: vec!["essays".to_string()],
         },
@@ -294,6 +330,9 @@ pub fn default_sample_seed_payload(local_date: Option<String>) -> SeedSampleLibr
             current_page: 0,
             notes: "Recién ingresado a Inbox para etiquetar y mover a una estantería.".to_string(),
             opened_at: None,
+            rating: None,
+            publication_year: None,
+            started_at: None,
             shelves: vec![],
             tags: vec!["architecture".to_string()],
         },
@@ -391,6 +430,12 @@ pub fn validate_seed_payload(payload: &SeedSampleLibraryPayload) -> Result<Vec<S
         validate_file_format(&spec.file_format)?;
         let file_path = format!("sample/{}.{}", spec.slug, spec.file_format);
         validate_item_file_path(&file_path).map_err(AppError::validation)?;
+        if let Some(rating) = spec.rating {
+            validate_item_rating(rating).map_err(AppError::validation)?;
+        }
+        if let Some(year) = spec.publication_year {
+            validate_publication_year(year).map_err(AppError::validation)?;
+        }
         item_paths.push(file_path);
     }
     for hl in &payload.highlights {
@@ -545,9 +590,9 @@ pub fn seed_sample_library(
             .prepare_cached(
                 "INSERT INTO items (
                     id, title, author, type, status, file_path, cover_path, file_format,
-                    file_size, page_count, current_page, is_favorite, notes, finished_at,
-                    last_opened_at, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, 0, ?8, ?9, 0, ?10, ?11, ?12, ?13, ?13)",
+                    file_size, page_count, current_page, is_favorite, notes, rating,
+                    publication_year, started_at, finished_at, last_opened_at, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, 0, ?8, ?9, 0, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)",
             )
             .map_err(|err| AppError::from_sqlite("Error preparando libro demo", err))?;
         let mut stmt_link_shelf = tx
@@ -582,6 +627,9 @@ pub fn seed_sample_library(
                     spec.page_count.max(0),
                     spec.current_page.max(0),
                     spec.notes,
+                    spec.rating,
+                    spec.publication_year,
+                    spec.started_at,
                     finished_at,
                     spec.opened_at,
                     now,

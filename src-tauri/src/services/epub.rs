@@ -34,6 +34,8 @@ const RATIO_EXEMPT_BYTES: u64 = 64 * 1024;
 pub struct EpubMetadataReport {
     pub title: Option<String>,
     pub author: Option<String>,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub publication_year: Option<i64>,
     #[cfg_attr(test, ts(type = "number"))]
     pub page_count: i64,
     pub has_cover: bool,
@@ -108,10 +110,34 @@ struct ParsedSpineChapter {
 struct ParsedEpubPackage {
     title: Option<String>,
     author: Option<String>,
+    publication_year: Option<i64>,
     chapters: Vec<ParsedSpineChapter>,
     toc: Vec<EpubTocEntry>,
     cover_zip_path: Option<String>,
     cover_mime_type: Option<String>,
+}
+
+fn extract_year_from_date_str(raw: &str) -> Option<i64> {
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i - start == 4 {
+                if let Ok(year) = raw[start..i].parse::<i64>() {
+                    if (1000..=2100).contains(&year) {
+                        return Some(year);
+                    }
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
 }
 
 fn percent_decode_href(raw: &str) -> String {
@@ -963,6 +989,7 @@ fn parse_epub_package(
 
     let mut title: Option<String> = None;
     let mut author: Option<String> = None;
+    let mut publication_year: Option<i64> = None;
     let mut cover_meta_id: Option<String> = None;
     let mut spine_toc_id: Option<String> = None;
 
@@ -990,6 +1017,10 @@ fn parse_epub_package(
                     }
                     "creator" if author.is_none() => {
                         active_meta_tag = Some("creator");
+                        meta_buf.clear();
+                    }
+                    "date" if publication_year.is_none() => {
+                        active_meta_tag = Some("date");
                         meta_buf.clear();
                     }
                     "meta" | "item" | "spine" | "itemref" => {
@@ -1030,14 +1061,22 @@ fn parse_epub_package(
                 let tag = e.local_name().as_ref().to_ascii_lowercase();
                 if let Some(kind) = active_meta_tag {
                     if tag == kind {
-                        let max_len = if kind == "title" { 512 } else { 256 };
-                        let cleaned =
-                            clean_bounded_text(&collapse_whitespace(&meta_buf, max_len), max_len);
-                        if !cleaned.is_empty() {
-                            if kind == "title" && title.is_none() {
-                                title = Some(cleaned);
-                            } else if kind == "creator" && author.is_none() {
-                                author = Some(cleaned);
+                        if kind == "date" {
+                            if publication_year.is_none() {
+                                publication_year = extract_year_from_date_str(&meta_buf);
+                            }
+                        } else {
+                            let max_len = if kind == "title" { 512 } else { 256 };
+                            let cleaned = clean_bounded_text(
+                                &collapse_whitespace(&meta_buf, max_len),
+                                max_len,
+                            );
+                            if !cleaned.is_empty() {
+                                if kind == "title" && title.is_none() {
+                                    title = Some(cleaned);
+                                } else if kind == "creator" && author.is_none() {
+                                    author = Some(cleaned);
+                                }
                             }
                         }
                         active_meta_tag = None;
@@ -1213,6 +1252,7 @@ fn parse_epub_package(
     Ok(ParsedEpubPackage {
         title,
         author,
+        publication_year,
         chapters,
         toc,
         cover_zip_path,
@@ -1229,6 +1269,7 @@ pub fn extract_epub_metadata(
     Ok(EpubMetadataReport {
         title: pkg.title,
         author: pkg.author,
+        publication_year: pkg.publication_year,
         page_count: pkg.chapters.len() as i64,
         has_cover: pkg.cover_zip_path.is_some(),
         cover_mime_type: pkg.cover_mime_type,
@@ -1570,6 +1611,7 @@ mod tests {
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:title>Epistemología Computacional</dc:title>
     <dc:creator>Ada Lovelace</dc:creator>
+    <dc:date>2021-04-12</dc:date>
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
@@ -1622,6 +1664,7 @@ mod tests {
         let meta = extract_epub_metadata(&books_dir, "books/test-book.epub").unwrap();
         assert_eq!(meta.title.as_deref(), Some("Epistemología Computacional"));
         assert_eq!(meta.author.as_deref(), Some("Ada Lovelace"));
+        assert_eq!(meta.publication_year, Some(2021));
         assert_eq!(meta.page_count, 3);
         assert!(meta.has_cover);
         assert_eq!(meta.cover_mime_type.as_deref(), Some("image/png"));

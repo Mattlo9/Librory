@@ -227,10 +227,22 @@ export const BookCard = memo(function BookCard({
         <p className="line-clamp-2 font-sans text-[13px] font-medium leading-snug tracking-tight text-foreground transition-colors group-hover:text-accent-brand group-focus-within:text-accent-brand">
           {item.title}
         </p>
-        {item.author ? (
-          <p className="truncate font-serif text-[12px] italic text-muted-foreground">
-            {item.author}
-          </p>
+        {item.author || item.rating !== null ? (
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="min-w-0 truncate font-serif text-[12px] italic text-muted-foreground">
+              {item.author}
+            </p>
+            {item.rating !== null ? (
+              <span
+                title={`Calificación: ${item.rating}/5`}
+                className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/12 px-1 py-px font-mono text-[10px] font-medium tabular-nums text-amber-700 dark:bg-amber-400/15 dark:text-amber-300"
+              >
+                <span className="sr-only">Calificación {item.rating} de 5</span>
+                <Star aria-hidden="true" className="size-2.5 fill-current" />
+                <span aria-hidden="true">{item.rating}</span>
+              </span>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </div>

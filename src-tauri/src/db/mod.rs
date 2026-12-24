@@ -567,7 +567,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
 
             // Redundant indexes dropped in 009 must be gone
             let dropped_count: i64 = conn
@@ -599,6 +599,18 @@ mod tests {
                 .unwrap()
                 != 0;
             assert!(has_cover_preset);
+
+            for col in ["rating", "publication_year", "started_at"] {
+                let exists: bool = conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = ?1)",
+                        [col],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap()
+                    != 0;
+                assert!(exists, "column items.{col} must exist");
+            }
 
             let has_bookmarks_table: bool = conn
                 .query_row(
@@ -735,7 +747,10 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+            assert_eq!(
+                applied,
+                vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            );
 
             let (raw_len, zstd_len): (i64, i64) = tx
                 .query_row(

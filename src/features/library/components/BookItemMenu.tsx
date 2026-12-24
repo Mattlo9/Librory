@@ -8,6 +8,7 @@ import {
   ImagePlus,
   MoreHorizontal,
   Pencil,
+  Quote,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -24,13 +25,16 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { CITATION_FORMAT_LABELS } from '@/lib/citations';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS } from '@/lib/text';
 import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
 import { openExternalUrl } from '@/services/fileService';
 import { cn } from '@/lib/utils';
 import {
+  CITATION_FORMATS,
   ITEM_STATUSES,
+  type CitationFormat,
   type ItemStatus,
   type LibraryItemWithRelations,
 } from '@/types/domain';
@@ -42,6 +46,14 @@ export interface BookItemActions {
   onOpenExternally: (item: LibraryItemWithRelations) => void;
   onEditCover?: (item: LibraryItemWithRelations) => void;
   onChangeStatus: (item: LibraryItemWithRelations, status: ItemStatus) => void;
+  onChangeRating?: (
+    item: LibraryItemWithRelations,
+    rating: number | null,
+  ) => void;
+  onCopyCitation?: (
+    item: LibraryItemWithRelations,
+    format: CitationFormat,
+  ) => void;
   onToggleFavorite: (item: LibraryItemWithRelations) => void;
   onRequestDelete: (item: LibraryItemWithRelations) => void;
   onToggleSelect?: (id: string, shiftKey: boolean) => void;
@@ -173,6 +185,65 @@ function BookMenuBody({
           </DropdownMenuRadioGroup>
         </DropdownMenuSubContent>
       </DropdownMenuSub>
+
+      {actions.onChangeRating ? (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className="text-xs">
+            <Star className="size-3.5" />
+            <span>Calificación</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-40">
+            <DropdownMenuRadioGroup
+              value={item.rating !== null ? String(item.rating) : 'none'}
+              onValueChange={(value) => {
+                const nextRating =
+                  value === 'none' ? null : Number.parseInt(value, 10);
+                if (nextRating !== item.rating) {
+                  actions.onChangeRating?.(item, nextRating);
+                }
+              }}
+            >
+              <DropdownMenuRadioItem value="none" className="text-xs">
+                Sin calificar
+              </DropdownMenuRadioItem>
+              {[5, 4, 3, 2, 1].map((rating) => (
+                <DropdownMenuRadioItem
+                  key={rating}
+                  value={String(rating)}
+                  className="text-xs"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Star className="size-3 fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400" />
+                    <span>
+                      {rating} {rating === 1 ? 'estrella' : 'estrellas'}
+                    </span>
+                  </span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      ) : null}
+
+      {actions.onCopyCitation ? (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className="text-xs">
+            <Quote className="size-3.5" />
+            <span>Copiar cita</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-36">
+            {CITATION_FORMATS.map((fmt) => (
+              <DropdownMenuItem
+                key={fmt}
+                className="text-xs"
+                onSelect={() => actions.onCopyCitation?.(item, fmt)}
+              >
+                {CITATION_FORMAT_LABELS[fmt]}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      ) : null}
 
       <DropdownMenuSeparator />
 
