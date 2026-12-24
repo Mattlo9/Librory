@@ -9,6 +9,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { InspectorBookmarksSection } from '@/features/library/components/InspectorBookmarksSection';
 import { InspectorCoverPanel } from '@/features/library/components/InspectorCoverPanel';
 import { InspectorMetadataForm } from '@/features/library/components/InspectorMetadataForm';
 import { InspectorNotesSection } from '@/features/library/components/InspectorNotesSection';
@@ -110,6 +111,11 @@ export const ItemInspectorModal = memo(function ItemInspectorModal({
                 tagIds={activeItem.tag_ids}
                 shelves={shelves}
                 tags={tags}
+              />
+              <Separator />
+              <InspectorBookmarksSection
+                item={activeItem}
+                onOpenReader={onOpenReader}
               />
               <Separator />
               <InspectorNotesSection item={activeItem} />

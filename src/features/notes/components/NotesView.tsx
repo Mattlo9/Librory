@@ -58,6 +58,7 @@ import {
   normalizeNoteTags,
 } from '@/services/noteRepository';
 import { useNavigationStore } from '@/store/navigationStore';
+import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import type {
   NoteMetaWithItem,
   NoteWithItem,
@@ -86,6 +87,8 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const deleteNoteMutation = useDeleteNote();
   const pendingNoteId = useNavigationStore((s) => s.pendingNoteId);
   const clearPendingNoteId = useNavigationStore((s) => s.clearPendingNoteId);
+  const openReaderInSplit = useNavigationStore((s) => s.openReaderInSplit);
+  const readerTabsCount = useReaderWorkspaceStore((s) => s.tabs.length);
 
   const [folderFilter, setFolderFilter] = useState<string>('all');
   const [bookFilterId, setBookFilterId] = useState<string>('all');
@@ -927,6 +930,16 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
             onOpenItem={onOpenItem}
             onOpenReader={onOpenReader}
             onSelectNote={selectNote}
+            onOpenBesideReader={
+              selectedNote.item_id || readerTabsCount > 0
+                ? () =>
+                    openReaderInSplit({
+                      kind: 'note',
+                      noteId: selectedNote.id,
+                      fallbackBookItemId: draft.itemId ?? selectedNote.item_id,
+                    })
+                : undefined
+            }
           />
         )}
 

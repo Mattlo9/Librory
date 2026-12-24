@@ -89,6 +89,24 @@ export const queryKeys = {
       limit ?? 50,
     ] as const,
 
+  bookmarks: ['library', 'bookmarks'] as const,
+  itemBookmarksRoot: ['library', 'item-bookmarks'] as const,
+  itemBookmarks: (itemId: string) =>
+    ['library', 'item-bookmarks', itemId] as const,
+  searchBookmarksFtsRoot: ['library', 'search-bookmarks-fts'] as const,
+  searchBookmarksFts: (
+    query: string,
+    itemId?: string | null,
+    limit?: number,
+  ) =>
+    [
+      'library',
+      'search-bookmarks-fts',
+      query,
+      itemId && itemId !== 'all' ? itemId : 'all',
+      limit ?? 50,
+    ] as const,
+
   notesMeta: ['library', 'notes-meta'] as const,
   notes: ['library', 'notes'] as const,
   noteDetailRoot: ['library', 'note-detail'] as const,

@@ -87,6 +87,7 @@ interface NoteEditorPaneProps {
   onOpenItem: (itemId: string) => void;
   onOpenReader: (itemId: string) => void;
   onSelectNote: (noteId: string) => void;
+  onOpenBesideReader?: () => void;
 }
 
 export const NoteEditorPane = memo(function NoteEditorPane({
@@ -120,6 +121,7 @@ export const NoteEditorPane = memo(function NoteEditorPane({
   onOpenItem,
   onOpenReader,
   onSelectNote,
+  onOpenBesideReader,
 }: NoteEditorPaneProps) {
   const menuId = useId();
   const [selection, setSelection] = useState<{ start: number; end: number }>({
@@ -354,6 +356,20 @@ export const NoteEditorPane = memo(function NoteEditorPane({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {onOpenBesideReader ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              title="Abrir nota junto al lector en vista dividida"
+              onClick={onOpenBesideReader}
+              className="gap-1.5"
+            >
+              <Columns2 className="size-3.5 text-accent-brand" />
+              <span className="hidden lg:inline">Junto al lector</span>
+            </Button>
+          ) : null}
+
           <Button
             type="button"
             variant={isPinned ? 'secondary' : 'ghost'}

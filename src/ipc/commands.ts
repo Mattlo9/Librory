@@ -7,7 +7,10 @@ import type {
   BookContentSearchResponse,
   BookIndexStatus,
   BookIndexSummary,
+  Bookmark,
+  BookmarkWithItem,
   BulkCreateFlashcardsInput,
+  CreateBookmarkInput,
   CreateFlashcardInput,
   CreateHighlightInput,
   CreateItemInput,
@@ -57,6 +60,7 @@ import type {
   Tag,
   TagWithCount,
   UnindexedBookCandidate,
+  UpdateBookmarkInput,
   UpdateFlashcardInput,
   UpdateHighlightInput,
   UpdateItemInput,
@@ -237,6 +241,30 @@ export interface IpcCommandMap {
     result: HighlightWithItem[];
   };
   db_delete_highlight: { args: { id: string }; result: void };
+
+  // Bookmarks
+  db_list_bookmarks_by_item: {
+    args: { itemId: string };
+    result: Bookmark[];
+  };
+  db_list_bookmarks_with_items: { args: void; result: BookmarkWithItem[] };
+  db_create_bookmark: {
+    args: { input: CreateBookmarkInput };
+    result: Bookmark;
+  };
+  db_update_bookmark: {
+    args: { id: string; patch: UpdateBookmarkInput };
+    result: Bookmark | null;
+  };
+  db_delete_bookmark: { args: { id: string }; result: void };
+  db_search_bookmarks_fts: {
+    args: {
+      query: string;
+      itemId?: string | null;
+      limit?: number;
+    };
+    result: BookmarkWithItem[];
+  };
 
   // Seed
   db_seed_sample_library: {

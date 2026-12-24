@@ -18,6 +18,7 @@ const PHASE2_SCHEMA_AND_INDEXES_SQL: &str =
 const PHASE3_COMPRESSED_BOOK_CONTENT_SQL: &str =
     include_str!("../../migrations/010_phase3_compressed_book_content.sql");
 const ADD_COVER_PRESET_SQL: &str = include_str!("../../migrations/011_add_cover_preset.sql");
+const ADD_BOOKMARKS_SQL: &str = include_str!("../../migrations/012_add_bookmarks.sql");
 
 pub const WRITER_STMT_CACHE_CAPACITY: usize = 96;
 pub const READER_STMT_CACHE_CAPACITY: usize = 64;
@@ -84,6 +85,11 @@ pub fn migration_specs() -> Vec<MigrationSpec> {
             version: 11,
             description: "add_item_cover_preset",
             sql: ADD_COVER_PRESET_SQL,
+        },
+        MigrationSpec {
+            version: 12,
+            description: "add_bookmarks_and_fts5",
+            sql: ADD_BOOKMARKS_SQL,
         },
     ]
 }

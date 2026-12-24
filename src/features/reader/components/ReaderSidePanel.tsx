@@ -37,6 +37,7 @@ interface ReaderSidePanelProps {
   pendingQuoteInsert: ReaderNoteQuoteInsert | null;
   onConsumeQuoteInsert: () => void;
   onClose: () => void;
+  compact?: boolean;
 }
 
 /**
@@ -63,6 +64,7 @@ export function ReaderSidePanel({
   pendingQuoteInsert,
   onConsumeQuoteInsert,
   onClose,
+  compact = false,
 }: ReaderSidePanelProps) {
   const [notesMounted, setNotesMounted] = useState(activeTab === 'notes');
 
@@ -77,7 +79,10 @@ export function ReaderSidePanel({
   return (
     <aside
       aria-label="Panel de subrayados y notas"
-      className="flex h-full w-[340px] shrink-0 flex-col border-l border-border bg-card lg:w-[392px]"
+      className={cn(
+        'flex h-full shrink-0 flex-col border-l border-border bg-card',
+        compact ? 'w-[272px] xl:w-[312px]' : 'w-[340px] lg:w-[392px]',
+      )}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
         <div

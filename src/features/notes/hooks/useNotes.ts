@@ -21,6 +21,7 @@ import {
   type SearchNotesFtsOptions,
   updateNote,
 } from '@/services/noteRepository';
+import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import type {
   CreateNoteInput,
   NoteMetaWithItem,
@@ -309,6 +310,7 @@ export function useDeleteNote() {
   return useMutation({
     mutationFn: (id: string) => deleteNote(id),
     onSuccess: (_data, id) => {
+      useReaderWorkspaceStore.getState().pruneDeletedNote(id);
       queryClient.removeQueries({ queryKey: queryKeys.noteDetail(id) });
       void invalidateNoteMutation(queryClient, { includeCounts: true });
     },

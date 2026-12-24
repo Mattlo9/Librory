@@ -1,9 +1,11 @@
 import {
   ArrowUpDown,
   BookMarked,
+  BookOpen,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
+  Columns2,
   LayoutGrid,
   List,
   Search,
@@ -37,6 +39,7 @@ import { SORT_OPTION_LABELS } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
+import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import { useSelectionStore } from '@/store/selectionStore';
 import type { SortOption, ViewMode } from '@/types/domain';
 
@@ -225,6 +228,9 @@ export const LibraryHeader = memo(function LibraryHeader({
   const setCommandPaletteOpen = useNavigationStore(
     (s) => s.setCommandPaletteOpen,
   );
+  const resumeReader = useNavigationStore((s) => s.resumeReader);
+  const openTabCount = useReaderWorkspaceStore((s) => s.tabs.length);
+  const readerSplitOpen = useReaderWorkspaceStore((s) => s.splitOpen);
 
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < historyLength - 1;
@@ -364,6 +370,35 @@ export const LibraryHeader = memo(function LibraryHeader({
         ) : null}
 
         <PomodoroWidget variant="header" />
+
+        {openTabCount > 0 ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={resumeReader}
+                className="h-8 gap-1.5 border border-accent-brand/35 bg-accent-brand/10 px-2.5 text-xs text-foreground hover:bg-accent-brand/20"
+              >
+                {readerSplitOpen ? (
+                  <Columns2 className="size-3.5 text-accent-brand" />
+                ) : (
+                  <BookOpen className="size-3.5 text-accent-brand" />
+                )}
+                <span className="hidden lg:inline">Lector</span>
+                <span className="rounded bg-background/80 px-1 font-mono text-[10px] tabular-nums text-muted-foreground">
+                  {openTabCount}
+                </span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              Volver al lector ({openTabCount}{' '}
+              {openTabCount === 1 ? 'pestaña' : 'pestañas'}
+              {readerSplitOpen ? ' · vista dividida' : ''})
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
 
         <ThemeMenu />
 

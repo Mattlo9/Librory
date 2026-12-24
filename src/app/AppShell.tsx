@@ -79,9 +79,9 @@ const LazyBulkActionBar = lazy(() =>
     default: m.BulkActionBar,
   })),
 );
-const LazyBookReaderView = lazy(() =>
-  import('@/features/reader/components/BookReaderView').then((m) => ({
-    default: m.BookReaderView,
+const LazyReaderWorkspaceView = lazy(() =>
+  import('@/features/reader/components/ReaderWorkspaceView').then((m) => ({
+    default: m.ReaderWorkspaceView,
   })),
 );
 const LazyStatsView = lazy(() =>
@@ -202,6 +202,7 @@ function AppShellInner() {
   const setSelectedItemId = useNavigationStore((s) => s.setSelectedItemId);
   const readerTarget = useNavigationStore((s) => s.readerTarget);
   const openReader = useNavigationStore((s) => s.openReader);
+  const openReaderInSplit = useNavigationStore((s) => s.openReaderInSplit);
   const closeReader = useNavigationStore((s) => s.closeReader);
 
   const viewMode = usePreferencesStore((s) => s.viewMode);
@@ -324,6 +325,8 @@ function AppShellInner() {
     () => ({
       onSelect: setSelectedItemId,
       onOpenReader: openReader,
+      onOpenReaderInSplit: (itemId) =>
+        openReaderInSplit({ kind: 'book', itemId }),
       onOpenExternally: (item) => {
         void openBookExternallyMutateAsync(item).catch((err) => {
           if (import.meta.env.DEV) {
@@ -357,6 +360,7 @@ function AppShellInner() {
     [
       openBookExternallyMutateAsync,
       openReader,
+      openReaderInSplit,
       selectItemRange,
       setSelectedItemId,
       toggleItemFavoriteMutate,
@@ -456,13 +460,7 @@ function AppShellInner() {
       {readerTarget ? (
         <div className="h-screen w-screen overflow-hidden bg-background">
           <Suspense fallback={READER_LOADING_SKELETON}>
-            <LazyBookReaderView
-              key={readerTarget.itemId}
-              itemId={readerTarget.itemId}
-              initialPage={readerTarget.page}
-              initialSearchQuery={readerTarget.searchQuery}
-              onClose={closeReader}
-            />
+            <LazyReaderWorkspaceView onClose={closeReader} />
           </Suspense>
         </div>
       ) : (

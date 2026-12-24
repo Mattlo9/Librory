@@ -482,24 +482,83 @@ function getCssHighlightRegistry(): {
   return { registry, Ctor: ctor };
 }
 
-export function clearEpubCssHighlights(): void {
+interface EpubHighlightBucketEntry {
+  byColor: Record<HighlightColor, Range[]>;
+  active: Range | null;
+}
+
+const epubHighlightBuckets = new Map<string, EpubHighlightBucketEntry>();
+
+function syncMergedEpubCssHighlights(): void {
   const api = getCssHighlightRegistry();
   if (!api) return;
+
   for (const color of HIGHLIGHT_COLORS) {
-    api.registry.delete(getEpubCssHighlightName(color));
+    const merged: Range[] = [];
+    for (const bucket of epubHighlightBuckets.values()) {
+      const list = bucket.byColor[color];
+      if (list.length > 0) {
+        merged.push(...list);
+      }
+    }
+    const name = getEpubCssHighlightName(color);
+    if (merged.length > 0) {
+      api.registry.set(name, new api.Ctor(...merged));
+    } else {
+      api.registry.delete(name);
+    }
   }
-  api.registry.delete(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME);
+
+  const activeMerged: Range[] = [];
+  for (const bucket of epubHighlightBuckets.values()) {
+    if (bucket.active) {
+      activeMerged.push(bucket.active);
+    }
+  }
+  if (activeMerged.length > 0) {
+    api.registry.set(
+      EPUB_CSS_HIGHLIGHT_ACTIVE_NAME,
+      new api.Ctor(...activeMerged),
+    );
+  } else {
+    api.registry.delete(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME);
+  }
+}
+
+export function clearEpubCssHighlights(instanceId = 'default'): void {
+  epubHighlightBuckets.delete(instanceId);
+  syncMergedEpubCssHighlights();
+}
+
+const EPUB_BOOKMARK_SCROLL_RE = /^scroll:(\d+(?:\.\d+)?)$/;
+
+export function serializeEpubBookmarkScrollRatio(ratio: number): string {
+  const clamped = clamp01(ratio);
+  return `scroll:${clamped.toFixed(4)}`;
+}
+
+export function parseEpubBookmarkScrollRatio(
+  locationCfi: string | null | undefined,
+): number | null {
+  if (!locationCfi) return null;
+  const match = EPUB_BOOKMARK_SCROLL_RE.exec(locationCfi.trim());
+  if (!match) return null;
+  const parsed = Number.parseFloat(match[1] ?? '');
+  if (!Number.isFinite(parsed)) return null;
+  return clamp01(parsed);
 }
 
 /**
  * Resolves DOM ranges for persisted highlights in the current EPUB chapter and registers them
- * in the CSS Custom Highlight API (`::highlight(librory-hl-*)`). Returns resolved ranges by ID.
+ * in the CSS Custom Highlight API (`::highlight(librory-hl-*)`), scoped by `instanceId` so
+ * side-by-side EPUB readers never overwrite each other's highlights.
  */
 export function paintEpubHighlights(
   container: HTMLElement,
   chapterNumber: number,
   highlights: readonly DomainHighlight[],
   activeHighlightId?: string | null,
+  instanceId = 'default',
 ): Map<string, Range> {
   const resolved = new Map<string, Range>();
   const rangesByColor: Record<HighlightColor, Range[]> = {
@@ -534,26 +593,11 @@ export function paintEpubHighlights(
     }
   }
 
-  const api = getCssHighlightRegistry();
-  if (api) {
-    for (const color of HIGHLIGHT_COLORS) {
-      const name = getEpubCssHighlightName(color);
-      const list = rangesByColor[color];
-      if (list.length > 0) {
-        api.registry.set(name, new api.Ctor(...list));
-      } else {
-        api.registry.delete(name);
-      }
-    }
-    if (activeRange) {
-      api.registry.set(
-        EPUB_CSS_HIGHLIGHT_ACTIVE_NAME,
-        new api.Ctor(activeRange),
-      );
-    } else {
-      api.registry.delete(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME);
-    }
-  }
+  epubHighlightBuckets.set(instanceId, {
+    byColor: rangesByColor,
+    active: activeRange,
+  });
+  syncMergedEpubCssHighlights();
 
   return resolved;
 }

@@ -1,4 +1,5 @@
 pub mod book_content;
+pub mod bookmarks;
 pub mod flashcards;
 pub mod highlights;
 pub mod items;
@@ -10,8 +11,8 @@ pub mod study;
 pub mod tags;
 
 use crate::db::dto::{
-    Flashcard, FlashcardWithItem, Highlight, HighlightWithItem, LibraryItem, NoteMetaWithItem,
-    NoteWithItem, Shelf, StudySession, Tag,
+    Bookmark, BookmarkWithItem, Flashcard, FlashcardWithItem, Highlight, HighlightWithItem,
+    LibraryItem, NoteMetaWithItem, NoteWithItem, Shelf, StudySession, Tag,
 };
 use crate::error::AppError;
 use crate::srs::{preview_rating_days, SrsCardState};
@@ -20,6 +21,7 @@ use std::collections::HashSet;
 pub const MAX_TITLE_LEN: usize = 512;
 pub const MAX_AUTHOR_LEN: usize = 256;
 pub const MAX_TEXT_FIELD_LEN: usize = 2 * 1024 * 1024; // 2 MiB
+pub const MAX_BOOKMARK_NOTE_LEN: usize = 16_384;
 pub const MAX_BULK_IDS: usize = 10_000;
 pub const MAX_BOOK_CONTENT_SECTIONS: usize = 2_500;
 pub const MAX_BOOK_CONTENT_SECTION_CHARS: usize = 65_536;
@@ -43,6 +45,13 @@ pub const HIGHLIGHT_COLUMNS: &str = "id, item_id, quote_text, note_markdown, pag
 
 pub const HIGHLIGHT_WITH_ITEM_COLUMNS: &str = "h.id, h.item_id, h.quote_text, h.note_markdown, \
     h.page_number, h.location_cfi, h.color, h.created_at, h.updated_at, \
+    i.title, i.author, i.type, i.file_format, i.file_path";
+
+pub const BOOKMARK_COLUMNS: &str = "id, item_id, page_number, location_cfi, title, note, \
+    created_at, updated_at";
+
+pub const BOOKMARK_WITH_ITEM_COLUMNS: &str = "b.id, b.item_id, b.page_number, b.location_cfi, \
+    b.title, b.note, b.created_at, b.updated_at, \
     i.title, i.author, i.type, i.file_format, i.file_path";
 
 pub const NOTE_COLUMNS: &str = "id, title, content, folder, tags_json, item_id, is_pinned, \
@@ -324,6 +333,30 @@ pub fn map_highlight_with_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<High
         item_type: row.get(11)?,
         item_file_format: row.get(12)?,
         item_file_path: row.get(13)?,
+    })
+}
+
+pub fn map_bookmark(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bookmark> {
+    Ok(Bookmark {
+        id: row.get(0)?,
+        item_id: row.get(1)?,
+        page_number: row.get(2)?,
+        location_cfi: row.get(3)?,
+        title: row.get(4)?,
+        note: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
+    })
+}
+
+pub fn map_bookmark_with_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookmarkWithItem> {
+    Ok(BookmarkWithItem {
+        bookmark: map_bookmark(row)?,
+        item_title: row.get(8)?,
+        item_author: row.get(9)?,
+        item_type: row.get(10)?,
+        item_file_format: row.get(11)?,
+        item_file_path: row.get(12)?,
     })
 }
 

@@ -174,6 +174,26 @@ export function invalidateDeleteHighlight(
   ]);
 }
 
+export function invalidateBookmarkMutation(
+  queryClient: QueryClient,
+  itemId?: string,
+): Promise<void[]> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.bookmarks }),
+    itemId
+      ? queryClient.invalidateQueries({
+          queryKey: queryKeys.itemBookmarks(itemId),
+        })
+      : queryClient.invalidateQueries({
+          queryKey: queryKeys.itemBookmarksRoot,
+        }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.searchBookmarksFtsRoot,
+      refetchType: 'active',
+    }),
+  ]);
+}
+
 export function invalidateNoteMutation(
   queryClient: QueryClient,
   options?: { noteId?: string; includeCounts?: boolean },

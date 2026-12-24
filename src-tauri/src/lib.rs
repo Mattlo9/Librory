@@ -123,6 +123,12 @@ pub fn run() {
             commands::library::db_update_highlight,
             commands::library::db_search_highlights_fts,
             commands::library::db_delete_highlight,
+            commands::library::db_list_bookmarks_by_item,
+            commands::library::db_list_bookmarks_with_items,
+            commands::library::db_create_bookmark,
+            commands::library::db_update_bookmark,
+            commands::library::db_delete_bookmark,
+            commands::library::db_search_bookmarks_fts,
             commands::library::db_seed_sample_library,
             commands::library::db_clear_sample_library,
             // Notes, Flashcards, Study Sessions & SQL Stats commands

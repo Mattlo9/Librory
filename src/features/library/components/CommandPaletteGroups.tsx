@@ -1,4 +1,11 @@
-import { BookOpen, FolderTree, Hash, Highlighter, TextSearch } from 'lucide-react';
+import {
+  Bookmark as BookmarkIcon,
+  BookOpen,
+  FolderTree,
+  Hash,
+  Highlighter,
+  TextSearch,
+} from 'lucide-react';
 import { memo, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -12,6 +19,7 @@ import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_TYPE_SINGULAR } from '@/lib/text';
 import type {
   BookContentSearchHit,
+  BookmarkWithItem,
   FtsSearchResult,
   HighlightWithItem,
   ShelfWithCount,
@@ -47,6 +55,7 @@ interface CommandPaletteGroupsProps {
   contentHits: BookContentSearchHit[];
   totalContentHits: number;
   highlightsFtsResults: HighlightWithItem[];
+  bookmarksFtsResults: BookmarkWithItem[];
   matchingShelves: IndexedShelfEntry[];
   matchingTags: IndexedTagEntry[];
   quickActions: PaletteQuickAction[];
@@ -67,6 +76,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
   contentHits,
   totalContentHits,
   highlightsFtsResults,
+  bookmarksFtsResults,
   matchingShelves,
   matchingTags,
   quickActions,
@@ -249,6 +259,60 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
                       {unitLabel} {entry.page_number}
                     </Badge>
                   ) : null}
+                </CommandItem>
+              );
+            })}
+          </CommandGroup>
+        </>
+      ) : null}
+
+      {trimmedDebounced.length > 0 && bookmarksFtsResults.length > 0 ? (
+        <>
+          <CommandSeparator />
+          <CommandGroup heading="Marcadores (FTS5)">
+            {bookmarksFtsResults.slice(0, 8).map((entry) => {
+              const canReadLocally = isItemReadableLocally(
+                entry.item_file_path,
+                entry.item_file_format,
+              );
+              const unitLabel =
+                entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
+              const label =
+                entry.title.trim() ||
+                (unitLabel === 'cap.'
+                  ? `Capítulo ${entry.page_number}`
+                  : `Página ${entry.page_number}`);
+              return (
+                <CommandItem
+                  key={entry.id}
+                  value={`bookmark:${entry.id}`}
+                  onSelect={() =>
+                    onRunAndClose(() =>
+                      canReadLocally
+                        ? onOpenReader(entry.item_id, entry.page_number)
+                        : onSelectItem(entry.item_id),
+                    )
+                  }
+                  className="cursor-pointer justify-between gap-3"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <BookmarkIcon className="size-4 shrink-0 fill-accent-brand/25 text-accent-brand" />
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] font-medium text-foreground">
+                        {label}
+                      </p>
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        {entry.item_title}
+                        {entry.note.trim() ? ` · ${entry.note.trim()}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className="shrink-0 rounded-md font-mono text-[10px] font-normal tabular-nums text-muted-foreground"
+                  >
+                    {unitLabel} {entry.page_number}
+                  </Badge>
                 </CommandItem>
               );
             })}

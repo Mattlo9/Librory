@@ -567,7 +567,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
             // Redundant indexes dropped in 009 must be gone
             let dropped_count: i64 = conn
@@ -599,6 +599,16 @@ mod tests {
                 .unwrap()
                 != 0;
             assert!(has_cover_preset);
+
+            let has_bookmarks_table: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bookmarks')",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+                != 0;
+            assert!(has_bookmarks_table);
 
             let res = conn.execute("ATTACH DATABASE ':memory:' AS evil", []);
             assert!(res.is_err(), "ATTACH DATABASE must stay denied");
@@ -715,7 +725,7 @@ mod tests {
             .unwrap();
         }
 
-        // Opening with DbPool must accept legacy checksums, apply 9..=11, and compress legacy rows.
+        // Opening with DbPool must accept legacy checksums, apply 9..=12, and compress legacy rows.
         let pool = DbPool::open_file(&db_path, 2).expect("legacy db must upgrade cleanly");
         pool.with_read_tx(|tx| {
             let applied: Vec<i64> = tx
@@ -725,7 +735,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
             let (raw_len, zstd_len): (i64, i64) = tx
                 .query_row(

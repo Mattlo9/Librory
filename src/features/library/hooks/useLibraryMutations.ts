@@ -23,6 +23,7 @@ import {
 } from '@/services/shelfRepository';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
+import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import { useSelectionStore } from '@/store/selectionStore';
 import type {
   CreateItemInput,
@@ -39,6 +40,9 @@ function cleanupStoresAfterItemDeletion(deletedIds: readonly string[]): void {
   usePomodoroSessionStore.getState().clearDeletedBooks(deletedIds);
   useSelectionStore.getState().pruneSelection(deletedIds);
 
+  const workspace = useReaderWorkspaceStore.getState();
+  workspace.pruneDeletedItems(deletedIds);
+
   const navState = useNavigationStore.getState();
   if (navState.selectedItemId && deletedIds.includes(navState.selectedItemId)) {
     navState.setSelectedItemId(null);
@@ -49,11 +53,18 @@ function cleanupStoresAfterItemDeletion(deletedIds: readonly string[]): void {
   ) {
     navState.setCoverEditorItemId(null);
   }
-  if (
-    navState.readerTarget &&
-    deletedIds.includes(navState.readerTarget.itemId)
-  ) {
-    navState.closeReader();
+  if (navState.readerTarget) {
+    const nextWorkspace = useReaderWorkspaceStore.getState();
+    const activeTab =
+      nextWorkspace.tabs.find((t) => t.id === nextWorkspace.activeTabId) ??
+      nextWorkspace.tabs[0];
+    if (!activeTab) {
+      navState.closeReader();
+    } else if (deletedIds.includes(navState.readerTarget.itemId)) {
+      useNavigationStore.setState({
+        readerTarget: { itemId: activeTab.itemId },
+      });
+    }
   }
 }
 
@@ -148,6 +159,11 @@ export function useUpdateItem() {
       if (hasTitleOrAuthor || hasType) {
         invalidations.push(
           queryClient.invalidateQueries({ queryKey: queryKeys.highlights }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.bookmarks }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.searchBookmarksFtsRoot,
+            refetchType: 'active',
+          }),
         );
       }
       if (hasTitleOrAuthor) {

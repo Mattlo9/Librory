@@ -12,6 +12,11 @@ const SHORTCUTS = [
   { keys: ['Esc'], label: 'Limpiar selección o cerrar' },
   { keys: ['Alt', '1–9'], label: 'Cambiar sección principal' },
   { keys: ['Alt', '0'], label: 'Ir a Ajustes' },
+  { keys: ['B'], label: 'Lector: guardar/quitar marcador' },
+  { keys: ['Shift', 'B'], label: 'Lector: abrir lista de marcadores' },
+  { keys: ['Ctrl', '\\'], label: 'Lector: alternar vista dividida' },
+  { keys: ['Ctrl', 'W'], label: 'Lector: cerrar pestaña activa' },
+  { keys: ['Ctrl', 'Tab'], label: 'Lector: cambiar de pestaña' },
 ] as const;
 
 export function ShortcutsAndAboutSection() {

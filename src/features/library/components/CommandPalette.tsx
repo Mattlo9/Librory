@@ -1,8 +1,10 @@
 import {
   BarChart3,
+  BookOpen,
   Brain,
   CheckSquare,
   Clock,
+  Columns2,
   DatabaseBackup,
   FileText,
   FolderPlus,
@@ -44,6 +46,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Kbd } from '@/components/ui/kbd';
+import { useSearchBookmarksFts } from '@/features/bookmarks/hooks/useBookmarks';
 import { useSearchHighlightsFts } from '@/features/highlights/hooks/useHighlights';
 import {
   CommandPaletteGroups,
@@ -68,6 +71,7 @@ import { normalizeForSearch } from '@/lib/text';
 import { backupDatabase, backupFullLibrary } from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
+import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import { useSelectionStore } from '@/store/selectionStore';
 import type { ItemStatus, ShelfWithCount, TagWithCount } from '@/types/domain';
 
@@ -128,9 +132,13 @@ function CommandPaletteContent({
   const activeStatusFilter = useNavigationStore((s) => s.activeStatusFilter);
   const setActiveStatusFilter = useNavigationStore((s) => s.setActiveStatusFilter);
   const setSelectedItemId = useNavigationStore((s) => s.setSelectedItemId);
+  const readerTarget = useNavigationStore((s) => s.readerTarget);
   const openReader = useNavigationStore((s) => s.openReader);
+  const resumeReader = useNavigationStore((s) => s.resumeReader);
   const openNote = useNavigationStore((s) => s.openNote);
   const openContentSearch = useNavigationStore((s) => s.openContentSearch);
+  const readerTabsCount = useReaderWorkspaceStore((s) => s.tabs.length);
+  const toggleReaderSplit = useReaderWorkspaceStore((s) => s.toggleSplit);
 
   const viewMode = usePreferencesStore((s) => s.viewMode);
   const setViewMode = usePreferencesStore((s) => s.setViewMode);
@@ -147,6 +155,9 @@ function CommandPaletteContent({
 
   const searchQuery = useSearchItemsFts(debouncedQuery, true);
   const highlightsSearchQuery = useSearchHighlightsFts(debouncedQuery, true, {
+    limit: 8,
+  });
+  const bookmarksSearchQuery = useSearchBookmarksFts(debouncedQuery, true, {
     limit: 8,
   });
   const contentSearchQuery = useBookContentSearch(
@@ -237,6 +248,29 @@ function CommandPaletteContent({
       icon: ReactNode;
       run: () => void;
     }> = [
+      ...(readerTabsCount > 0 && !readerTarget
+        ? [
+            {
+              id: 'resume-reader',
+              label: `Volver al lector (${readerTabsCount} ${readerTabsCount === 1 ? 'pestaña' : 'pestañas'})`,
+              keywords: 'lector pdf epub pestañas volver continuar lectura',
+              icon: <BookOpen className="size-4" />,
+              run: resumeReader,
+            },
+          ]
+        : []),
+      ...(readerTarget !== null
+        ? [
+            {
+              id: 'toggle-reader-split',
+              label: 'Alternar vista dividida en el lector',
+              keywords: 'vista dividida split paralela lector dos paneles nota',
+              shortcut: 'Ctrl+\\',
+              icon: <Columns2 className="size-4" />,
+              run: toggleReaderSplit,
+            },
+          ]
+        : []),
       ...navActions,
       ...(onImportFiles
         ? [
@@ -445,12 +479,16 @@ function CommandPaletteContent({
     onImportFiles,
     openContentSearch,
     openNote,
+    readerTabsCount,
+    readerTarget,
+    resumeReader,
     seedSampleAsync,
     selectionMode,
     setActiveStatusFilter,
     setSelectionMode,
     setTheme,
     setViewMode,
+    toggleReaderSplit,
     viewMode,
   ]);
 
@@ -482,6 +520,8 @@ function CommandPaletteContent({
   const ftsResults = trimmedDebounced.length > 0 ? (searchQuery.data ?? []) : [];
   const highlightsFtsResults =
     trimmedDebounced.length > 0 ? (highlightsSearchQuery.data ?? []) : [];
+  const bookmarksFtsResults =
+    trimmedDebounced.length > 0 ? (bookmarksSearchQuery.data ?? []) : [];
   const contentHits =
     trimmedDebounced.length >= MIN_CONTENT_FTS_CHARS
       ? (contentSearchQuery.data?.hits ?? [])
@@ -494,6 +534,7 @@ function CommandPaletteContent({
     ftsResults.length > 0 ||
     contentHits.length > 0 ||
     highlightsFtsResults.length > 0 ||
+    bookmarksFtsResults.length > 0 ||
     matchingShelves.length > 0 ||
     matchingTags.length > 0 ||
     quickActions.length > 0;
@@ -521,7 +562,7 @@ function CommandPaletteContent({
               maxLength={256}
               value={query}
               onValueChange={setQuery}
-              placeholder="Buscar títulos, autores, subrayados (FTS5), estanterías o comandos..."
+              placeholder="Buscar títulos, autores, marcadores, subrayados (FTS5) o comandos..."
             />
           </div>
           <Kbd
@@ -537,7 +578,8 @@ function CommandPaletteContent({
           !isDebouncingFts &&
           !searchQuery.isFetching &&
           !contentSearchQuery.isFetching &&
-          !highlightsSearchQuery.isFetching ? (
+          !highlightsSearchQuery.isFetching &&
+          !bookmarksSearchQuery.isFetching ? (
             <CommandEmpty className="py-8 text-center text-xs text-muted-foreground">
               Sin coincidencias para &ldquo;{query}&rdquo;.
             </CommandEmpty>
@@ -552,6 +594,7 @@ function CommandPaletteContent({
             contentHits={contentHits}
             totalContentHits={totalContentHits}
             highlightsFtsResults={highlightsFtsResults}
+            bookmarksFtsResults={bookmarksFtsResults}
             matchingShelves={matchingShelves}
             matchingTags={matchingTags}
             quickActions={quickActions}

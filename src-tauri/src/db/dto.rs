@@ -260,6 +260,51 @@ pub struct UpdateHighlightInput {
 
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Bookmark {
+    pub id: String,
+    pub item_id: String,
+    pub page_number: i64,
+    pub location_cfi: Option<String>,
+    pub title: String,
+    pub note: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct BookmarkWithItem {
+    #[serde(flatten)]
+    pub bookmark: Bookmark,
+    pub item_title: String,
+    pub item_author: String,
+    pub item_type: String,
+    pub item_file_format: String,
+    pub item_file_path: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CreateBookmarkInput {
+    pub item_id: String,
+    pub page_number: i64,
+    pub location_cfi: Option<String>,
+    pub title: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct UpdateBookmarkInput {
+    pub title: Option<String>,
+    pub note: Option<String>,
+    pub page_number: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub location_cfi: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NoteWithItem {
     pub id: String,
     pub title: String,

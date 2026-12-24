@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  Bookmark,
   CheckCircle2,
   ExternalLink,
   Highlighter,
@@ -75,6 +76,12 @@ interface ReaderShellProps {
   onOpenExternal: () => void;
   externalActionLabel?: string;
   onClose: () => void;
+  embedded?: boolean;
+  compact?: boolean;
+  isCurrentPageBookmarked?: boolean;
+  bookmarksCount?: number;
+  onToggleBookmark?: () => void;
+  toastActionLabel?: string;
   children: ReactNode;
 }
 
@@ -112,6 +119,12 @@ export function ReaderShell({
   onOpenExternal,
   externalActionLabel = 'Abrir en aplicación externa',
   onClose,
+  embedded = false,
+  compact = false,
+  isCurrentPageBookmarked = false,
+  bookmarksCount = 0,
+  onToggleBookmark,
+  toastActionLabel = 'Ver panel',
   children,
 }: ReaderShellProps) {
   const progressPercent =
@@ -121,27 +134,31 @@ export function ReaderShell({
   const isFinished = item.status === 'finished';
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background">
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2.5 border-b border-border bg-sidebar px-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={onClose}
-            className="shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-3.5" />
-            <span>Biblioteca</span>
-          </Button>
+    <div className="flex h-full w-full flex-col overflow-hidden bg-background">
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {!embedded ? (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={onClose}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <ArrowLeft className="size-3.5" />
+                <span>Biblioteca</span>
+              </Button>
 
-          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
+              <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
+            </>
+          ) : null}
 
           <div className="flex min-w-0 items-baseline gap-2">
             <p className="truncate font-sans text-xs font-medium tracking-tight text-foreground">
               {item.title}
             </p>
-            {item.author ? (
+            {item.author && !compact ? (
               <p className="hidden truncate font-serif text-[11px] italic text-muted-foreground md:block">
                 — {item.author}
               </p>
@@ -149,7 +166,7 @@ export function ReaderShell({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {totalPages > 0 ? (
             <div
               title={
@@ -157,7 +174,10 @@ export function ReaderShell({
                   ? `Capítulo ${currentPage} de ${totalPages} (${progressPercent}%)`
                   : `Página ${currentPage} de ${totalPages} (${progressPercent}%)`
               }
-              className="hidden items-center gap-2 md:flex"
+              className={cn(
+                'hidden items-center gap-2',
+                compact ? '2xl:flex' : 'md:flex',
+              )}
             >
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                 {unitLabel} {currentPage} / {totalPages}
@@ -176,11 +196,54 @@ export function ReaderShell({
 
           {headerControls}
 
+          {onToggleBookmark ? (
+            <Button
+              type="button"
+              variant={isCurrentPageBookmarked ? 'secondary' : 'outline'}
+              size="xs"
+              aria-pressed={isCurrentPageBookmarked}
+              aria-label={
+                isCurrentPageBookmarked
+                  ? 'Quitar marcador de la posición actual'
+                  : 'Guardar marcador en la posición actual'
+              }
+              title={
+                isCurrentPageBookmarked
+                  ? 'Quitar marcador (B) · Shift+B para lista'
+                  : 'Guardar marcador (B) · Shift+B para lista'
+              }
+              onClick={onToggleBookmark}
+              className={cn(
+                'gap-1',
+                isCurrentPageBookmarked &&
+                  'border-accent-brand/40 bg-accent-brand/12 text-accent-brand hover:bg-accent-brand/20',
+              )}
+            >
+              <Bookmark
+                className={cn(
+                  'size-3.5',
+                  isCurrentPageBookmarked
+                    ? 'fill-accent-brand text-accent-brand'
+                    : 'text-accent-brand',
+                )}
+              />
+              {bookmarksCount > 0 ? (
+                <Badge
+                  variant="secondary"
+                  className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
+                >
+                  {bookmarksCount}
+                </Badge>
+              ) : null}
+            </Button>
+          ) : null}
+
           <Button
             type="button"
             variant={isFinished ? 'secondary' : 'outline'}
             size="xs"
             disabled={isSavingProgress || totalPages === 0}
+            title={isFinished ? 'Terminado' : 'Marcar terminado'}
             onClick={onToggleFinished}
             className={cn(
               isFinished
@@ -189,14 +252,19 @@ export function ReaderShell({
             )}
           >
             <CheckCircle2 className="size-3.5" />
-            <span className="hidden xl:inline">
-              {isFinished ? 'Terminado' : 'Marcar terminado'}
-            </span>
+            {!compact ? (
+              <span className="hidden xl:inline">
+                {isFinished ? 'Terminado' : 'Marcar terminado'}
+              </span>
+            ) : null}
           </Button>
 
-          <PomodoroWidget variant="reader" />
-
-          <ThemeMenu variant="ghost" size="icon-xs" />
+          {!embedded ? (
+            <>
+              <PomodoroWidget variant="reader" />
+              <ThemeMenu variant="ghost" size="icon-xs" />
+            </>
+          ) : null}
 
           <Button
             type="button"
@@ -221,7 +289,7 @@ export function ReaderShell({
             className="gap-1.5"
           >
             <NotebookPen className="size-3.5 text-accent-brand" />
-            <span className="hidden sm:inline">Notas</span>
+            {!compact ? <span className="hidden sm:inline">Notas</span> : null}
             <Badge
               variant="secondary"
               className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
@@ -244,7 +312,9 @@ export function ReaderShell({
             className="gap-1.5"
           >
             <Highlighter className="size-3.5 text-accent-brand" />
-            <span className="hidden sm:inline">Subrayados</span>
+            {!compact ? (
+              <span className="hidden sm:inline">Subrayados</span>
+            ) : null}
             <Badge
               variant="secondary"
               className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
@@ -333,17 +403,15 @@ export function ReaderShell({
               aria-live="polite"
               className="absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-border bg-popover/95 px-4 py-1.5 text-xs text-foreground shadow-xl backdrop-blur-md"
             >
-              <Highlighter className="size-3.5 text-accent-brand" />
+              <Bookmark className="size-3.5 text-accent-brand" />
               <span>{quickToast}</span>
-              {!sidePanelTab ? (
-                <button
-                  type="button"
-                  onClick={onDismissQuickToastToPanel}
-                  className="font-medium text-accent-brand hover:underline"
-                >
-                  Ver panel
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={onDismissQuickToastToPanel}
+                className="font-medium text-accent-brand hover:underline"
+              >
+                {toastActionLabel}
+              </button>
             </div>
           ) : null}
         </div>
@@ -368,6 +436,7 @@ export function ReaderShell({
             pendingQuoteInsert={pendingNoteQuote}
             onConsumeQuoteInsert={onConsumeQuoteInsert}
             onClose={() => onSidePanelTabChange(null)}
+            compact={compact}
           />
         ) : null}
       </div>

@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Columns2,
   Database,
   ExternalLink,
   FolderOpen,
@@ -43,6 +44,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
   const openBook = useOpenBookExternally();
   const revealBook = useRevealBookInExplorer();
   const openContentSearch = useNavigationStore((s) => s.openContentSearch);
+  const openReaderInSplit = useNavigationStore((s) => s.openReaderInSplit);
   const setCoverEditorItemId = useNavigationStore(
     (s) => s.setCoverEditorItemId,
   );
@@ -175,6 +177,18 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
                 : isEpub
                   ? 'Leer EPUB'
                   : 'Leer PDF'}
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() =>
+                openReaderInSplit({ kind: 'book', itemId: item.id })
+              }
+            >
+              <Columns2 className="size-3" />
+              Vista dividida
             </Button>
 
             <Button

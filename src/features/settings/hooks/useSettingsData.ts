@@ -12,6 +12,7 @@ import {
 } from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
+import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import { useSelectionStore } from '@/store/selectionStore';
 
 export function useStorageUsage() {
@@ -44,6 +45,8 @@ export function useSettingsBackupActions() {
     onSuccess: async () => {
       useSelectionStore.getState().clearSelection();
       useNavigationStore.getState().setSelectedItemId(null);
+      useNavigationStore.getState().closeReader();
+      useReaderWorkspaceStore.getState().resetWorkspace();
       usePreferencesStore.getState().setLinkedBookPref(null);
       await queryClient.resetQueries();
       await Promise.all([

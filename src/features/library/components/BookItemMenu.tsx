@@ -2,6 +2,7 @@ import {
   BookOpen,
   CheckSquare,
   CircleDot,
+  Columns2,
   ExternalLink,
   ImagePlus,
   MoreHorizontal,
@@ -35,6 +36,7 @@ import {
 export interface BookItemActions {
   onSelect: (id: string) => void;
   onOpenReader?: (id: string) => void;
+  onOpenReaderInSplit?: (id: string) => void;
   onOpenExternally: (item: LibraryItemWithRelations) => void;
   onEditCover?: (item: LibraryItemWithRelations) => void;
   onChangeStatus: (item: LibraryItemWithRelations, status: ItemStatus) => void;
@@ -69,6 +71,16 @@ function BookMenuBody({
         >
           <BookOpen className="size-3.5" />
           <span>Leer en lector integrado</span>
+        </DropdownMenuItem>
+      ) : null}
+
+      {canReadLocally && actions.onOpenReaderInSplit ? (
+        <DropdownMenuItem
+          className="text-xs"
+          onSelect={() => actions.onOpenReaderInSplit?.(item.id)}
+        >
+          <Columns2 className="size-3.5" />
+          <span>Abrir en vista dividida</span>
         </DropdownMenuItem>
       ) : null}
 

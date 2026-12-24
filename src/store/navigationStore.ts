@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import { useSelectionStore } from '@/store/selectionStore';
 import type { ItemStatus, ItemType, NavigationSection } from '@/types/domain';
 
@@ -53,6 +54,16 @@ export interface NavigationState {
   setSelectedItemId: (id: string | null) => void;
   setCoverEditorItemId: (id: string | null) => void;
   openReader: (itemId: string, page?: number, searchQuery?: string) => void;
+  openReaderInSplit: (
+    target:
+      | { kind: 'book'; itemId: string; page?: number; searchQuery?: string }
+      | {
+          kind: 'note';
+          noteId?: string | null;
+          fallbackBookItemId?: string | null;
+        },
+  ) => void;
+  resumeReader: () => void;
   closeReader: () => void;
   openNote: (noteId: string) => void;
   clearPendingNoteId: () => void;
@@ -157,6 +168,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   setCoverEditorItemId: (coverEditorItemId) => set({ coverEditorItemId }),
 
   openReader: (itemId, page, searchQuery) => {
+    useReaderWorkspaceStore.getState().openTab(itemId, { page, searchQuery });
     set({
       readerTarget: { itemId, page, searchQuery },
       selectedItemId: null,
@@ -166,7 +178,83 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     useSelectionStore.getState().clearSelection();
   },
 
-  closeReader: () => set({ readerTarget: null }),
+  openReaderInSplit: (target) => {
+    const workspace = useReaderWorkspaceStore.getState();
+    if (target.kind === 'book') {
+      if (workspace.tabs.length === 0) {
+        workspace.openTab(target.itemId, {
+          page: target.page,
+          searchQuery: target.searchQuery,
+        });
+      } else {
+        workspace.openSplitBook(target.itemId, {
+          page: target.page,
+          searchQuery: target.searchQuery,
+        });
+      }
+      const nextWorkspace = useReaderWorkspaceStore.getState();
+      const activeTab =
+        nextWorkspace.tabs.find((t) => t.id === nextWorkspace.activeTabId) ??
+        nextWorkspace.tabs[0];
+      if (activeTab) {
+        set({
+          readerTarget: { itemId: activeTab.itemId },
+          selectedItemId: null,
+          coverEditorItemId: null,
+          commandPaletteOpen: false,
+        });
+        useSelectionStore.getState().clearSelection();
+      }
+      return;
+    }
+
+    if (workspace.tabs.length === 0 && target.fallbackBookItemId) {
+      workspace.openTab(target.fallbackBookItemId);
+    }
+    const afterEnsure = useReaderWorkspaceStore.getState();
+    if (afterEnsure.tabs.length === 0) {
+      if (target.noteId) {
+        get().openNote(target.noteId);
+      }
+      return;
+    }
+    afterEnsure.openSplitNote(target.noteId ?? null);
+    const activeTab =
+      afterEnsure.tabs.find((t) => t.id === afterEnsure.activeTabId) ??
+      afterEnsure.tabs[0];
+    if (activeTab) {
+      set({
+        readerTarget: { itemId: activeTab.itemId },
+        selectedItemId: null,
+        coverEditorItemId: null,
+        commandPaletteOpen: false,
+      });
+      useSelectionStore.getState().clearSelection();
+    }
+  },
+
+  resumeReader: () => {
+    const workspace = useReaderWorkspaceStore.getState();
+    const activeTab =
+      workspace.tabs.find((t) => t.id === workspace.activeTabId) ??
+      workspace.tabs[0];
+    if (!activeTab) return;
+    set({
+      readerTarget: { itemId: activeTab.itemId },
+      selectedItemId: null,
+      coverEditorItemId: null,
+      commandPaletteOpen: false,
+    });
+    useSelectionStore.getState().clearSelection();
+  },
+
+  closeReader: () => {
+    const workspace = useReaderWorkspaceStore.getState();
+    if (workspace.activeTabId) {
+      workspace.clearTabJump(workspace.activeTabId);
+    }
+    set({ readerTarget: null });
+  },
 
   openNote: (noteId) => {
     set({

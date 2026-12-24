@@ -202,7 +202,8 @@ describe('Phase 2 state split & zero-churn hot paths', () => {
       expect(ALL_RESETTABLE_STORAGE_KEYS).toContain(PREFS_STORAGE_KEY);
       expect(ALL_RESETTABLE_STORAGE_KEYS).toContain(LEGACY_UI_STORAGE_KEY);
       expect(ALL_RESETTABLE_STORAGE_KEYS).toContain(LEGACY_POMODORO_STORAGE_KEY);
-      expect(ALL_RESETTABLE_STORAGE_KEYS.length).toBe(6);
+      expect(ALL_RESETTABLE_STORAGE_KEYS).toContain('librory-reader-workspace-v1');
+      expect(ALL_RESETTABLE_STORAGE_KEYS.length).toBe(7);
     } finally {
       const { usePreferencesStore } = await import('@/store/preferencesStore');
       usePreferencesStore.setState({

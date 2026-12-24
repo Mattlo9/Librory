@@ -1,8 +1,9 @@
 use crate::db::dto::{
-    CreateHighlightInput, CreateItemInput, CreateShelfInput, CreateTagInput, FtsSearchResult,
-    Highlight, HighlightWithItem, ItemFilePathsRow, ItemFilter, LibraryItem,
-    LibraryItemWithRelations, NavigationCounts, SaveReadingProgressInput, Shelf, ShelfWithCount,
-    Tag, TagWithCount, UpdateHighlightInput, UpdateItemInput, UpdateShelfInput, UpdateTagInput,
+    Bookmark, BookmarkWithItem, CreateBookmarkInput, CreateHighlightInput, CreateItemInput,
+    CreateShelfInput, CreateTagInput, FtsSearchResult, Highlight, HighlightWithItem,
+    ItemFilePathsRow, ItemFilter, LibraryItem, LibraryItemWithRelations, NavigationCounts,
+    SaveReadingProgressInput, Shelf, ShelfWithCount, Tag, TagWithCount, UpdateBookmarkInput,
+    UpdateHighlightInput, UpdateItemInput, UpdateShelfInput, UpdateTagInput,
 };
 use crate::db::{repos, DbState};
 use crate::error::AppError;
@@ -407,6 +408,74 @@ pub async fn db_delete_highlight(
 ) -> Result<(), AppError> {
     state
         .run_write(move |conn| repos::highlights::delete_highlight(conn, &id))
+        .await
+}
+
+// ============================================================================
+// Bookmark Commands
+// ============================================================================
+
+#[tauri::command]
+pub async fn db_list_bookmarks_by_item(
+    state: tauri::State<'_, DbState>,
+    item_id: String,
+) -> Result<Vec<Bookmark>, AppError> {
+    state
+        .run_read(move |conn| repos::bookmarks::list_bookmarks_by_item(conn, &item_id))
+        .await
+}
+
+#[tauri::command]
+pub async fn db_list_bookmarks_with_items(
+    state: tauri::State<'_, DbState>,
+) -> Result<Vec<BookmarkWithItem>, AppError> {
+    state
+        .run_read(repos::bookmarks::list_bookmarks_with_items)
+        .await
+}
+
+#[tauri::command]
+pub async fn db_create_bookmark(
+    state: tauri::State<'_, DbState>,
+    input: CreateBookmarkInput,
+) -> Result<Bookmark, AppError> {
+    state
+        .run_write(move |conn| repos::bookmarks::insert_bookmark(conn, input))
+        .await
+}
+
+#[tauri::command]
+pub async fn db_update_bookmark(
+    state: tauri::State<'_, DbState>,
+    id: String,
+    patch: UpdateBookmarkInput,
+) -> Result<Option<Bookmark>, AppError> {
+    state
+        .run_write(move |conn| repos::bookmarks::update_bookmark(conn, &id, patch))
+        .await
+}
+
+#[tauri::command]
+pub async fn db_delete_bookmark(
+    state: tauri::State<'_, DbState>,
+    id: String,
+) -> Result<(), AppError> {
+    state
+        .run_write(move |conn| repos::bookmarks::delete_bookmark(conn, &id))
+        .await
+}
+
+#[tauri::command]
+pub async fn db_search_bookmarks_fts(
+    state: tauri::State<'_, DbState>,
+    query: String,
+    item_id: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<BookmarkWithItem>, AppError> {
+    state
+        .run_read(move |conn| {
+            repos::bookmarks::search_bookmarks_fts(conn, &query, item_id.as_deref(), limit)
+        })
         .await
 }
 

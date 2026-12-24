@@ -273,6 +273,40 @@ export interface UpdateHighlightInput {
   color?: HighlightColor;
 }
 
+export interface Bookmark {
+  id: string;
+  item_id: string;
+  page_number: number;
+  location_cfi: string | null;
+  title: string;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BookmarkWithItem extends Bookmark {
+  item_title: string;
+  item_author: string;
+  item_type: ItemType;
+  item_file_format: FileFormat;
+  item_file_path: string;
+}
+
+export interface CreateBookmarkInput {
+  item_id: string;
+  page_number: number;
+  location_cfi?: string | null;
+  title?: string;
+  note?: string;
+}
+
+export interface UpdateBookmarkInput {
+  title?: string;
+  note?: string;
+  page_number?: number;
+  location_cfi?: string | null;
+}
+
 export interface SaveReadingProgressInput {
   itemId: string;
   currentPage: number;
