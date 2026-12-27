@@ -3,7 +3,8 @@ pub mod migrations;
 pub mod repos;
 
 use crate::error::AppError;
-use crate::services::storage::{restrict_file_permissions, retry_fs_op};
+use crate::services::storage::{restrict_dir_permissions, restrict_file_permissions, retry_fs_op};
+use crate::validation::ensure_not_symlink;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -201,6 +202,7 @@ pub type DbState = DbPool;
 impl DbPool {
     /// Creates a file-backed WAL `DbPool` (intended for app startup and multi-connection tests).
     pub fn open_file(db_path: &Path, read_pool_size: usize) -> Result<Self, AppError> {
+        ensure_private_db_file(db_path)?;
         let mut writer_conn = Connection::open(db_path)
             .map_err(|err| AppError::from_sqlite("Error abriendo base de datos", err))?;
         restrict_file_permissions(db_path);
@@ -343,6 +345,8 @@ impl DbPool {
                 "No se puede restaurar sobre una base de datos en memoria.",
             ));
         };
+        ensure_not_symlink(db_path).map_err(AppError::validation)?;
+        ensure_not_symlink(staged_db_path).map_err(AppError::validation)?;
         let parent = db_path
             .parent()
             .ok_or_else(|| AppError::io("No se pudo resolver la carpeta de la base de datos."))?;
@@ -359,9 +363,8 @@ impl DbPool {
         }
         let _ = writer_guard.take();
 
-        remove_wal_sidecars(db_path);
-
         let reopen_pool = |target_db: &Path, pool_readers: &ReaderPool, size: usize| {
+            ensure_private_db_file(target_db)?;
             let mut new_conn = Connection::open(target_db)
                 .map_err(|err| AppError::from_sqlite("Error reabriendo base de datos", err))?;
             restrict_file_permissions(target_db);
@@ -371,41 +374,101 @@ impl DbPool {
             Ok::<Connection, AppError>(new_conn)
         };
 
-        let restore_original_db = |writer_slot: &mut Option<Connection>| {
-            remove_wal_sidecars(db_path);
+        let restore_original_db = |writer_slot: &mut Option<Connection>| -> Result<(), AppError> {
+            let mut rollback_errors: Vec<String> = Vec::new();
+            if let Err(err) = remove_wal_sidecars(db_path) {
+                rollback_errors.push(err.message);
+            }
             if rollback_db_path.exists() {
-                if db_path.exists() {
-                    let _ = retry_fs_op(|| fs::remove_file(db_path));
+                if db_path.exists() && retry_fs_op(|| fs::remove_file(db_path)).is_err() {
+                    rollback_errors.push(
+                        "No se pudo eliminar la base de datos fallida antes de revertir."
+                            .to_string(),
+                    );
                 }
-                let _ = retry_fs_op(|| fs::rename(&rollback_db_path, db_path));
+                if retry_fs_op(|| fs::rename(&rollback_db_path, db_path)).is_err() {
+                    rollback_errors.push(format!(
+                        "No se pudo restaurar la base de datos original desde '{}'.",
+                        rollback_db_path.display()
+                    ));
+                }
             }
             match reopen_pool(db_path, &self.readers, self.read_pool_size) {
                 Ok(orig_conn) => {
                     *writer_slot = Some(orig_conn);
                 }
-                Err(_) => {
+                Err(err) => {
                     self.readers.resume_empty();
+                    rollback_errors.push(format!(
+                        "No se pudo reabrir la base de datos original ({}).",
+                        err.message
+                    ));
                 }
+            }
+            if rollback_errors.is_empty() {
+                Ok(())
+            } else {
+                Err(AppError::io(format!(
+                    "Error revirtiendo la restauración ({}). Copia de seguridad local conservada en '{}'.",
+                    rollback_errors.join(" "),
+                    rollback_db_path.display()
+                )))
             }
         };
 
+        if let Err(sidecar_err) = remove_wal_sidecars(db_path) {
+            if let Err(rollback_err) = restore_original_db(&mut writer_guard) {
+                return Err(AppError::io(format!(
+                    "{} {}",
+                    sidecar_err.message, rollback_err.message
+                )));
+            }
+            return Err(sidecar_err);
+        }
+
+        if let Err(sym_err) = ensure_not_symlink(db_path).map_err(AppError::validation) {
+            if let Err(rollback_err) = restore_original_db(&mut writer_guard) {
+                return Err(AppError::io(format!(
+                    "{} {}",
+                    sym_err.message, rollback_err.message
+                )));
+            }
+            return Err(sym_err);
+        }
+
         if db_path.exists() && retry_fs_op(|| fs::rename(db_path, &rollback_db_path)).is_err() {
-            restore_original_db(&mut writer_guard);
-            return Err(AppError::io(
+            let base_err = AppError::io(
                 "No se pudo apartar la base de datos actual para restaurar el respaldo.",
-            ));
+            );
+            if let Err(rollback_err) = restore_original_db(&mut writer_guard) {
+                return Err(AppError::io(format!(
+                    "{} {}",
+                    base_err.message, rollback_err.message
+                )));
+            }
+            return Err(base_err);
         }
 
         if retry_fs_op(|| fs::rename(staged_db_path, db_path)).is_err() {
-            restore_original_db(&mut writer_guard);
-            return Err(AppError::io(
-                "No se pudo colocar la base de datos restaurada en su ubicación.",
-            ));
+            let base_err =
+                AppError::io("No se pudo colocar la base de datos restaurada en su ubicación.");
+            if let Err(rollback_err) = restore_original_db(&mut writer_guard) {
+                return Err(AppError::io(format!(
+                    "{} {}",
+                    base_err.message, rollback_err.message
+                )));
+            }
+            return Err(base_err);
         }
         restrict_file_permissions(db_path);
 
         if let Err(err) = on_swap_files() {
-            restore_original_db(&mut writer_guard);
+            if let Err(rollback_err) = restore_original_db(&mut writer_guard) {
+                return Err(AppError::io(format!(
+                    "{} {}",
+                    err.message, rollback_err.message
+                )));
+            }
             return Err(err);
         }
 
@@ -420,7 +483,12 @@ impl DbPool {
             Err(err) => {
                 self.readers.drain();
                 on_rollback_files();
-                restore_original_db(&mut writer_guard);
+                if let Err(rollback_err) = restore_original_db(&mut writer_guard) {
+                    return Err(AppError::io(format!(
+                        "{} {}",
+                        err.message, rollback_err.message
+                    )));
+                }
                 Err(err)
             }
         }
@@ -487,16 +555,61 @@ impl DbPool {
     }
 }
 
-pub(crate) fn remove_wal_sidecars(db_path: &Path) {
+pub(crate) fn ensure_private_db_file(db_path: &Path) -> Result<(), AppError> {
+    ensure_not_symlink(db_path).map_err(AppError::validation)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(db_path)
+        {
+            Ok(_file) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                restrict_file_permissions(db_path);
+            }
+            Err(_) => {
+                return Err(AppError::io(
+                    "No se pudo crear el archivo de base de datos con permisos privados.",
+                ));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = db_path;
+    }
+    Ok(())
+}
+
+pub(crate) fn remove_wal_sidecars(db_path: &Path) -> Result<(), AppError> {
     let base = db_path.to_string_lossy();
-    let wal_path = Path::new(&format!("{base}-wal")).to_path_buf();
-    let shm_path = Path::new(&format!("{base}-shm")).to_path_buf();
-    if wal_path.exists() {
-        let _ = retry_fs_op(|| fs::remove_file(&wal_path));
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = PathBuf::from(format!("{base}{suffix}"));
+        match fs::symlink_metadata(&sidecar) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(AppError::validation(
+                        "Se detectó un enlace simbólico en un archivo auxiliar de la base de datos.",
+                    ));
+                }
+                retry_fs_op(|| fs::remove_file(&sidecar)).map_err(|_| {
+                    AppError::io(
+                        "No se pudo limpiar los archivos auxiliares WAL/SHM de la base de datos.",
+                    )
+                })?;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                return Err(AppError::io(
+                    "No se pudo verificar los archivos auxiliares WAL/SHM de la base de datos.",
+                ));
+            }
+        }
     }
-    if shm_path.exists() {
-        let _ = retry_fs_op(|| fs::remove_file(&shm_path));
-    }
+    Ok(())
 }
 
 fn restrict_wal_sidecar_permissions(db_path: &Path) {
@@ -514,6 +627,7 @@ fn restrict_wal_sidecar_permissions(db_path: &Path) {
 pub fn init_db(app: &tauri::AppHandle) -> Result<DbState, Box<dyn std::error::Error>> {
     let config_dir = app.path().app_config_dir()?;
     std::fs::create_dir_all(&config_dir)?;
+    restrict_dir_permissions(&config_dir);
     let db_path = config_dir.join("library.db");
     let pool = DbPool::open_file(&db_path, DEFAULT_READ_POOL_SIZE)
         .map_err(|err| std::io::Error::other(err.message))?;

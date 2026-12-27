@@ -3,6 +3,8 @@ import {
   canvasToWebpBytes,
   COVER_MAX_HEIGHT,
   COVER_TARGET_WIDTH,
+  MAX_RASTER_COVER_DIMENSION,
+  MAX_RASTER_COVER_PIXELS,
 } from '@/lib/imageEncoding';
 import { cleanMetadataString } from '@/lib/validation';
 import type {
@@ -291,13 +293,29 @@ function drawRasterToWhiteCanvas(
   srcBytes: Uint8ClampedArray,
   targetCanvas: HTMLCanvasElement,
 ): boolean {
-  if (raster.width <= 0 || raster.height <= 0) {
+  if (
+    !Number.isInteger(raster.width) ||
+    !Number.isInteger(raster.height) ||
+    !Number.isInteger(raster.stride) ||
+    raster.width <= 0 ||
+    raster.height <= 0 ||
+    raster.width > MAX_RASTER_COVER_DIMENSION ||
+    raster.height > MAX_RASTER_COVER_DIMENSION ||
+    raster.width * raster.height > MAX_RASTER_COVER_PIXELS
+  ) {
     return false;
   }
 
   const targetWidth = Math.max(1, Math.min(COVER_TARGET_WIDTH, raster.width));
   const targetHeight = Math.max(1, Math.min(COVER_MAX_HEIGHT, raster.height));
   const rowBytes = raster.width * 4;
+  if (raster.stride < rowBytes) {
+    return false;
+  }
+  const expectedBytes = (raster.height - 1) * raster.stride + rowBytes;
+  if (srcBytes.byteLength < expectedBytes) {
+    return false;
+  }
 
   // Fast path: raster already fits cover bounds, so composite directly onto the target
   // canvas ImageData with zero intermediate canvas allocation and zero drawImage copy.

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { READER_WORKSPACE_STORAGE_KEY } from '@/lib/storageKeys';
+import { isSafeItemId } from '@/lib/validation';
 import { createDedupLocalStorage } from '@/store/persistStorage';
 import { FILE_FORMATS, type FileFormat } from '@/types/domain';
 
@@ -112,7 +113,7 @@ function sanitizePositivePage(raw: unknown): number | undefined {
 function sanitizeItemId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 80) return null;
+  if (!isSafeItemId(trimmed)) return null;
   return trimmed;
 }
 

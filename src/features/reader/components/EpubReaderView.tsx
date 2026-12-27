@@ -80,7 +80,11 @@ import {
 import { extractSearchTokens } from '@/features/search/lib/snippet';
 import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
 import { cn } from '@/lib/utils';
-import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
+import {
+  isSafeHttpUrl,
+  isSafeItemId,
+  isSafeStoredBookPath,
+} from '@/lib/validation';
 import {
   parseChapterDocument,
   sanitizeChapterMarkupToHtml,
@@ -89,7 +93,6 @@ import {
   buildEpubAssetUrl,
   epubGetChapter,
   epubOpenBook,
-  openExternalUrl,
 } from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
 import type {
@@ -242,7 +245,14 @@ function normalizeScrollSnapshot(
   };
 }
 
+function escapeCssAttributeValue(value: string): string {
+  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(value)
+    : value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
 function getLegacyScrollEntry(itemId: string): ScrollSnapshot | null {
+  if (!isSafeItemId(itemId)) return null;
   if (!legacyScrollMapLoaded) {
     legacyScrollMapLoaded = true;
     try {
@@ -260,7 +270,9 @@ function getLegacyScrollEntry(itemId: string): ScrollSnapshot | null {
       legacyScrollMap = null;
     }
   }
-  return legacyScrollMap ? normalizeScrollSnapshot(legacyScrollMap[itemId]) : null;
+  return legacyScrollMap && Object.hasOwn(legacyScrollMap, itemId)
+    ? normalizeScrollSnapshot(legacyScrollMap[itemId])
+    : null;
 }
 
 function loadPrefs(): EpubReaderPrefs {
@@ -306,6 +318,7 @@ function savePrefs(prefs: EpubReaderPrefs): void {
 }
 
 function loadScrollSnapshot(itemId: string): ScrollSnapshot | null {
+  if (!isSafeItemId(itemId)) return null;
   const cached = scrollSnapshotCache.get(itemId);
   if (cached) {
     scrollSnapshotCache.delete(itemId);
@@ -344,6 +357,7 @@ function saveScrollSnapshot(
   chapterIndex: number,
   ratio: number,
 ): void {
+  if (!isSafeItemId(itemId)) return;
   const clampedRatio = Math.min(1, Math.max(0, Number(ratio.toFixed(4))));
   const existing = scrollSnapshotCache.get(itemId);
   if (
@@ -850,10 +864,7 @@ export function EpubReaderView({
     if (anchorId) {
       pendingAnchorRef.current = null;
       pendingInitialScrollRef.current = false;
-      const escaped =
-        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-          ? CSS.escape(anchorId)
-          : anchorId.replace(/"/g, '\\"');
+      const escaped = escapeCssAttributeValue(anchorId);
       const targetEl = proseEl.querySelector(`[data-epub-id="${escaped}"]`);
       if (targetEl instanceof HTMLElement) {
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -972,10 +983,7 @@ export function EpubReaderView({
         setSelectionPrompt(null);
         window.getSelection()?.removeAllRanges();
         if (anchorId && proseRef.current) {
-          const escaped =
-            typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-              ? CSS.escape(anchorId)
-              : anchorId.replace(/"/g, '\\"');
+          const escaped = escapeCssAttributeValue(anchorId);
           const targetEl = proseRef.current.querySelector(
             `[data-epub-id="${escaped}"]`,
           );
@@ -1282,7 +1290,7 @@ export function EpubReaderView({
     if (anchor.dataset.epubExternal === 'true') {
       const href = anchor.getAttribute('href');
       if (href && isSafeHttpUrl(href)) {
-        void openExternalUrl(href).catch(() => {});
+        useNavigationStore.getState().requestOpenExternalUrl(href);
       }
       return;
     }
@@ -1294,6 +1302,21 @@ export function EpubReaderView({
       );
       if (targetIndex !== undefined) {
         navigateToChapter(targetIndex, anchor.dataset.epubHash ?? null);
+      }
+    }
+  }
+
+  function handleProseAuxClick(event: ReactMouseEvent<HTMLElement>) {
+    if (event.button !== 1) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const anchor = target.closest('a');
+    if (!anchor) return;
+    event.preventDefault();
+    if (anchor.dataset.epubExternal === 'true') {
+      const href = anchor.getAttribute('href');
+      if (href && isSafeHttpUrl(href)) {
+        useNavigationStore.getState().requestOpenExternalUrl(href);
       }
     }
   }
@@ -1453,7 +1476,11 @@ export function EpubReaderView({
           variant="outline"
           size="xs"
           title="Abrir artículo original en el navegador"
-          onClick={() => void openExternalUrl(item.source_url ?? '')}
+          onClick={() =>
+            useNavigationStore
+              .getState()
+              .requestOpenExternalUrl(item.source_url ?? '')
+          }
           className="gap-1.5"
         >
           <Globe className="size-3.5" />
@@ -1806,6 +1833,7 @@ export function EpubReaderView({
                 ref={proseRef}
                 onMouseUp={handleProseMouseUp}
                 onClick={handleProseClick}
+                onAuxClick={handleProseAuxClick}
                 className={cn(
                   'epub-prose [contain:layout_style_paint] selection:bg-accent-brand/25',
                   prefs.fontFamily === 'serif' ? 'font-serif' : 'font-sans',
@@ -1852,7 +1880,11 @@ export function EpubReaderView({
                   {hasSourceUrl && item.source_url ? (
                     <button
                       type="button"
-                      onClick={() => void openExternalUrl(item.source_url ?? '')}
+                      onClick={() =>
+            useNavigationStore
+              .getState()
+              .requestOpenExternalUrl(item.source_url ?? '')
+          }
                       className="inline-flex items-center gap-1 font-medium text-accent-brand hover:underline"
                     >
                       <Globe className="size-3" />

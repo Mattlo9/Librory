@@ -12,14 +12,18 @@ use url::Url;
 /// Allows navigation ONLY to the bundled local Tauri origin (plus Vite dev origin in debug builds)
 /// and `about:blank` (used by PDF print framing), blocking arbitrary external WebView hijacks.
 fn is_allowed_webview_url(url: &Url) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
     match url.scheme() {
-        "tauri" => url.host_str() == Some("localhost"),
+        "tauri" => url.host_str() == Some("localhost") && url.port().is_none(),
         "http" | "https" => {
             let host = url.host_str().unwrap_or_default();
             if host == "tauri.localhost" {
-                return true;
+                return url.port().is_none();
             }
             if cfg!(debug_assertions)
+                && url.scheme() == "http"
                 && (host == "localhost" || host == "127.0.0.1")
                 && url.port() == Some(1420)
             {
@@ -188,6 +192,16 @@ pub fn run() {
                     let _ = services::items_lifecycle::run_orphan_gc(&db_state, &app_data, 300);
                 });
             }
+
+            let window_config = app
+                .config()
+                .app
+                .windows
+                .first()
+                .ok_or("Configuración de ventana principal no encontrada.")?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), window_config)?
+                .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
+                .build()?;
             Ok(())
         });
 
@@ -233,6 +247,38 @@ mod tests {
         assert!(!is_allowed_webview_url(
             &Url::parse("data:text/html,<h1>hi</h1>").unwrap()
         ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("http://tauri.localhost:9999/").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("https://tauri.localhost:8443/").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("tauri://localhost:1234/").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("https://evil@tauri.localhost/").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("https://:pass@tauri.localhost/").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("tauri://user@localhost/").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("http://user:pass@localhost:1420/").unwrap()
+        ));
+        assert!(!is_allowed_webview_url(
+            &Url::parse("https://localhost:1420/").unwrap()
+        ));
+        if cfg!(debug_assertions) {
+            assert!(is_allowed_webview_url(
+                &Url::parse("http://localhost:1420/").unwrap()
+            ));
+            assert!(is_allowed_webview_url(
+                &Url::parse("http://127.0.0.1:1420/").unwrap()
+            ));
+        }
     }
 
     #[test]
@@ -242,6 +288,14 @@ mod tests {
         let security = &conf["app"]["security"];
         // Phase 3 removed @embedpdf/viewer (Preact), restoring freezePrototype hardening.
         assert_eq!(security["freezePrototype"], serde_json::Value::Bool(true));
+        assert_eq!(
+            conf["app"]["windows"][0]["create"],
+            serde_json::Value::Bool(false)
+        );
+        assert_eq!(
+            conf["plugins"]["updater"]["requireSignedVersion"],
+            serde_json::Value::Bool(true)
+        );
         let csp = security["csp"].as_str().expect("csp string");
         assert!(csp.contains("worker-src 'self' blob:"));
         assert!(csp.contains("'wasm-unsafe-eval'"));

@@ -5,13 +5,14 @@ use crate::validation::{
     ensure_not_symlink, ensure_within_dir, reject_unsafe_os_path, strip_windows_verbatim_prefix,
     validate_book_relative_path, validate_cover_relative_path, validate_epub_magic,
     validate_external_http_url, validate_item_id, validate_pdf_magic, validate_raster_image_magic,
-    validate_webp_magic,
+    validate_webp_container,
 };
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
@@ -19,6 +20,116 @@ use tauri_plugin_opener::OpenerExt;
 pub const MAX_BOOK_READ_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
 pub const MAX_COVER_WRITE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const MAX_USER_COVER_READ_BYTES: u64 = 15 * 1024 * 1024; // 15 MiB
+pub(crate) const MAX_CONCURRENT_BOOK_READS: usize = 4;
+pub(crate) const MAX_CONCURRENT_COVER_WRITES: usize = 4;
+
+pub(crate) struct ConcurrencyLimiter {
+    active: AtomicUsize,
+    max: usize,
+}
+
+pub(crate) struct ConcurrencyPermit<'a> {
+    limiter: &'a ConcurrencyLimiter,
+}
+
+impl Drop for ConcurrencyPermit<'_> {
+    fn drop(&mut self) {
+        self.limiter.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl ConcurrencyLimiter {
+    pub(crate) const fn new(max: usize) -> Self {
+        Self {
+            active: AtomicUsize::new(0),
+            max,
+        }
+    }
+
+    pub(crate) fn try_acquire(&self) -> Option<ConcurrencyPermit<'_>> {
+        let mut current = self.active.load(Ordering::Acquire);
+        loop {
+            if current >= self.max {
+                return None;
+            }
+            match self.active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(ConcurrencyPermit { limiter: self }),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+}
+
+static BOOK_READ_LIMITER: ConcurrencyLimiter = ConcurrencyLimiter::new(MAX_CONCURRENT_BOOK_READS);
+static COVER_WRITE_LIMITER: ConcurrencyLimiter =
+    ConcurrencyLimiter::new(MAX_CONCURRENT_COVER_WRITES);
+
+pub(crate) fn try_acquire_book_read_permit() -> Option<ConcurrencyPermit<'static>> {
+    BOOK_READ_LIMITER.try_acquire()
+}
+
+pub(crate) fn try_acquire_cover_write_permit() -> Option<ConcurrencyPermit<'static>> {
+    COVER_WRITE_LIMITER.try_acquire()
+}
+
+/// Creates a new file exclusively (`create_new`), applying mode `0o600` at creation time on Unix.
+pub(crate) fn open_new_private_file(path: &Path) -> std::io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+/// Opens an existing regular file read-only after verifying it is not a symlink and matches
+/// pre-open metadata (best-effort TOCTOU mitigation without external `libc` dependency).
+pub(crate) fn open_readonly_no_follow(path: &Path) -> std::io::Result<File> {
+    let pre_meta = fs::symlink_metadata(path)?;
+    if pre_meta.file_type().is_symlink() || !pre_meta.is_file() {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "El destino no es un archivo regular.",
+        ));
+    }
+    let file = OpenOptions::new().read(true).open(path)?;
+    let post_meta = file.metadata()?;
+    if !post_meta.is_file() {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "El destino abierto no es un archivo regular.",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if pre_meta.dev() != post_meta.dev() || pre_meta.ino() != post_meta.ino() {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "El archivo cambió durante la apertura.",
+            ));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if pre_meta.len() != post_meta.len()
+            || file_mtime_nanos(&pre_meta) != file_mtime_nanos(&post_meta)
+        {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "El archivo cambió durante la apertura.",
+            ));
+        }
+    }
+    Ok(file)
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -275,6 +386,7 @@ pub fn open_data_directory_sync(app: &tauri::AppHandle) -> Result<(), AppError> 
     let _ = ensure_local_storage_dirs(&app_data, &app_config).map_err(AppError::io)?;
     let canonical = fs::canonicalize(&app_data)
         .map_err(|_| AppError::io("No se pudo resolver la carpeta local de datos."))?;
+    reject_unsafe_os_path(&canonical).map_err(AppError::validation)?;
     let open_target = strip_windows_verbatim_prefix(&canonical);
 
     app.opener()
@@ -305,6 +417,9 @@ pub fn get_storage_diagnostics(app: &tauri::AppHandle) -> Result<StorageDiagnost
 }
 
 pub fn read_book_file_from_dir(books_dir: &Path, relative_path: &str) -> Result<Vec<u8>, String> {
+    let _permit = try_acquire_book_read_permit().ok_or_else(|| {
+        "Demasiadas lecturas concurrentes de libros. Reintenta en unos instantes.".to_string()
+    })?;
     let (stem, ext) = validate_book_relative_path(relative_path)?;
     let candidate = books_dir.join(format!("{stem}.{ext}"));
 
@@ -322,8 +437,8 @@ pub fn read_book_file_from_dir(books_dir: &Path, relative_path: &str) -> Result<
         );
     }
 
-    let file =
-        File::open(&canonical).map_err(|_| "No se pudo abrir el libro local.".to_string())?;
+    let file = open_readonly_no_follow(&canonical)
+        .map_err(|_| "No se pudo abrir el libro local.".to_string())?;
     let file_meta = file
         .metadata()
         .map_err(|_| "No se pudo inspeccionar el libro local.".to_string())?;
@@ -351,12 +466,13 @@ pub fn read_book_file_from_dir(books_dir: &Path, relative_path: &str) -> Result<
 
 pub fn read_cover_file_from_dir(covers_dir: &Path, relative_path: &str) -> Result<Vec<u8>, String> {
     let stem = validate_cover_relative_path(relative_path)?;
+    ensure_not_symlink(covers_dir)?;
     let candidate = covers_dir.join(format!("{stem}.webp"));
+    ensure_not_symlink(&candidate)?;
     if !candidate.exists() {
         return Ok(Vec::new());
     }
 
-    ensure_not_symlink(&candidate)?;
     let canonical = ensure_within_dir(covers_dir, &candidate)?;
     let meta = fs::symlink_metadata(&canonical)
         .map_err(|_| "No se pudo acceder a la portada local.".to_string())?;
@@ -368,14 +484,17 @@ pub fn read_cover_file_from_dir(covers_dir: &Path, relative_path: &str) -> Resul
         return Err("La portada local supera el tamaño máximo permitido (5 MB).".to_string());
     }
 
-    let file =
-        File::open(&canonical).map_err(|_| "No se pudo abrir la portada local.".to_string())?;
+    let file = open_readonly_no_follow(&canonical)
+        .map_err(|_| "No se pudo abrir la portada local.".to_string())?;
     let mut bytes = Vec::with_capacity((meta.len() as usize).saturating_add(1));
     file.take(max_bytes + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "Error leyendo la portada local.".to_string())?;
     if bytes.len() as u64 > max_bytes {
         return Err("La portada local supera el tamaño máximo permitido (5 MB).".to_string());
+    }
+    if !validate_webp_container(&bytes) {
+        return Err("La portada local no tiene un formato WebP válido.".to_string());
     }
     Ok(bytes)
 }
@@ -395,7 +514,7 @@ pub fn read_validated_user_cover_image(canonical_path: &Path) -> Result<Vec<u8>,
         return Err("La imagen supera el tamaño máximo permitido (15 MB).".to_string());
     }
 
-    let file = File::open(canonical_path)
+    let file = open_readonly_no_follow(canonical_path)
         .map_err(|_| "No se pudo abrir la imagen seleccionada.".to_string())?;
     let mut bytes = Vec::with_capacity((meta.len() as usize).saturating_add(1));
     file.take(MAX_USER_COVER_READ_BYTES + 1)
@@ -418,7 +537,7 @@ pub fn validate_cover_payload(item_id: &str, bytes: &[u8]) -> Result<(), String>
     if bytes.is_empty() || bytes.len() > MAX_COVER_WRITE_BYTES {
         return Err("La portada excede el tamaño máximo permitido (5 MB).".to_string());
     }
-    if !validate_webp_magic(bytes) {
+    if !validate_webp_container(bytes) {
         return Err("La portada debe tener formato WebP válido.".to_string());
     }
     Ok(())
@@ -430,20 +549,19 @@ pub fn write_cover_webp_in_dir(
     bytes: &[u8],
 ) -> Result<String, String> {
     validate_cover_payload(item_id, bytes)?;
+    ensure_not_symlink(covers_dir)?;
     fs::create_dir_all(covers_dir)
         .map_err(|_| "No se pudo crear la carpeta de portadas.".to_string())?;
+    ensure_not_symlink(covers_dir)?;
     restrict_dir_permissions(covers_dir);
 
     let target = covers_dir.join(format!("{item_id}.webp"));
     ensure_not_symlink(&target)?;
 
-    let tmp_name = format!(".tmp_{}_{}.webp", item_id, uuid::Uuid::new_v4());
+    let tmp_name = format!(".tmp_{}_{}.part", item_id, uuid::Uuid::new_v4());
     let tmp_path = covers_dir.join(tmp_name);
     let write_result = (|| -> Result<(), String> {
-        let mut tmp_file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)
+        let mut tmp_file = open_new_private_file(&tmp_path)
             .map_err(|_| "No se pudo crear el archivo temporal de portada.".to_string())?;
         tmp_file
             .write_all(bytes)
@@ -602,8 +720,8 @@ pub fn validate_stored_book_for_open(
     }
 
     let mut header = [0u8; 1024];
-    let mut file =
-        File::open(&canonical).map_err(|_| "No se pudo leer el archivo del libro.".to_string())?;
+    let mut file = open_readonly_no_follow(&canonical)
+        .map_err(|_| "No se pudo leer el archivo del libro.".to_string())?;
     let mut n = 0usize;
     while n < header.len() {
         match file.read(&mut header[n..]) {
@@ -634,6 +752,7 @@ pub fn open_stored_book_sync(app: &tauri::AppHandle, relative_path: &str) -> Res
         .map_err(|_| "No se pudo resolver el directorio local.".to_string())?;
     let books_dir = app_data.join("books");
     let canonical = validate_stored_book_for_open(&books_dir, relative_path)?;
+    reject_unsafe_os_path(&canonical)?;
     let open_target = strip_windows_verbatim_prefix(&canonical);
 
     app.opener()
@@ -652,6 +771,12 @@ pub fn reveal_stored_book_sync(app: &tauri::AppHandle, relative_path: &str) -> R
 
     ensure_not_symlink(&candidate)?;
     let canonical = ensure_within_dir(&books_dir, &candidate)?;
+    let meta = fs::symlink_metadata(&canonical)
+        .map_err(|_| "No se encontró el archivo del libro.".to_string())?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err("La ruta del libro no corresponde a un archivo regular válido.".to_string());
+    }
+    reject_unsafe_os_path(&canonical)?;
     let reveal_target = strip_windows_verbatim_prefix(&canonical);
 
     app.opener()
@@ -701,7 +826,7 @@ mod tests {
         assert!(covers_dir.is_dir());
         assert!(app_config.is_dir());
 
-        let webp_payload = b"RIFF\x24\x00\x00\x00WEBPVP8 \x00\x00";
+        let webp_payload = b"RIFF\x0c\x00\x00\x00WEBPVP8 \x00\x00\x00\x00";
         let rel_cover = write_cover_webp_in_dir(&covers_dir, "item-1", webp_payload).unwrap();
         assert_eq!(rel_cover, "covers/item-1.webp");
         assert_eq!(
@@ -743,7 +868,7 @@ mod tests {
         fs::write(books_dir.join("orphan.pdf"), b"%PDF-1.7\norphan-payload").unwrap();
         fs::write(
             covers_dir.join("orphan.webp"),
-            b"RIFF\x24\x00\x00\x00WEBPVP8 \x00\x00",
+            b"RIFF\x0c\x00\x00\x00WEBPVP8 \x00\x00\x00\x00",
         )
         .unwrap();
         fs::write(books_dir.join(".import_temp.pdf"), b"tmp").unwrap();
@@ -779,7 +904,7 @@ mod tests {
         fs::write(books_dir.join("b1.pdf"), b"%PDF-1.7\n123456").unwrap();
         fs::write(
             covers_dir.join("b1.webp"),
-            b"RIFF\x24\x00\x00\x00WEBPVP8 \x00\x00",
+            b"RIFF\x0c\x00\x00\x00WEBPVP8 \x00\x00\x00\x00",
         )
         .unwrap();
         fs::write(backups_dir.join("pre-restore-1.db"), b"backup-bytes").unwrap();
@@ -788,7 +913,7 @@ mod tests {
         assert_eq!(report.books_file_count, 1);
         assert_eq!(report.books_bytes, 15);
         assert_eq!(report.covers_file_count, 1);
-        assert_eq!(report.covers_bytes, 18);
+        assert_eq!(report.covers_bytes, 20);
         assert_eq!(report.safety_backups_count, 1);
         assert_eq!(report.safety_backups_bytes, 12);
         assert!(report.db_bytes > 0);
@@ -817,7 +942,7 @@ mod tests {
         let app_config = root.0.join("config");
         let (_books_dir, covers_dir) = ensure_local_storage_dirs(&app_data, &app_config).unwrap();
 
-        let webp_payload = b"RIFF\x24\x00\x00\x00WEBPVP8 \x00\x00";
+        let webp_payload = b"RIFF\x0c\x00\x00\x00WEBPVP8 \x00\x00\x00\x00";
         write_cover_webp_in_dir(&covers_dir, "cover-1", webp_payload).unwrap();
         assert_eq!(
             read_cover_file_from_dir(&covers_dir, "covers/cover-1.webp").unwrap(),
@@ -827,6 +952,14 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(read_cover_file_from_dir(&covers_dir, "covers/../library.db").is_err());
+
+        // Corrupted / non-WebP content stored as .webp must be rejected on read.
+        fs::write(
+            covers_dir.join("corrupt.webp"),
+            b"RIFF\x24\x00\x00\x00WEBPVP8 \x00\x00",
+        )
+        .unwrap();
+        assert!(read_cover_file_from_dir(&covers_dir, "covers/corrupt.webp").is_err());
 
         let png_path = root.0.join("custom.png");
         let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
@@ -843,5 +976,36 @@ mod tests {
         let empty_path = root.0.join("empty.jpg");
         fs::write(&empty_path, b"").unwrap();
         assert!(read_validated_user_cover_image(&empty_path).is_err());
+    }
+
+    #[test]
+    fn concurrency_limiter_and_private_file_creation_enforce_bounds() {
+        let limiter = ConcurrencyLimiter::new(2);
+        let p1 = limiter.try_acquire();
+        let p2 = limiter.try_acquire();
+        assert!(p1.is_some());
+        assert!(p2.is_some());
+        assert!(limiter.try_acquire().is_none());
+        drop(p1);
+        assert!(limiter.try_acquire().is_some());
+
+        let root = TempTestDir::new("private_file");
+        let path = root.0.join("secret.part");
+        let mut f = open_new_private_file(&path).unwrap();
+        f.write_all(b"ok").unwrap();
+        drop(f);
+        assert!(open_new_private_file(&path).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let mut buf = Vec::new();
+        open_readonly_no_follow(&path)
+            .unwrap()
+            .read_to_end(&mut buf)
+            .unwrap();
+        assert_eq!(buf, b"ok");
     }
 }

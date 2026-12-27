@@ -10,6 +10,7 @@ import {
 } from '@/features/shelves/hooks/useShelvesAndTags';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
 import { cn } from '@/lib/utils';
+import { isSafeHexColor } from '@/lib/validation';
 import type { ShelfWithCount, TagWithCount } from '@/types/domain';
 
 interface InspectorRelationsSectionProps {
@@ -194,7 +195,11 @@ export const InspectorRelationsSection = memo(function InspectorRelationsSection
                   <span
                     aria-hidden="true"
                     className="size-1.5 rounded-full"
-                    style={{ backgroundColor: tag.color }}
+                    style={{
+                      backgroundColor: isSafeHexColor(tag.color)
+                        ? tag.color
+                        : '#6366f1',
+                    }}
                   />
                 ) : null}
                 <span>{tag.name}</span>

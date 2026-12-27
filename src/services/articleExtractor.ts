@@ -4,6 +4,7 @@ import type { WebArticleTocEntry } from '@/types/domain';
 
 const MAX_SANITIZE_DEPTH = 64;
 const MAX_SANITIZE_NODES = 50_000;
+const MAX_MANUAL_ARTICLE_CHARS = 4 * 1024 * 1024;
 const MAX_EMBEDDED_IMAGES = 24;
 const MAX_TOC_ENTRIES = 200;
 const WORDS_PER_MINUTE = 220;
@@ -714,6 +715,11 @@ export function buildArticleFromManualInput(
   parser: DOMParser = new DOMParser(),
   ownerDocument: Document = document,
 ): ExtractedWebArticle {
+  if (params.rawContent.length > MAX_MANUAL_ARTICLE_CHARS) {
+    throw new Error(
+      'El contenido pegado supera el límite máximo permitido (4 MB).',
+    );
+  }
   const raw = params.rawContent.trim();
   if (!raw) {
     throw new Error('Pega el texto o HTML del artículo antes de continuar.');

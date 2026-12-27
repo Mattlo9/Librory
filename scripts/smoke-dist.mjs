@@ -20,6 +20,18 @@ const FORBIDDEN_ENTRY_LEAKS = [
   'quickjs',
 ];
 
+const FORBIDDEN_QUICKJS_MARKERS = [
+  'quickjs',
+  'core-js-sandbox',
+  'newQuickJSWASMModuleFromVariant',
+  '__acrojsBoot',
+];
+
+const FORBIDDEN_QUICKJS_MARKERS_LOWER = FORBIDDEN_QUICKJS_MARKERS.map((marker) => ({
+  marker,
+  lower: marker.toLowerCase(),
+}));
+
 export const DEFAULT_DIST_BUDGETS = {
   maxEntryJsBytes: 450 * 1024,
   maxEntryCssBytes: 180 * 1024,
@@ -136,8 +148,48 @@ export function verifyDistBundle(distDir, mode = 'generic', budgetOverrides = {}
     );
   }
 
+  for (const asset of assets) {
+    const lowerName = asset.rel.toLowerCase();
+    for (const { marker, lower } of FORBIDDEN_QUICKJS_MARKERS_LOWER) {
+      if (lowerName.includes(lower)) {
+        throw new Error(
+          `Forbidden QuickJS/AcroJS asset emitted in ${assetsDir}: ${asset.rel} (matched "${marker}")`,
+        );
+      }
+    }
+    if (/\.(?:js|mjs|cjs)$/i.test(asset.name)) {
+      const contentLower = readFileSync(path.join(assetsDir, asset.rel), 'utf8').toLowerCase();
+      for (const { marker, lower } of FORBIDDEN_QUICKJS_MARKERS_LOWER) {
+        if (contentLower.includes(lower)) {
+          throw new Error(
+            `Forbidden QuickJS/AcroJS marker "${marker}" found in emitted bundle asset: ${asset.rel}`,
+          );
+        }
+      }
+    }
+  }
+
   const indexHtml = readFileSync(indexHtmlPath, 'utf8');
-  const scriptHrefs = extractTagHrefs(indexHtml, 'script', 'src').filter((h) =>
+  for (const match of indexHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    const attrs = match[1] ?? '';
+    const body = match[2] ?? '';
+    if (body.trim().length > 0) {
+      throw new Error('Inline <script> body content is forbidden in index.html.');
+    }
+    if (!/\bsrc\s*=\s*["'][^"']+["']/i.test(attrs)) {
+      throw new Error('Local <script> tag in index.html must reference an explicit src attribute.');
+    }
+  }
+
+  const allScriptHrefs = extractTagHrefs(indexHtml, 'script', 'src');
+  const allLinkHrefs = extractTagHrefs(indexHtml, 'link', 'href');
+  for (const rawHref of [...allScriptHrefs, ...allLinkHrefs]) {
+    if (/^(?:https?:)?\/\//i.test(rawHref.trim())) {
+      throw new Error(`External resource URL is forbidden in index.html: "${rawHref}"`);
+    }
+  }
+
+  const scriptHrefs = allScriptHrefs.filter((h) =>
     normalizeLocalAssetHref(h).startsWith('assets/'),
   );
   const modulePreloadHrefs = extractTagHrefs(

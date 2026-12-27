@@ -31,6 +31,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -45,11 +47,20 @@ jobs:
 
       - name: Validate release version and tag
         id: meta
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$GIT_REF" != "refs/heads/main" ]; then
+            echo "::error::Manual release dispatch is only allowed from refs/heads/main (got '${GIT_REF}')."
+            exit 1
+          fi
+
           VERSION=$(bun -e "
             const fs = require('node:fs');
             const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
@@ -63,6 +74,10 @@ jobs:
             }
             console.log(pkg);
           ")
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid SemVer release version '${VERSION}'."
+            exit 1
+          fi
           TAG="v${VERSION}"
 
           if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "$TAG" ]; then
@@ -70,7 +85,7 @@ jobs:
             exit 1
           fi
 
-          RELEASES_JSON=$(gh api --paginate "repos/${{ github.repository }}/releases")
+          RELEASES_JSON=$(gh api --paginate "repos/${GH_REPO}/releases")
           PUBLISHED=$(printf '%s\n' "$RELEASES_JSON" | jq -rs --arg tag "$TAG" \
             '[.[][] | select(.tag_name == $tag and .draft == false) | .id] | first // empty')
           if [ -n "$PUBLISHED" ]; then
@@ -100,6 +115,9 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
+      - name: Frontend security audit (bun audit)
+        run: bun audit
+
       - name: Run frontend lint
         run: bun run lint
 
@@ -120,6 +138,14 @@ jobs:
 
       - name: Run Rust tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-audit
+
+      - name: Run Rust security audit
+        run: cargo audit --file src-tauri/Cargo.lock
 
       - name: Build Windows frontend bundle
         env:
@@ -164,11 +190,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Prepare draft release
         id: draft
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
           TAG: ${{ needs.check.outputs.tag }}
         run: |
           NOTES_FILE=".github/release-notes/${TAG}.md"
@@ -179,20 +210,27 @@ jobs:
             GENERATE_NOTES=false
           fi
 
-          RELEASES_JSON=$(gh api --paginate "repos/${{ github.repository }}/releases")
+          RELEASES_JSON=$(gh api --paginate "repos/${GH_REPO}/releases")
           EXISTING_DRAFT=$(printf '%s\n' "$RELEASES_JSON" | jq -rs --arg tag "$TAG" \
             '[.[][] | select(.tag_name == $tag and .draft == true) | .id] | first // empty')
 
           if [ -n "$EXISTING_DRAFT" ]; then
             RELEASE_ID="$EXISTING_DRAFT"
+            EXISTING_ASSET_IDS=$(gh api --paginate "repos/${GH_REPO}/releases/${RELEASE_ID}/assets" --jq '.[].id')
+            if [ -n "$EXISTING_ASSET_IDS" ]; then
+              while IFS= read -r ASSET_ID; do
+                [ -n "$ASSET_ID" ] || continue
+                gh api --method DELETE "repos/${GH_REPO}/releases/assets/${ASSET_ID}" >/dev/null
+              done <<< "$EXISTING_ASSET_IDS"
+            fi
             if [ -f "$NOTES_FILE" ]; then
-              gh api --method PATCH "repos/${{ github.repository }}/releases/${RELEASE_ID}" \
+              gh api --method PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" \
                 -f body="$BODY_TEXT" >/dev/null
             fi
           else
-            RELEASE_ID=$(gh api --method POST "repos/${{ github.repository }}/releases" \
+            RELEASE_ID=$(gh api --method POST "repos/${GH_REPO}/releases" \
               -f tag_name="$TAG" \
-              -f target_commitish="${{ github.sha }}" \
+              -f target_commitish="$COMMIT_SHA" \
               -f name="Librory ${TAG}" \
               -f body="$BODY_TEXT" \
               -F draft=true \
@@ -238,6 +276,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -262,18 +302,30 @@ jobs:
           workspaces: './src-tauri -> target'
           key: ${{ matrix.cache_key }}
 
-      - name: Install pinned Tauri CLI
-        run: npm install --ignore-scripts --no-audit --no-fund -g @tauri-apps/cli@2.12.6
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install locked frontend dependencies and Tauri CLI
+        run: bun install --frozen-lockfile
 
       - name: Build and upload Tauri release artifacts
         if: ${{ !matrix.is_macos }}
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_NET_LOCKED: 'true'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tauriScript: tauri
+          tauriScript: bun run tauri
           includeUpdaterJson: false
           retryAttempts: 1
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
@@ -281,17 +333,18 @@ jobs:
           releaseName: 'Librory ${{ needs.check.outputs.tag }}'
           releaseDraft: true
           prerelease: false
-          args: '--config src-tauri/tauri.ci.conf.json'
+          args: '--config src-tauri/tauri.ci.conf.json -- --locked'
 
       - name: Build and upload macOS arm64 release artifacts
         if: ${{ matrix.is_macos }}
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_NET_LOCKED: 'true'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tauriScript: tauri
+          tauriScript: bun run tauri
           includeUpdaterJson: false
           retryAttempts: 1
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
@@ -299,17 +352,18 @@ jobs:
           releaseName: 'Librory ${{ needs.check.outputs.tag }}'
           releaseDraft: true
           prerelease: false
-          args: '--config src-tauri/tauri.ci.conf.json --target aarch64-apple-darwin'
+          args: '--config src-tauri/tauri.ci.conf.json --target aarch64-apple-darwin -- --locked'
 
       - name: Build and upload macOS x86_64 release artifacts
         if: ${{ matrix.is_macos }}
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_NET_LOCKED: 'true'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tauriScript: tauri
+          tauriScript: bun run tauri
           includeUpdaterJson: false
           retryAttempts: 1
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
@@ -317,7 +371,7 @@ jobs:
           releaseName: 'Librory ${{ needs.check.outputs.tag }}'
           releaseDraft: true
           prerelease: false
-          args: '--config src-tauri/tauri.ci.conf.json --target x86_64-apple-darwin'
+          args: '--config src-tauri/tauri.ci.conf.json --target x86_64-apple-darwin -- --locked'
 
   publish-release:
     needs: [check, prepare-release, publish-tauri]
@@ -329,10 +383,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Generate, verify and upload latest.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAURI_CONF_PATH: src-tauri/tauri.conf.json
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
           VERSION: ${{ needs.check.outputs.version }}
           TAG: ${{ needs.check.outputs.tag }}
@@ -341,12 +399,13 @@ jobs:
 
       - name: Publish draft release
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.keep_draft != true }}
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
           TAG: ${{ needs.check.outputs.tag }}
         run: |
-          if ! gh release edit "$TAG" --draft=false; then
-            gh api --method PATCH "repos/${{ github.repository }}/releases/${RELEASE_ID}" -F draft=false
+          if ! gh release edit "$TAG" --repo "$GH_REPO" --draft=false; then
+            gh api --method PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" -F draft=false
           fi

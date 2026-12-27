@@ -13,7 +13,8 @@ use crate::time;
 use crate::validation::{
     clamp_limit, normalize_article_source_url, normalize_optional_item_timestamp,
     sanitize_fts_query, validate_cover_preset, validate_cover_relative_path, validate_iso_date_key,
-    validate_item_file_path, validate_item_id, validate_item_rating, validate_publication_year,
+    validate_item_file_path, validate_item_id, validate_item_rating, validate_optional_file_hash,
+    validate_publication_year,
 };
 use rusqlite::{
     params, params_from_iter, types::Value, Connection, OptionalExtension, Transaction,
@@ -165,14 +166,12 @@ pub fn query_list_items_with_parts_opts(
     }
 
     let order_sql = resolve_order_clause(sort_by, recent_only);
-    let mut limit_sql = String::new();
-    if let Some(limit_val) = limit {
-        if limit_val > 0 {
-            let safe_limit = limit_val.min(10_000);
-            parts.params.push(Value::Integer(safe_limit));
-            limit_sql = format!("LIMIT ?{}", parts.params.len());
-        }
-    }
+    let safe_limit = match limit {
+        Some(limit_val) => clamp_limit(Some(limit_val), 500, 10_000),
+        None => 50_000,
+    };
+    parts.params.push(Value::Integer(safe_limit));
+    let limit_sql = format!("LIMIT ?{}", parts.params.len());
 
     let cols = if include_notes {
         ITEMS_COLUMNS_ALIASED
@@ -442,6 +441,7 @@ pub fn prepare_create_item(input: CreateItemInput) -> Result<PreparedCreateItem,
         }
         None => None,
     };
+    let file_hash = validate_optional_file_hash(input.file_hash)?;
     let rating = match input.rating {
         Some(r) => Some(validate_item_rating(r).map_err(AppError::validation)?),
         None => None,
@@ -484,7 +484,7 @@ pub fn prepare_create_item(input: CreateItemInput) -> Result<PreparedCreateItem,
         cover_path: input.cover_path,
         cover_preset: input.cover_preset,
         file_format,
-        file_hash: input.file_hash,
+        file_hash,
         file_size: input.file_size.unwrap_or(0).max(0),
         page_count: input.page_count.unwrap_or(0).max(0),
         current_page: input.current_page.unwrap_or(0).max(0),
@@ -653,15 +653,21 @@ pub fn update_item(
     }
     if let Some(last_opened_opt) = patch.last_opened_at {
         match last_opened_opt {
-            Some(ts) => {
-                let cleaned_ts = clean_bounded_text(&ts, 64);
-                values.push(Value::Text(cleaned_ts.clone()));
-                let idx = values.len();
-                assignments.push(format!("last_opened_at = ?{idx}"));
-                if !has_explicit_started_at && !assigned_started_at && !cleaned_ts.trim().is_empty()
-                {
-                    assignments.push(format!("started_at = COALESCE(started_at, ?{idx})"));
-                    assigned_started_at = true;
+            Some(raw) => {
+                match normalize_optional_item_timestamp(&raw).map_err(AppError::validation)? {
+                    Some(ts) => {
+                        values.push(Value::Text(ts));
+                        let idx = values.len();
+                        assignments.push(format!("last_opened_at = ?{idx}"));
+                        if !has_explicit_started_at && !assigned_started_at {
+                            assignments.push(format!("started_at = COALESCE(started_at, ?{idx})"));
+                            assigned_started_at = true;
+                        }
+                    }
+                    None => {
+                        values.push(Value::Null);
+                        assignments.push(format!("last_opened_at = ?{}", values.len()));
+                    }
                 }
             }
             None => {
@@ -1860,5 +1866,172 @@ mod tests {
         assert_eq!(fts_hits.len(), 1);
         assert_eq!(fts_hits[0].item.rating, Some(5));
         assert_eq!(fts_hits[0].item.publication_year, Some(2008));
+    }
+
+    #[test]
+    fn enforces_list_limit_clamping_file_hash_and_last_opened_validation() {
+        let pool = DbPool::open_in_memory().unwrap();
+
+        // Blank file_hash values normalize to None, while malformed hashes are rejected
+        for blank_hash in ["", "   "] {
+            let prep = prepare_create_item(CreateItemInput {
+                id: Some("blank-hash".to_string()),
+                title: "Blank Hash".to_string(),
+                author: None,
+                item_type: None,
+                status: None,
+                file_path: "books/blank-hash.pdf".to_string(),
+                cover_path: None,
+                cover_preset: None,
+                file_format: "pdf".to_string(),
+                file_hash: Some(blank_hash.to_string()),
+                file_size: Some(10),
+                page_count: Some(1),
+                current_page: Some(0),
+                is_favorite: Some(0),
+                notes: None,
+                source_url: None,
+                rating: None,
+                publication_year: None,
+                started_at: None,
+                finished_at: None,
+            })
+            .unwrap();
+            assert!(prep.file_hash.is_none());
+        }
+
+        for bad_hash in ["abc123", &"z".repeat(64)] {
+            assert!(prepare_create_item(CreateItemInput {
+                id: Some("bad-hash".to_string()),
+                title: "Bad Hash".to_string(),
+                author: None,
+                item_type: None,
+                status: None,
+                file_path: "books/bad-hash.pdf".to_string(),
+                cover_path: None,
+                cover_preset: None,
+                file_format: "pdf".to_string(),
+                file_hash: Some(bad_hash.to_string()),
+                file_size: Some(10),
+                page_count: Some(1),
+                current_page: Some(0),
+                is_favorite: Some(0),
+                notes: None,
+                source_url: None,
+                rating: None,
+                publication_year: None,
+                started_at: None,
+                finished_at: None,
+            })
+            .is_err());
+        }
+
+        // Normalize valid uppercase 64-hex file_hash to lowercase
+        let upper_hash = "A".repeat(64);
+        let prepared = prepare_create_item(CreateItemInput {
+            id: Some("hash-ok".to_string()),
+            title: "Hash OK".to_string(),
+            author: None,
+            item_type: None,
+            status: None,
+            file_path: "books/hash-ok.pdf".to_string(),
+            cover_path: None,
+            cover_preset: None,
+            file_format: "pdf".to_string(),
+            file_hash: Some(format!("  {upper_hash}  ")),
+            file_size: Some(10),
+            page_count: Some(1),
+            current_page: Some(0),
+            is_favorite: Some(0),
+            notes: None,
+            source_url: None,
+            rating: None,
+            publication_year: None,
+            started_at: None,
+            finished_at: None,
+        })
+        .unwrap();
+        assert_eq!(prepared.file_hash.as_deref(), Some("a".repeat(64).as_str()));
+
+        pool.with_write(|conn| {
+            create_item(conn, prepared)?;
+            // Reject malformed last_opened_at values
+            assert!(update_item(
+                conn,
+                "hash-ok",
+                UpdateItemInput {
+                    last_opened_at: Some(Some("not-a-timestamp".to_string())),
+                    ..Default::default()
+                },
+            )
+            .is_err());
+            assert!(update_item(
+                conn,
+                "hash-ok",
+                UpdateItemInput {
+                    last_opened_at: Some(Some("2026-13-45T00:00:00Z".to_string())),
+                    ..Default::default()
+                },
+            )
+            .is_err());
+            // Accept valid YYYY-MM-DD and normalize
+            let updated = update_item(
+                conn,
+                "hash-ok",
+                UpdateItemInput {
+                    last_opened_at: Some(Some("2026-05-10".to_string())),
+                    ..Default::default()
+                },
+            )?
+            .unwrap();
+            assert_eq!(
+                updated.last_opened_at.as_deref(),
+                Some("2026-05-10T12:00:00.000Z")
+            );
+
+            // Insert 501 additional items so Some(0) and Some(-1) prove clamping to 500
+            for idx in 0..501 {
+                let id = format!("lim-{idx:04}");
+                conn.execute(
+                    "INSERT INTO items (id, title, file_path, file_format)
+                     VALUES (?1, ?2, ?3, 'pdf')",
+                    params![id, format!("Item {idx}"), format!("books/{id}.pdf")],
+                )
+                .map_err(|e| AppError::from_sqlite("insert", e))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_read(|conn| {
+            let zero_limit = query_list_items_with_parts(
+                conn,
+                build_filter_sql(&ItemFilter::default())?,
+                None,
+                false,
+                Some(0),
+            )?;
+            assert_eq!(zero_limit.len(), 500);
+
+            let neg_limit = query_list_items_with_parts(
+                conn,
+                build_filter_sql(&ItemFilter::default())?,
+                None,
+                false,
+                Some(-1),
+            )?;
+            assert_eq!(neg_limit.len(), 500);
+
+            let no_limit = query_list_items_with_parts(
+                conn,
+                build_filter_sql(&ItemFilter::default())?,
+                None,
+                false,
+                None,
+            )?;
+            assert_eq!(no_limit.len(), 502);
+            Ok(())
+        })
+        .unwrap();
     }
 }

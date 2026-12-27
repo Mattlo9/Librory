@@ -69,6 +69,7 @@ import {
 } from '@/features/shelves/hooks/useShelvesAndTags';
 import { buildShelfTree, collectDescendantShelfIds } from '@/lib/shelfTree';
 import { cn } from '@/lib/utils';
+import { isSafeHexColor } from '@/lib/validation';
 import { isSameNavigationSection, useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useUpdaterStore } from '@/store/updaterStore';
@@ -348,7 +349,11 @@ const TagNavItem = memo(function TagNavItem({
           <span
             aria-hidden="true"
             className="size-1.5 shrink-0 rounded-full"
-            style={{ backgroundColor: tag.color }}
+            style={{
+              backgroundColor: isSafeHexColor(tag.color)
+                ? tag.color
+                : '#6366f1',
+            }}
           />
         ) : null}
         <span className="truncate">{tag.name}</span>

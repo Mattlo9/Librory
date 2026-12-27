@@ -98,10 +98,7 @@ import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
 import { isPdfReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
 import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
-import {
-  buildBookProtocolUrl,
-  openExternalUrl,
-} from '@/services/fileService';
+import { buildBookProtocolUrl } from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import type {
@@ -190,6 +187,31 @@ const PdfSavedHighlightsLayer = memo(function PdfSavedHighlightsLayer({
   );
 });
 
+function createSafeLinkPlugin() {
+  const base = linkPlugin();
+  return {
+    ...base,
+    create(ctx: Parameters<typeof base.create>[0]) {
+      const built = base.create(ctx);
+      built.api.registerUriOpener((uri) => {
+        if (isSafeHttpUrl(uri)) {
+          useNavigationStore.getState().requestOpenExternalUrl(uri);
+        }
+        // Always swallow the event so @embedpdf/web's openExternalUri / window.open never executes.
+        return true;
+      });
+      return {
+        ...built,
+        api: {
+          ...built.api,
+          // Prevent LinkLayer's internal useUriOpener() from registering window.open on page mounts.
+          registerUriOpener: () => () => {},
+        },
+      };
+    },
+  };
+}
+
 function PdfDocumentSession({
   paneRole,
   item,
@@ -247,7 +269,7 @@ function PdfDocumentSession({
       selectionPlugin(),
       searchPlugin(),
       outlinePlugin(),
-      linkPlugin(),
+      createSafeLinkPlugin(),
     ],
     [],
   );
@@ -480,12 +502,34 @@ const PdfTocContent = memo(function PdfTocContent() {
             <button
               type="button"
               onClick={() => {
+                if (row.item.action?.incomplete) {
+                  return;
+                }
+                const actionRoot = row.item.action?.root;
+                if (actionRoot?.type === 'uri') {
+                  if (isSafeHttpUrl(actionRoot.uri)) {
+                    useNavigationStore
+                      .getState()
+                      .requestOpenExternalUrl(actionRoot.uri);
+                  }
+                  return;
+                }
+                if (row.item.target?.kind === 'uri') {
+                  if (isSafeHttpUrl(row.item.target.uri)) {
+                    useNavigationStore
+                      .getState()
+                      .requestOpenExternalUrl(row.item.target.uri);
+                  }
+                  return;
+                }
                 const activation = outline.activate(row.item.ref);
                 if (
                   activation.status === 'uri' &&
                   isSafeHttpUrl(activation.uri)
                 ) {
-                  void openExternalUrl(activation.uri).catch(() => {});
+                  useNavigationStore
+                    .getState()
+                    .requestOpenExternalUrl(activation.uri);
                 }
               }}
               style={{
@@ -676,7 +720,7 @@ function PdfViewerController({
   useActionsUiAdapter({
     openUri(uri) {
       if (isSafeHttpUrl(uri)) {
-        void openExternalUrl(uri).catch(() => {});
+        useNavigationStore.getState().requestOpenExternalUrl(uri);
       }
     },
     print() {
@@ -1146,16 +1190,41 @@ function PdfViewerController({
         <LinkLayer
           renderLink={({ link: pdfLink, native }) => {
             const targetUri =
-              pdfLink.target.kind === 'uri' ? pdfLink.target.uri : null;
+              pdfLink.target.kind === 'uri'
+                ? pdfLink.target.uri
+                : pdfLink.activate?.root?.type === 'uri'
+                  ? pdfLink.activate.root.uri
+                  : null;
             if (!targetUri) return undefined;
+            if (!isSafeHttpUrl(targetUri)) {
+              return <span aria-hidden="true" />;
+            }
+            const handleOpenExternal = () => {
+              useNavigationStore.getState().requestOpenExternalUrl(targetUri);
+            };
             return (
               <span
                 onClickCapture={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  if (isSafeHttpUrl(targetUri)) {
-                    void openExternalUrl(targetUri).catch(() => {});
+                  handleOpenExternal();
+                }}
+                onAuxClickCapture={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (event.button === 1) {
+                    handleOpenExternal();
                   }
+                }}
+                onKeyDownCapture={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    handleOpenExternal();
+                  }
+                }}
+                onDragStartCapture={(event) => {
+                  event.preventDefault();
                 }}
               >
                 {native}

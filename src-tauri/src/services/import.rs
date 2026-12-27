@@ -17,6 +17,14 @@ use tauri_plugin_dialog::DialogExt;
 const IO_BUFFER_SIZE: usize = 256 * 1024;
 const MAX_IMPORT_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_APPROVED_PATHS: usize = 1000;
+const MAX_IMPORT_BATCH_HASHES: usize = 2_000;
+
+fn validate_batch_hashes_len(batch_hashes: Option<&[String]>) -> Result<(), String> {
+    if batch_hashes.is_some_and(|hashes| hashes.len() > MAX_IMPORT_BATCH_HASHES) {
+        return Err("El lote de importación supera el límite máximo permitido.".to_string());
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 struct BoundedPathSet {
@@ -412,6 +420,7 @@ pub async fn import_book_file_service(
     batch_hashes: Option<Vec<String>>,
 ) -> Result<ImportedFileReport, String> {
     validate_item_id(&item_id)?;
+    validate_batch_hashes_len(batch_hashes.as_deref())?;
 
     let raw_source = PathBuf::from(&source_path);
     reject_unsafe_os_path(&raw_source)?;
@@ -493,6 +502,14 @@ pub async fn import_book_file_service(
             return Err("No se pudo confirmar la escritura del archivo importado.".to_string());
         }
         drop(dest_file);
+
+        if format == "epub" {
+            if let Err(err) = crate::services::epub::validate_epub_archive_structure(&temp_path) {
+                let _ = retry_fs_op(|| fs::remove_file(&temp_path));
+                return Err(err.message);
+            }
+        }
+
         restrict_file_permissions(&temp_path);
 
         let publish_result = match fs::hard_link(&temp_path, &target_path) {
@@ -638,5 +655,15 @@ mod tests {
         assert!(set.remove(Path::new("c.pdf")));
         assert!(set.remove(Path::new("d.pdf")));
         assert!(set.is_empty());
+    }
+
+    #[test]
+    fn enforces_batch_hashes_limit() {
+        let ok = vec!["a".repeat(64); MAX_IMPORT_BATCH_HASHES];
+        assert!(validate_batch_hashes_len(Some(&ok)).is_ok());
+        assert!(validate_batch_hashes_len(None).is_ok());
+
+        let too_large = vec!["a".repeat(64); MAX_IMPORT_BATCH_HASHES + 1];
+        assert!(validate_batch_hashes_len(Some(&too_large)).is_err());
     }
 }

@@ -2,9 +2,11 @@ import { isSafeHttpUrl } from '@/lib/validation';
 
 const MAX_SANITIZE_DEPTH = 64;
 const MAX_SANITIZE_NODES = 50_000;
+const MAX_INLINE_DATA_URI_CHARS = 2 * 1024 * 1024;
+const MAX_CHAPTER_DATA_URI_CHARS = 8 * 1024 * 1024;
 
 const SAFE_RASTER_DATA_URI_RE =
-  /^data:image\/(png|jpeg|jpg|gif|webp|avif|bmp);base64,[A-Za-z0-9+/=\s]+$/i;
+  /^data:image\/(png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/=\s]+$/i;
 
 /**
  * Strict allowlist of safe prose HTML elements (zero raw-text elements, zero foreign namespaces,
@@ -258,6 +260,7 @@ export function sanitizeChapterMarkupToHtml(
   }
 
   let emittedNodes = 0;
+  let chapterDataUriChars = 0;
 
   const createSafeImg = (
     rawSrc: string | null,
@@ -269,6 +272,13 @@ export function sanitizeChapterMarkupToHtml(
 
     let resolvedSrc: string | null = null;
     if (SAFE_RASTER_DATA_URI_RE.test(trimmed)) {
+      if (
+        trimmed.length > MAX_INLINE_DATA_URI_CHARS ||
+        chapterDataUriChars + trimmed.length > MAX_CHAPTER_DATA_URI_CHARS
+      ) {
+        return null;
+      }
+      chapterDataUriChars += trimmed.length;
       resolvedSrc = trimmed;
     } else if (
       !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) &&
@@ -343,7 +353,7 @@ export function sanitizeChapterMarkupToHtml(
       const alt = getAttributeByLocalName(sourceEl, 'alt');
       const safeImg = createSafeImg(rawSrc, alt);
       if (safeImg) {
-        const anchorId = getAttributeByLocalName(sourceEl, 'id');
+        const anchorId = getAttributeByLocalName(sourceEl, 'id')?.trim();
         if (anchorId && anchorId.length <= 200) {
           safeImg.setAttribute('data-epub-id', anchorId);
         }

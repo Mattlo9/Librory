@@ -1,13 +1,204 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/.*$/gm, '');
+const EXPECTED_CAPABILITY_WINDOWS = ['main'];
+const EXPECTED_CAPABILITY_PERMISSIONS = [
+  'core:default',
+  'updater:default',
+  'process:allow-restart',
+];
+
+const SOURCE_FILE_EXTENSIONS = new Set([
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mts',
+  '.mjs',
+  '.cts',
+  '.cjs',
+]);
+
+function isRustCharLiteralStart(source, idx) {
+  const next = source[idx + 1];
+  if (!next) return false;
+  if (next === '\\') {
+    const maxLookahead = Math.min(source.length, idx + 12);
+    for (let j = idx + 2; j < maxLookahead; j += 1) {
+      if (source[j] === '\\') {
+        j += 1;
+        continue;
+      }
+      if (source[j] === "'") return true;
+      if (source[j] === '\n' || source[j] === '\r') return false;
+    }
+    return false;
+  }
+  return source[idx + 2] === "'";
+}
+
+function matchRustRawStringOpen(source, idx) {
+  let cursor = idx;
+  if (source[cursor] === 'b' && source[cursor + 1] === 'r') {
+    cursor += 2;
+  } else if (source[cursor] === 'r') {
+    cursor += 1;
+  } else {
+    return null;
+  }
+
+  let hashes = 0;
+  while (source[cursor] === '#') {
+    hashes += 1;
+    cursor += 1;
+  }
+  if (source[cursor] !== '"') {
+    return null;
+  }
+  return { openEnd: cursor + 1, hashes };
+}
+
+/**
+ * Strips `//` and block comments while preserving string, raw-string, char, and
+ * template literals so tokens like `https://` inside strings are never corrupted.
+ */
+export function stripComments(source, options = {}) {
+  const isRust = Boolean(options.rust);
+  let out = '';
+  let i = 0;
+  const len = source.length;
+
+  while (i < len) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    // Single-line comment
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < len && source[i] !== '\n') {
+        i += 1;
+      }
+      continue;
+    }
+
+    // Block comment
+    if (ch === '/' && next === '*') {
+      i += 2;
+      let newlines = 0;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') newlines += 1;
+        i += 1;
+      }
+      i += 2;
+      out += newlines > 0 ? '\n'.repeat(newlines) : ' ';
+      continue;
+    }
+
+    // Rust raw string literals: r"...", r#"..."#, br#"..."#
+    if (isRust && (ch === 'r' || (ch === 'b' && next === 'r'))) {
+      const prev = i > 0 ? source[i - 1] : '';
+      const isIdentContinuation = /[A-Za-z0-9_]/.test(prev);
+      if (!isIdentContinuation) {
+        const rawOpen = matchRustRawStringOpen(source, i);
+        if (rawOpen) {
+          const closing = `"${'#'.repeat(rawOpen.hashes)}`;
+          const closeIdx = source.indexOf(closing, rawOpen.openEnd);
+          if (closeIdx === -1) {
+            out += source.slice(i);
+            break;
+          }
+          const endIdx = closeIdx + closing.length;
+          out += source.slice(i, endIdx);
+          i = endIdx;
+          continue;
+        }
+      }
+    }
+
+    // Double-quoted string literal
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < len) {
+        if (source[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (source[j] === '"') {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      out += source.slice(i, j);
+      i = j;
+      continue;
+    }
+
+    // Single-quoted string (JS/TS) or char literal (Rust; ignores lifetimes like 'a)
+    if (ch === "'") {
+      if (!isRust) {
+        let j = i + 1;
+        while (j < len) {
+          if (source[j] === '\\') {
+            j += 2;
+            continue;
+          }
+          if (source[j] === "'") {
+            j += 1;
+            break;
+          }
+          j += 1;
+        }
+        out += source.slice(i, j);
+        i = j;
+        continue;
+      }
+      if (isRustCharLiteralStart(source, i)) {
+        let j = i + 1;
+        while (j < len) {
+          if (source[j] === '\\') {
+            j += 2;
+            continue;
+          }
+          if (source[j] === "'") {
+            j += 1;
+            break;
+          }
+          j += 1;
+        }
+        out += source.slice(i, j);
+        i = j;
+        continue;
+      }
+    }
+
+    // Template literal (JS/TS)
+    if (!isRust && ch === '`') {
+      let j = i + 1;
+      while (j < len) {
+        if (source[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (source[j] === '`') {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      out += source.slice(i, j);
+      i = j;
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
 }
 
 function extractBalancedBlock(source, startBraceIdx, openChar, closeChar) {
@@ -27,7 +218,7 @@ function extractBalancedBlock(source, startBraceIdx, openChar, closeChar) {
 }
 
 export function extractRustCommands(libRsContent) {
-  const cleaned = stripComments(libRsContent);
+  const cleaned = stripComments(libRsContent, { rust: true });
   const marker = 'tauri::generate_handler![';
   const markerIdx = cleaned.indexOf(marker);
   if (markerIdx === -1) {
@@ -74,7 +265,6 @@ export function extractTsIpcMapCommands(commandsTsContent) {
   const duplicates = [];
   const seen = new Set();
 
-  // Walk body at top-level depth (0) relative to IpcCommandMap's inner contents.
   let depth = 0;
   let token = '';
 
@@ -148,6 +338,218 @@ export function extractTsBinaryCommands(clientTsContent) {
   return commands;
 }
 
+function collectSourceFiles(dirPath, rootDir) {
+  if (!existsSync(dirPath)) return [];
+  const entries = readdirSync(dirPath, { withFileTypes: true });
+  const files = [];
+
+  for (const entry of entries) {
+    const abs = path.join(dirPath, entry.name);
+    const rel = path.relative(rootDir, abs).replace(/\\/g, '/');
+    if (entry.isDirectory()) {
+      if (rel === 'src/__tests__' || entry.name === 'node_modules') continue;
+      files.push(...collectSourceFiles(abs, rootDir));
+    } else if (entry.isFile() && SOURCE_FILE_EXTENSIONS.has(path.extname(entry.name))) {
+      files.push({ abs, rel });
+    }
+  }
+
+  return files;
+}
+
+function specifierImportsInvoke(specifierList) {
+  return specifierList
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .some((part) => {
+      const normalized = part.replace(/^type\s+/, '');
+      const imported = normalized.split(/\s+as\s+/)[0]?.trim();
+      return imported === 'invoke';
+    });
+}
+
+export function findRawIpcBypasses(rootDir = ROOT_DIR) {
+  const srcDir = path.join(rootDir, 'src');
+  const files = collectSourceFiles(srcDir, rootDir);
+  const violations = [];
+
+  const staticImportRe =
+    /\b(?:import|export)\s+([\s\S]*?)\s+from\s+['"]@tauri-apps\/api\/core['"]/g;
+  const dynamicImportRe =
+    /\b(?:import|require)\s*\(\s*['"]@tauri-apps\/api\/core['"]\s*\)/g;
+  const tauriInternalsRe = /\b__TAURI_INTERNALS__\b|\b__TAURI__\s*(?:\.\s*core|\[\s*['"]core['"]\s*\])/;
+
+  for (const file of files) {
+    if (file.rel === 'src/ipc/client.ts') continue;
+    const raw = readFileSync(file.abs, 'utf8');
+    const cleaned = stripComments(raw);
+
+    for (const match of cleaned.matchAll(staticImportRe)) {
+      const clause = (match[1] ?? '').trim();
+      if (/^type\s/.test(clause)) continue;
+      if (clause.startsWith('*')) {
+        violations.push(`${file.rel}: namespace import/export from @tauri-apps/api/core`);
+        continue;
+      }
+      const braceMatch = /\{([\s\S]*?)\}/.exec(clause);
+      if (braceMatch && specifierImportsInvoke(braceMatch[1] ?? '')) {
+        violations.push(`${file.rel}: direct "invoke" import/export from @tauri-apps/api/core`);
+        continue;
+      }
+      if (!braceMatch) {
+        violations.push(`${file.rel}: non-named import/export from @tauri-apps/api/core`);
+      }
+    }
+
+    if (dynamicImportRe.test(cleaned)) {
+      violations.push(`${file.rel}: dynamic import/require of @tauri-apps/api/core`);
+    }
+    if (tauriInternalsRe.test(cleaned)) {
+      violations.push(`${file.rel}: direct reference to __TAURI_INTERNALS__ / __TAURI__.core`);
+    }
+  }
+
+  return violations;
+}
+
+export function verifyCapabilitiesConfig(rootDir = ROOT_DIR) {
+  const capPath = path.join(rootDir, 'src-tauri/capabilities/default.json');
+  const problems = [];
+
+  let cap;
+  try {
+    cap = JSON.parse(readFileSync(capPath, 'utf8'));
+  } catch (error) {
+    return [`Failed to parse src-tauri/capabilities/default.json: ${error instanceof Error ? error.message : String(error)}`];
+  }
+
+  if (cap?.remote !== undefined) {
+    problems.push('capabilities/default.json must not declare a "remote" IPC scope.');
+  }
+
+  if (
+    !Array.isArray(cap?.windows) ||
+    cap.windows.length !== EXPECTED_CAPABILITY_WINDOWS.length ||
+    cap.windows.some((win, idx) => win !== EXPECTED_CAPABILITY_WINDOWS[idx])
+  ) {
+    problems.push(
+      `capabilities/default.json windows must be exactly ${JSON.stringify(EXPECTED_CAPABILITY_WINDOWS)} (got ${JSON.stringify(cap?.windows)}).`,
+    );
+  }
+
+  if (!Array.isArray(cap?.permissions)) {
+    problems.push('capabilities/default.json permissions must be an array of strings.');
+    return problems;
+  }
+
+  const nonStringPermissions = cap.permissions.filter((perm) => typeof perm !== 'string');
+  if (nonStringPermissions.length > 0) {
+    problems.push('capabilities/default.json must not contain object-scoped or non-string permissions.');
+  }
+
+  const expectedSet = new Set(EXPECTED_CAPABILITY_PERMISSIONS);
+  const actualSet = new Set(cap.permissions.filter((perm) => typeof perm === 'string'));
+
+  const extra = [...actualSet].filter((perm) => !expectedSet.has(perm));
+  const missing = [...expectedSet].filter((perm) => !actualSet.has(perm));
+  if (extra.length > 0) {
+    problems.push(`capabilities/default.json grants unexpected permissions: ${extra.join(', ')}.`);
+  }
+  if (missing.length > 0) {
+    problems.push(`capabilities/default.json is missing expected permissions: ${missing.join(', ')}.`);
+  }
+
+  return problems;
+}
+
+function parseCspDirectives(csp) {
+  const directives = new Map();
+  for (const part of csp.split(';')) {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) continue;
+    const name = tokens[0]?.toLowerCase() ?? '';
+    if (!name) continue;
+    directives.set(name, tokens.slice(1));
+  }
+  return directives;
+}
+
+export function verifyTauriSecurityConfig(rootDir = ROOT_DIR) {
+  const confPath = path.join(rootDir, 'src-tauri/tauri.conf.json');
+  const problems = [];
+
+  let conf;
+  try {
+    conf = JSON.parse(readFileSync(confPath, 'utf8'));
+  } catch (error) {
+    return [`Failed to parse src-tauri/tauri.conf.json: ${error instanceof Error ? error.message : String(error)}`];
+  }
+
+  if (conf?.app?.security?.freezePrototype !== true) {
+    problems.push('tauri.conf.json app.security.freezePrototype must be true.');
+  }
+
+  if (conf?.plugins?.updater?.requireSignedVersion !== true) {
+    problems.push('tauri.conf.json plugins.updater.requireSignedVersion must be true.');
+  }
+
+  const endpoints = conf?.plugins?.updater?.endpoints;
+  if (!Array.isArray(endpoints) || endpoints.length === 0) {
+    problems.push('tauri.conf.json plugins.updater.endpoints must be a non-empty HTTPS array.');
+  } else {
+    for (const endpoint of endpoints) {
+      if (typeof endpoint !== 'string' || !endpoint.trim()) {
+        problems.push('tauri.conf.json contains an invalid empty updater endpoint.');
+        continue;
+      }
+      let parsed;
+      try {
+        parsed = new URL(endpoint);
+      } catch {
+        problems.push(`tauri.conf.json updater endpoint is not a valid URL: "${endpoint}".`);
+        continue;
+      }
+      if (
+        parsed.protocol !== 'https:' ||
+        parsed.username !== '' ||
+        parsed.password !== '' ||
+        parsed.search !== '' ||
+        parsed.hash !== ''
+      ) {
+        problems.push(`tauri.conf.json updater endpoint must be a clean HTTPS URL: "${endpoint}".`);
+      }
+    }
+  }
+
+  const csp = conf?.app?.security?.csp;
+  if (typeof csp !== 'string' || !csp.trim()) {
+    problems.push('tauri.conf.json app.security.csp must be a non-empty string.');
+  } else {
+    const directives = parseCspDirectives(csp);
+    for (const requiredNone of [
+      'base-uri',
+      'object-src',
+      'frame-ancestors',
+      'form-action',
+    ]) {
+      const values = directives.get(requiredNone);
+      if (values?.length !== 1 || values[0] !== "'none'") {
+        problems.push(
+          `tauri.conf.json CSP directive "${requiredNone}" must be strictly 'none' (got ${JSON.stringify(values ?? null)}).`,
+        );
+      }
+    }
+    for (const [directiveName, values] of directives.entries()) {
+      if (values.includes("'unsafe-eval'")) {
+        problems.push(`tauri.conf.json CSP directive "${directiveName}" must not allow 'unsafe-eval'.`);
+      }
+    }
+  }
+
+  return problems;
+}
+
 export function verifyIpcContract(rootDir = ROOT_DIR) {
   const libRs = readFileSync(path.join(rootDir, 'src-tauri/src/lib.rs'), 'utf8');
   const commandsTs = readFileSync(path.join(rootDir, 'src/ipc/commands.ts'), 'utf8');
@@ -166,6 +568,10 @@ export function verifyIpcContract(rootDir = ROOT_DIR) {
   const missingInTs = rust.commands.filter((name) => !tsSet.has(name));
   const missingInRust = tsAll.filter((name) => !rustSet.has(name));
 
+  const rawIpcBypasses = findRawIpcBypasses(rootDir);
+  const capabilityProblems = verifyCapabilitiesConfig(rootDir);
+  const securityConfigProblems = verifyTauriSecurityConfig(rootDir);
+
   return {
     rustCount: rust.commands.length,
     tsMapCount: tsMap.commands.length,
@@ -175,6 +581,9 @@ export function verifyIpcContract(rootDir = ROOT_DIR) {
     tsDuplicates: [...tsMap.duplicates, ...overlap],
     missingInTs,
     missingInRust,
+    rawIpcBypasses,
+    capabilityProblems,
+    securityConfigProblems,
   };
 }
 
@@ -204,6 +613,15 @@ if (isCliEntrypoint) {
       `Commands declared in TS but missing in Rust (${report.missingInRust.length}): ${report.missingInRust.join(', ')}`,
     );
   }
+  for (const bypass of report.rawIpcBypasses) {
+    problems.push(`Raw IPC bypass: ${bypass}`);
+  }
+  for (const problem of report.capabilityProblems) {
+    problems.push(problem);
+  }
+  for (const problem of report.securityConfigProblems) {
+    problems.push(problem);
+  }
 
   if (problems.length > 0) {
     for (const problem of problems) {
@@ -213,6 +631,6 @@ if (isCliEntrypoint) {
   }
 
   console.log(
-    `[verify-ipc-contract] OK: ${report.rustCount} commands aligned (${report.tsMapCount} IpcCommandMap + ${report.tsBinaryCount} binary).`,
+    `[verify-ipc-contract] OK: ${report.rustCount} commands aligned (${report.tsMapCount} IpcCommandMap + ${report.tsBinaryCount} binary), zero raw IPC bypasses, capabilities and tauri.conf.json hardened.`,
   );
 }

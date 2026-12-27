@@ -1,13 +1,21 @@
 import { describe, expect, test } from 'bun:test';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Window } from 'happy-dom';
+import { INLINE_TOKEN_REGEX } from '@/components/ui/markdown-preview';
+import { buildAnkiTsv } from '@/features/flashcards/lib/ankiExport';
 import { buildObsidianMarkdown } from '@/features/notes/lib/obsidianExport';
 import { formatClock, formatDurationCompact, formatPeakHour } from '@/features/pomodoro/lib/formatTime';
+import { inspectRasterHeader } from '@/lib/imageEncoding';
 import { buildShelfTree } from '@/lib/shelfTree';
 import { sanitizeFtsQuery } from '@/lib/text';
 import {
   escapeYamlString,
   isSafeAssetUrl,
   isSafeBookProtocolUrl,
+  isSafeHexColor,
   isSafeHttpUrl,
   isSafeItemFilePath,
   isSafeItemId,
@@ -18,7 +26,19 @@ import {
   sanitizeNoteFolder,
 } from '@/lib/validation';
 import { sanitizeChapterMarkupToHtml } from '@/services/epubSanitizer';
-import type { NoteWithItem, ShelfWithCount } from '@/types/domain';
+import { buildEpubAssetUrl } from '@/services/fileService';
+import type { FlashcardWithItem, NoteWithItem, ShelfWithCount } from '@/types/domain';
+import {
+  buildLatestJsonManifest,
+  verifyMinisignSignature,
+} from '../../.github/scripts/build-latest-json.mjs';
+import { verifyDistBundle } from '../../scripts/smoke-dist.mjs';
+import {
+  findRawIpcBypasses,
+  stripComments,
+  verifyCapabilitiesConfig,
+  verifyTauriSecurityConfig,
+} from '../../scripts/verify-ipc-contract.mjs';
 
 describe('Path, ID & URL Validation (SEC-02, SEC-08, SEC-09, SEC-19, SEC-24)', () => {
   test('validates safe book, cover, and item paths strictly', () => {
@@ -217,16 +237,14 @@ describe('Obsidian YAML Breakout, Windows Reserved Names & ReDoS (SEC-18, SEC-20
   });
 
   test('markdown inline & wikilink regexes stay linear on adversarial unclosed brackets', () => {
-    const inlineRegex =
-      /(\[\[[^[\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^[\]\n]+\]\((?:[^\s()]+|\([^\s()]*\))+\)|#[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9/_-]{0,40})/g;
     const wikilinkRegex = /\[\[([^[\]\n]+)\]\]/g;
     const adversarial = '['.repeat(50_000);
     const adversarialParens = `[text](${'('.repeat(50_000)}`;
 
     const start = performance.now();
-    const m1 = Array.from(adversarial.matchAll(inlineRegex));
+    const m1 = Array.from(adversarial.matchAll(INLINE_TOKEN_REGEX));
     const m2 = Array.from(adversarial.matchAll(wikilinkRegex));
-    const m3 = Array.from(adversarialParens.matchAll(inlineRegex));
+    const m3 = Array.from(adversarialParens.matchAll(INLINE_TOKEN_REGEX));
     const elapsed = performance.now() - start;
 
     expect(m1.length).toBe(0);
@@ -381,6 +399,254 @@ describe('Zustand Persist Rehydration Hardening (SEC-21)', () => {
       } else {
         delete g.window;
       }
+    }
+  });
+});
+
+describe('Audit Hardening Regression Suite (SEC-05..SEC-30)', () => {
+  test('blocks trailing dots, userinfo, 0.0.0.0/8, IPv6 transition ranges, C1/Bidi controls, and non-localhost protocol hosts', () => {
+    expect(isSafeHttpUrl('http://localhost./')).toBe(false);
+    expect(isSafeHttpUrl('http://ipc.localhost./invoke')).toBe(false);
+    expect(isSafeHttpUrl('http://service.local./')).toBe(false);
+    expect(isSafeHttpUrl('http://metadata.internal./')).toBe(false);
+    expect(isSafeHttpUrl('https://trusted.example@attacker.example/')).toBe(false);
+    expect(isSafeHttpUrl('https://user:pass@example.org/')).toBe(false);
+    expect(isSafeHttpUrl('http://0.1.2.3/')).toBe(false);
+    expect(isSafeHttpUrl('http://[::ffff:0:127.0.0.1]/')).toBe(false);
+    expect(isSafeHttpUrl('http://[64:ff9b::127.0.0.1]/')).toBe(false);
+    expect(isSafeHttpUrl('http://[64:ff9b:1::1]/')).toBe(false);
+    expect(isSafeHttpUrl('http://[2002:7f00:1::]/')).toBe(false);
+    expect(isSafeHttpUrl('http://[fc00::1]/')).toBe(false);
+    expect(isSafeHttpUrl('http://[fe80::1]/')).toBe(false);
+    expect(isSafeHttpUrl('https://example.org/\u202Egpj.exe')).toBe(false);
+    expect(isSafeHttpUrl('https://example.org/\u0085next')).toBe(false);
+
+    expect(isSafeAssetUrl('asset://evil.example/covers/a.webp')).toBe(false);
+    expect(isSafeBookProtocolUrl('librory-book://evil.example/books/a.pdf')).toBe(false);
+    expect(isSafeHexColor('#6366f1')).toBe(true);
+    expect(isSafeHexColor('red; background:url(x)')).toBe(false);
+  });
+
+  test('rejects pre-decode pixel-flood image headers and invalid payloads before createImageBitmap', () => {
+    // Valid 100x200 PNG IHDR
+    const validPng = new Uint8Array(24);
+    validPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    validPng.set([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 8);
+    const dvValid = new DataView(validPng.buffer);
+    dvValid.setUint32(16, 100, false);
+    dvValid.setUint32(20, 200, false);
+    expect(inspectRasterHeader(validPng)).toEqual({
+      mime: 'image/png',
+      width: 100,
+      height: 200,
+    });
+
+    // Oversized 30,000x30,000 PNG IHDR (pixel flood)
+    const bombPng = new Uint8Array(validPng);
+    const dvBomb = new DataView(bombPng.buffer);
+    dvBomb.setUint32(16, 30_000, false);
+    dvBomb.setUint32(20, 30_000, false);
+    const bombHeader = inspectRasterHeader(bombPng);
+    expect(bombHeader).not.toBeNull();
+    expect((bombHeader?.width ?? 0) * (bombHeader?.height ?? 0)).toBeGreaterThanOrEqual(25_000_001);
+
+    // SVG / HTML payload rejected
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    expect(inspectRasterHeader(svgBytes)).toBeNull();
+  });
+
+  test('enforces inline data-URI budgets, rejects BMP, and blocks encoded traversal in buildEpubAssetUrl', () => {
+    const win = new Window();
+    try {
+      const parser = new win.DOMParser();
+      const hugeB64 = 'A'.repeat(2 * 1024 * 1024 + 64);
+      const html = `<body>
+        <img id="  cover-id  " src="data:image/png;base64,iVBORw0KGgo=" />
+        <img src="data:image/bmp;base64,Qk0=" />
+        <img src="data:image/png;base64,${hugeB64}" />
+      </body>`;
+      const doc = parser.parseFromString(html, 'text/html');
+      const sanitized = sanitizeChapterMarkupToHtml(
+        doc as unknown as Document,
+        'OEBPS/ch1.html',
+        () => null,
+        win.document as unknown as Document,
+      );
+      expect(sanitized).toContain('data-epub-id="cover-id"');
+      expect(sanitized).not.toContain('image/bmp');
+      expect(sanitized).not.toContain(hugeB64.slice(0, 64));
+    } finally {
+      win.close();
+    }
+
+    expect(buildEpubAssetUrl('item-1', 'OEBPS/%2e%2e/secret.png')).toBeNull();
+    expect(buildEpubAssetUrl('item-1', 'OEBPS/%252e%252e/secret.png')).toBeNull();
+    expect(buildEpubAssetUrl('item-1', 'OEBPS/img%5cbad.png')).toBeNull();
+    expect(buildEpubAssetUrl('item-1', 'OEBPS/img%00.png')).toBeNull();
+    expect(buildEpubAssetUrl('item-1', '%2fetc/passwd')).toBeNull();
+    expect(buildEpubAssetUrl('item-1', 'OEBPS/icon.%73vg')).toBeNull();
+    expect(buildEpubAssetUrl('item-1', 'OEBPS/bad%ZZ.png')).toBeNull();
+  });
+
+  test('sanitizes untrusted card_type in Anki TSV export and guards navigationStore/preferencesStore', async () => {
+    const evilCard = {
+      id: 'fc-evil',
+      item_id: 'item-1',
+      highlight_id: null,
+      card_type: 'evil\tinjected\n#tag',
+      front_markdown: 'Front',
+      back_markdown: 'Back',
+      source_quote: '',
+      page_number: 1,
+      ease_factor: 2.5,
+      interval_days: 1,
+      repetitions: 0,
+      lapses: 0,
+      state: 'new',
+      due_at: '2026-12-27T00:00:00Z',
+      last_reviewed_at: null,
+      created_at: '2026-12-27T00:00:00Z',
+      updated_at: '2026-12-27T00:00:00Z',
+      item_title: 'Book',
+      item_author: 'Author',
+      item_file_format: 'pdf',
+      item_cover_path: null,
+      item_cover_preset: null,
+    } as unknown as FlashcardWithItem;
+
+    const tsv = buildAnkiTsv([evilCard]);
+    const dataLines = tsv.trimEnd().split('\n').slice(4);
+    expect(dataLines.length).toBe(1);
+    expect(dataLines[0]).toContain('librory::qa');
+    expect(dataLines[0]).not.toContain('librory::evil');
+
+    const { useNavigationStore } = await import('@/store/navigationStore');
+    useNavigationStore.getState().requestOpenExternalUrl('javascript:alert(1)');
+    expect(useNavigationStore.getState().pendingExternalUrl).toBeNull();
+    useNavigationStore.getState().requestOpenExternalUrl('http://localhost./');
+    expect(useNavigationStore.getState().pendingExternalUrl).toBeNull();
+    useNavigationStore.getState().requestOpenExternalUrl('https://example.org/docs');
+    expect(useNavigationStore.getState().pendingExternalUrl).toBe('https://example.org/docs');
+    useNavigationStore.getState().clearPendingExternalUrl();
+    expect(useNavigationStore.getState().pendingExternalUrl).toBeNull();
+
+    const { usePreferencesStore } = await import('@/store/preferencesStore');
+    usePreferencesStore.getState().removeExpandedShelfId('toString');
+    expect(typeof usePreferencesStore.getState().expandedShelfIds.toString).toBe('function');
+  });
+
+  test('verifies Ed25519 minisign signatures, URL origin, and duplicates in build-latest-json.mjs', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const spkiDer = publicKey.export({ format: 'der', type: 'spki' });
+    const rawPubKey = spkiDer.subarray(spkiDer.length - 32);
+    const keyId = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+    const pubPayload = Buffer.concat([Buffer.from('Ed', 'ascii'), keyId, rawPubKey]);
+    const pubkeyBase64 = Buffer.from(
+      `untrusted comment: minisign public key: test\n${pubPayload.toString('base64')}\n`,
+      'utf8',
+    ).toString('base64');
+
+    const makeSig = (version: string, sigAlg = 'ED', overrideKeyId = keyId) => {
+      const sigBytes64 = sign(null, Buffer.from(`payload-${version}`), privateKey);
+      const sigPacket = Buffer.concat([Buffer.from(sigAlg, 'ascii'), overrideKeyId, sigBytes64]);
+      const trustedComment = `timestamp:1798348954\tfile:Librory.msi\tversion:${version}`;
+      const globalSig = sign(
+        null,
+        Buffer.concat([sigBytes64, Buffer.from(trustedComment, 'utf8')]),
+        privateKey,
+      );
+      return Buffer.from(
+        [
+          'untrusted comment: signature from tauri secret key',
+          sigPacket.toString('base64'),
+          `trusted comment: ${trustedComment}`,
+          globalSig.toString('base64'),
+        ].join('\n'),
+        'utf8',
+      ).toString('base64');
+    };
+
+    const validSig = makeSig('0.13.1');
+    const verified = verifyMinisignSignature({
+      signatureText: validSig,
+      expectedPubkeyBase64: pubkeyBase64,
+      expectedVersion: '0.13.1',
+    });
+    expect(verified.valid).toBe(true);
+    expect(verified.trustedComment).toContain('version:0.13.1');
+
+    // Wrong version rejected
+    expect(() =>
+      verifyMinisignSignature({
+        signatureText: makeSig('0.13.0'),
+        expectedPubkeyBase64: pubkeyBase64,
+        expectedVersion: '0.13.1',
+      }),
+    ).toThrow(/version/i);
+
+    // Wrong keyId rejected
+    expect(() =>
+      verifyMinisignSignature({
+        signatureText: makeSig('0.13.1', 'ED', Buffer.from([9, 9, 9, 9, 9, 9, 9, 9])),
+        expectedPubkeyBase64: pubkeyBase64,
+        expectedVersion: '0.13.1',
+      }),
+    ).toThrow(/keyId/i);
+
+    // Disallowed URL origin rejected
+    expect(() =>
+      buildLatestJsonManifest({
+        version: '0.13.1',
+        tag: 'v0.13.1',
+        repo: 'Mattlo9/Librory',
+        expectedPubkey: pubkeyBase64,
+        assets: [
+          {
+            name: 'Librory_0.13.1_x64_en-US.msi',
+            browser_download_url: 'https://evil.example/Librory_0.13.1_x64_en-US.msi',
+          },
+          {
+            name: 'Librory_0.13.1_x64_en-US.msi.sig',
+            browser_download_url: 'https://evil.example/Librory_0.13.1_x64_en-US.msi.sig',
+          },
+        ],
+        signaturesByName: { 'Librory_0.13.1_x64_en-US.msi.sig': validSig },
+      }),
+    ).toThrow(/Disallowed download URL|github\.com|Invalid download URL/i);
+  });
+
+  test('verifies IPC contract policy checks and smoke-dist QuickJS/inline-script enforcement', () => {
+    expect(stripComments('const url = "https://example.org/a"; // trailing\n')).toContain(
+      'https://example.org/a',
+    );
+    expect(findRawIpcBypasses()).toEqual([]);
+    expect(verifyCapabilitiesConfig()).toEqual([]);
+    expect(verifyTauriSecurityConfig()).toEqual([]);
+
+    const tmp = mkdtempSync(join(tmpdir(), 'librory-smoke-sec-'));
+    try {
+      mkdirSync(join(tmp, 'assets'), { recursive: true });
+      writeFileSync(join(tmp, 'assets', 'index-abc.js'), 'console.log("ok");');
+      writeFileSync(join(tmp, 'assets', 'lazy-chunk.js'), 'export const x = "__acrojsBoot";');
+      writeFileSync(join(tmp, 'assets', 'index-abc.css'), 'body{}');
+      writeFileSync(join(tmp, 'assets', 'embedpdf-worker-abc.js'), 'self.onmessage=()=>{};');
+      writeFileSync(join(tmp, 'assets', 'pdfium-abc.wasm'), 'wasm');
+      writeFileSync(join(tmp, 'assets', 'geist-latin-wght-normal-123.woff2'), 'font');
+      writeFileSync(
+        join(tmp, 'index.html'),
+        '<!doctype html><html><head><link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/geist-latin-wght-normal-123.woff2"><link rel="stylesheet" href="/assets/index-abc.css"></head><body><script type="module" src="/assets/index-abc.js"></script></body></html>',
+      );
+      expect(() => verifyDistBundle(tmp, 'windows')).toThrow(/__acrojsBoot/i);
+
+      // Remove lazy leak, inject inline script body -> must fail
+      writeFileSync(join(tmp, 'assets', 'lazy-chunk.js'), 'export const x = 1;');
+      writeFileSync(
+        join(tmp, 'index.html'),
+        '<!doctype html><html><head><link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/geist-latin-wght-normal-123.woff2"><link rel="stylesheet" href="/assets/index-abc.css"></head><body><script>alert(1)</script><script type="module" src="/assets/index-abc.js"></script></body></html>',
+      );
+      expect(() => verifyDistBundle(tmp, 'windows')).toThrow(/inline/i);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
     }
   });
 });
