@@ -119,7 +119,7 @@ mod tests {
         let err = rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error {
                 code: ErrorCode::ConstraintViolation,
-                extended_code: 787,
+                extended_code: std::num::NonZeroI32::new(787).unwrap(),
             },
             Some("FOREIGN KEY constraint failed on flashcards.item_id".to_string()),
         );
