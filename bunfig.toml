@@ -1,0 +1,20 @@
+[fmt]
+printWidth = 100
+tabWidth = 2
+useTabs = false
+semi = true
+singleQuote = true
+trailingComma = "all"
+proseWrap = "preserve"
+endOfLine = "auto"
+ignorePatterns = [
+  "dist/",
+  "dist-*/",
+  "coverage/",
+  "src-tauri/",
+  "rust-toolchain.toml",
+  ".github/release-notes/",
+]
+
+[test]
+root = "src"
