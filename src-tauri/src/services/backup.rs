@@ -4,9 +4,10 @@ use crate::services::storage::{
     restrict_dir_permissions, restrict_file_permissions, retry_fs_op, MAX_BOOK_READ_BYTES,
     MAX_COVER_WRITE_BYTES,
 };
+use crate::services::{book_protocol, epub};
 use crate::time;
 use crate::validation::{
-    ensure_not_symlink, ensure_within_dir, is_windows_reserved_name, reject_unsafe_os_path,
+    ensure_not_symlink, is_windows_reserved_name, reject_unsafe_os_path,
     strip_windows_verbatim_prefix, validate_book_relative_path, validate_cover_relative_path,
     validate_epub_magic, validate_pdf_magic, validate_webp_magic,
 };
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -363,14 +364,6 @@ fn hash_and_copy<R: Read, W: Write>(
     Ok((hex::encode(hasher.finalize()), total, header))
 }
 
-fn compute_file_sha256(path: &Path) -> Result<(String, u64), AppError> {
-    let mut file = File::open(path)
-        .map_err(|_| AppError::io("No se pudo abrir el archivo para calcular su huella."))?;
-    let mut sink = io::sink();
-    let (sha, size, _) = hash_and_copy(&mut file, &mut sink, MAX_DB_BYTES, false)?;
-    Ok((sha, size))
-}
-
 fn detect_backup_kind(path: &Path) -> Result<BackupArchiveKind, AppError> {
     let mut file = File::open(path)
         .map_err(|_| AppError::io("No se pudo abrir el archivo de respaldo seleccionado."))?;
@@ -660,7 +653,7 @@ pub fn backup_database_to_path(
             let backup = Backup::new(src_conn, &mut dst_conn)
                 .map_err(|err| AppError::from_sqlite("Error inicializando respaldo SQLite", err))?;
             backup
-                .run_to_completion(256, Duration::from_millis(5), None)
+                .run_to_completion(1024, Duration::from_millis(1), None)
                 .map_err(|err| AppError::from_sqlite("Error copiando páginas de respaldo", err))?;
             Ok(())
         })?;
@@ -703,16 +696,14 @@ pub fn backup_full_library_to_path(
     let result = (|| -> Result<FullBackupReport, AppError> {
         backup_database_to_path(pool, &tmp_db_path)?;
 
+        // `backup_database_to_path` already verified `PRAGMA quick_check(1)` on `tmp_db_path`.
         let (schema_version, base_counts, referenced_paths) = {
             let conn = open_readonly_sqlite(&tmp_db_path)?;
-            verify_sqlite_quick_check(&conn)?;
             let schema = migrations::verify_migration_compatibility(&conn)?;
             let counts = query_db_counts(&conn, 0, 0)?;
             let refs = repos::items::list_referenced_storage_paths(&conn)?;
             (schema, counts, refs)
         };
-
-        let (db_sha256, db_size_bytes) = compute_file_sha256(&tmp_db_path)?;
 
         let mut sorted_paths: Vec<String> = referenced_paths.into_iter().collect();
         sorted_paths.sort();
@@ -722,25 +713,35 @@ pub fn backup_full_library_to_path(
             .create_new(true)
             .open(&tmp_zip_path)
             .map_err(|_| AppError::io("No se pudo crear el archivo .zip temporal de respaldo."))?;
-        let mut zip = ZipWriter::new(zip_file);
+        let mut zip = ZipWriter::new(BufWriter::with_capacity(IO_BUFFER_SIZE, zip_file));
 
         let deflated_opts =
             SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         let stored_opts =
             SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
-        zip.start_file(DB_ENTRY_NAME, deflated_opts)
+        // Single-pass stream + SHA-256 for library.db stored uncompressed (blobs are already zstd-compressed).
+        zip.start_file(DB_ENTRY_NAME, stored_opts)
             .map_err(|_| AppError::io("Error inicializando library.db en el archivo .zip."))?;
         let mut db_reader = File::open(&tmp_db_path)
             .map_err(|_| AppError::io("No se pudo leer el snapshot SQLite."))?;
-        let (_, written_db_bytes, _) =
+        let expected_db_len = db_reader
+            .metadata()
+            .map_err(|_| AppError::io("No se pudo inspeccionar el snapshot SQLite."))?
+            .len();
+        let (db_sha256, db_size_bytes, _) =
             hash_and_copy(&mut db_reader, &mut zip, MAX_DB_BYTES, false)?;
         drop(db_reader);
-        if written_db_bytes != db_size_bytes {
+        if db_size_bytes != expected_db_len {
             return Err(AppError::io(
                 "El tamaño de library.db cambió durante la creación del respaldo.",
             ));
         }
+
+        let books_dir = app_data.join("books");
+        let covers_dir = app_data.join("covers");
+        let canonical_books_dir = fs::canonicalize(&books_dir).ok();
+        let canonical_covers_dir = fs::canonicalize(&covers_dir).ok();
 
         let mut manifest_files = Vec::new();
         let mut missing_files = Vec::new();
@@ -751,17 +752,19 @@ pub fn backup_full_library_to_path(
             if rel_path.starts_with("sample/") {
                 continue;
             }
-            let (subdir, filename, is_book, max_bytes) =
+            let (subdir, canonical_root, filename, is_book, max_bytes) =
                 if let Ok((stem, ext)) = validate_book_relative_path(&rel_path) {
                     (
-                        app_data.join("books"),
+                        &books_dir,
+                        canonical_books_dir.as_deref(),
                         format!("{stem}.{ext}"),
                         true,
                         MAX_BOOK_READ_BYTES,
                     )
                 } else if let Ok(stem) = validate_cover_relative_path(&rel_path) {
                     (
-                        app_data.join("covers"),
+                        &covers_dir,
+                        canonical_covers_dir.as_deref(),
                         format!("{stem}.webp"),
                         false,
                         MAX_COVER_WRITE_BYTES as u64,
@@ -771,30 +774,26 @@ pub fn backup_full_library_to_path(
                     continue;
                 };
 
-            let candidate = subdir.join(&filename);
-            if !candidate.exists() {
+            let Some(root_dir) = canonical_root else {
                 missing_files.push(rel_path);
                 continue;
-            }
-            if ensure_not_symlink(&candidate).is_err() {
-                missing_files.push(rel_path);
-                continue;
-            }
-            let canonical = match ensure_within_dir(&subdir, &candidate) {
-                Ok(c) => c,
-                Err(_) => {
-                    missing_files.push(rel_path);
-                    continue;
-                }
             };
-            let meta = match fs::symlink_metadata(&canonical) {
+            let candidate = subdir.join(&filename);
+            let candidate_meta = match fs::symlink_metadata(&candidate) {
                 Ok(m) if m.is_file() && !m.file_type().is_symlink() => m,
                 _ => {
                     missing_files.push(rel_path);
                     continue;
                 }
             };
-            if meta.len() > max_bytes {
+            let canonical = match fs::canonicalize(&candidate) {
+                Ok(c) if c.starts_with(root_dir) => c,
+                _ => {
+                    missing_files.push(rel_path);
+                    continue;
+                }
+            };
+            if candidate_meta.len() > max_bytes {
                 return Err(AppError::validation(format!(
                     "El archivo {rel_path} supera el límite máximo permitido para respaldo."
                 )));
@@ -843,9 +842,12 @@ pub fn backup_full_library_to_path(
         zip.write_all(&manifest_json)
             .map_err(|_| AppError::io("Error escribiendo manifest.json al archivo .zip."))?;
 
-        let finished_file = zip
+        let finished_writer = zip
             .finish()
             .map_err(|_| AppError::io("Error finalizando el archivo .zip de respaldo."))?;
+        let finished_file = finished_writer
+            .into_inner()
+            .map_err(|_| AppError::io("Error vaciando el búfer del respaldo .zip."))?;
         finished_file
             .sync_all()
             .map_err(|_| AppError::io("No se pudo sincronizar el respaldo .zip en disco."))?;
@@ -1243,9 +1245,15 @@ pub fn restore_backup_from_entry(
             let prev_books = prev_root.join("books");
             let prev_covers = prev_root.join("covers");
 
+            // Release cached PDF/EPUB file handles before renaming `books/` on Windows.
+            epub::evict_all_cached_books();
+            book_protocol::evict_all_cached_books();
+
             pool.replace_database_with_hook(
                 &staged_db_path,
                 || {
+                    epub::evict_all_cached_books();
+                    book_protocol::evict_all_cached_books();
                     fs::create_dir_all(&prev_root).map_err(|_| {
                         AppError::io("No se pudo preparar respaldo temporal local.")
                     })?;
@@ -1585,12 +1593,12 @@ mod tests {
         assert_eq!(backup_report.counts.cover_files, 1);
         assert_eq!(backup_report.missing_files, vec!["books/b-missing.pdf"]);
 
-        // Verify ZIP compression methods: Deflated for DB/manifest, Stored for PDF/WebP.
+        // Verify ZIP compression methods: Stored for DB/PDF/WebP, Deflated for manifest.
         {
             let mut archive = ZipArchive::new(File::open(&backup_report.path).unwrap()).unwrap();
             assert_eq!(
                 archive.by_name(DB_ENTRY_NAME).unwrap().compression(),
-                CompressionMethod::Deflated
+                CompressionMethod::Stored
             );
             assert_eq!(
                 archive.by_name(MANIFEST_ENTRY_NAME).unwrap().compression(),

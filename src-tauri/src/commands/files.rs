@@ -6,8 +6,9 @@ use crate::services::backup::{
     restore_backup_service, BackupInspectReport, BackupReport, FullBackupReport,
     PendingRestoreState, RestoreReport,
 };
+use crate::services::book_protocol;
 use crate::services::epub::{
-    extract_epub_metadata, open_epub_book, read_epub_chapter, read_epub_cover_image,
+    self, extract_epub_metadata, open_epub_book, read_epub_chapter, read_epub_cover_image,
     EpubBookManifest, EpubChapterPayload, EpubMetadataReport,
 };
 use crate::services::export::{
@@ -111,6 +112,9 @@ pub async fn write_cover_webp(
         .ok_or_else(|| "Falta el identificador de portada (x-item-id).".to_string())?
         .to_string();
 
+    // Note: tauri::ipc::Request<'_> only exposes `&InvokeBody` (borrowed) in tauri 2.12,
+    // and this crate does not enable `tokio/rt-multi-thread` for `block_in_place`, so we
+    // clone into `'static` `spawn_blocking` rather than stalling async runtime workers on disk I/O.
     let bytes = match request.body() {
         tauri::ipc::InvokeBody::Raw(raw) => {
             storage::validate_cover_payload(&item_id, raw)?;
@@ -143,6 +147,11 @@ pub async fn remove_stored_file(
             .path()
             .app_data_dir()
             .map_err(|_| AppError::io("No se pudo resolver el directorio local."))?;
+        if let Ok((stem, ext)) = crate::validation::validate_book_relative_path(&relative_path) {
+            let book_path = app_data.join("books").join(format!("{stem}.{ext}"));
+            epub::evict_cached_book(&book_path);
+            book_protocol::evict_cached_book(&book_path);
+        }
         let _ = storage::remove_stored_file_checked(&app_data, &relative_path)?;
         Ok(())
     })
