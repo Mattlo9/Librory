@@ -401,18 +401,18 @@ describe('EPUB bookmark scroll helpers and multi-instance CSS highlight isolatio
   });
 });
 
+async function assertRejects(fn: () => Promise<unknown>): Promise<void> {
+  let threw = false;
+  try {
+    await fn();
+  } catch {
+    threw = true;
+  }
+  expect(threw).toBe(true);
+}
+
 describe('bookmark repository validation and migration 012 contract', () => {
   test('rejects invalid non-positive page numbers before IPC', async () => {
-    const assertRejects = async (fn: () => Promise<unknown>) => {
-      let threw = false;
-      try {
-        await fn();
-      } catch {
-        threw = true;
-      }
-      expect(threw).toBe(true);
-    };
-
     await assertRejects(() =>
       createBookmark({ item_id: 'book-1', page_number: 0, title: 'Bad' }),
     );

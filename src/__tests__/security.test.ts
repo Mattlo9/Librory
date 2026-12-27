@@ -254,6 +254,20 @@ describe('Obsidian YAML Breakout, Windows Reserved Names & ReDoS (SEC-18, SEC-20
   });
 });
 
+function makeShelfWithCount(id: string, parent_id: string | null): ShelfWithCount {
+  return {
+    id,
+    name: id,
+    parent_id,
+    category: 'custom',
+    sort_order: 0,
+    created_at: '',
+    updated_at: '',
+    direct_item_count: 0,
+    item_count: 0,
+  };
+}
+
 describe('FTS5 Sanitization, Cycle-Safe Shelf Tree & Numeric Bounds (SEC-21, SEC-27, SEC-28)', () => {
   test('bounds FTS5 query length, strips NUL/control bytes, and caps token expansion', () => {
     const huge = 'word '.repeat(500);
@@ -263,23 +277,11 @@ describe('FTS5 Sanitization, Cycle-Safe Shelf Tree & Numeric Bounds (SEC-21, SEC
   });
 
   test('preserves all shelves even when corrupted cycles exist', () => {
-    const makeShelf = (id: string, parent_id: string | null): ShelfWithCount => ({
-      id,
-      name: id,
-      parent_id,
-      category: 'custom',
-      sort_order: 0,
-      created_at: '',
-      updated_at: '',
-      direct_item_count: 0,
-      item_count: 0,
-    });
-
     const tree = buildShelfTree([
-      makeShelf('self', 'self'),
-      makeShelf('a', 'b'),
-      makeShelf('b', 'a'),
-      makeShelf('c', 'a'),
+      makeShelfWithCount('self', 'self'),
+      makeShelfWithCount('a', 'b'),
+      makeShelfWithCount('b', 'a'),
+      makeShelfWithCount('c', 'a'),
     ]);
 
     const visited = new Set<string>();
