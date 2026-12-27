@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::Manager;
 
-pub const DEFAULT_READ_POOL_SIZE: usize = 3;
+pub const DEFAULT_READ_POOL_SIZE: usize = 4;
 
 struct ReaderPoolState {
     available: Vec<Connection>,
@@ -555,10 +555,20 @@ mod tests {
                 .unwrap();
             let temp_store: i64 = conn.query_row("PRAGMA temp_store", [], |r| r.get(0)).unwrap();
             let auto_vac: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)).unwrap();
+            let cache_size: i64 = conn.query_row("PRAGMA cache_size", [], |r| r.get(0)).unwrap();
+            let wal_autocheckpoint: i64 = conn
+                .query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))
+                .unwrap();
+            let journal_size_limit: i64 = conn
+                .query_row("PRAGMA journal_size_limit", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(fk, 1);
             assert_eq!(rt, 1);
             assert_eq!(temp_store, 2);
             assert_eq!(auto_vac, 2); // INCREMENTAL
+            assert_eq!(cache_size, -16384);
+            assert_eq!(wal_autocheckpoint, 4000);
+            assert_eq!(journal_size_limit, 67_108_864);
 
             let applied: Vec<i64> = conn
                 .prepare("SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version")
@@ -567,17 +577,55 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(applied, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+            assert_eq!(
+                applied,
+                vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+            );
 
-            // Redundant indexes dropped in 009 must be gone
+            // Redundant indexes dropped in 009 & 016 must be gone
             let dropped_count: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_book_content_sections_item', 'idx_study_sessions_phase_date')",
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (
+                        'idx_book_content_sections_item',
+                        'idx_study_sessions_phase_date',
+                        'idx_study_sessions_focus_date',
+                        'idx_item_shelves_shelf',
+                        'idx_item_tags_tag'
+                    )",
                     [],
                     |r| r.get(0),
                 )
                 .unwrap();
             assert_eq!(dropped_count, 0);
+
+            // Migration 016 table & indexes must exist
+            let has_note_links: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_links')",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+                != 0;
+            assert!(has_note_links);
+            for idx_name in [
+                "idx_note_links_target",
+                "idx_study_sessions_focus_covering",
+                "idx_item_shelves_shelf_item",
+                "idx_item_tags_tag_item",
+                "idx_bookmarks_updated_at",
+                "idx_items_author_title",
+            ] {
+                let exists: bool = conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                        [idx_name],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap()
+                    != 0;
+                assert!(exists, "index {idx_name} must exist");
+            }
 
             // finished_at column and partial indexes added in 009 must exist
             let has_finished_at: bool = conn
@@ -735,9 +783,17 @@ mod tests {
                 [],
             )
             .unwrap();
+            conn.execute(
+                "INSERT INTO notes (id, title, content, folder, tags_json, is_pinned)
+                 VALUES ('n-target', 'Epistemología', 'Base', '', '[]', 0),
+                        ('n-source', 'Puente', 'Ver [[epistemología|epist]] ahora.', '', '[]', 0)",
+                [],
+            )
+            .unwrap();
         }
 
-        // Opening with DbPool must accept legacy checksums, apply 9..=13, and compress legacy rows.
+        // Opening with DbPool must accept legacy checksums, apply 9..=16, compress legacy rows,
+        // and backfill note_links.
         let pool = DbPool::open_file(&db_path, 2).expect("legacy db must upgrade cleanly");
         pool.with_read_tx(|tx| {
             let applied: Vec<i64> = tx
@@ -749,8 +805,12 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 applied,
-                vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+                vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
             );
+
+            let backlinks = repos::notes::list_note_backlinks(tx, "n-target", "Epistemología")?;
+            assert_eq!(backlinks.len(), 1);
+            assert_eq!(backlinks[0].id, "n-source");
 
             let (raw_len, zstd_len): (i64, i64) = tx
                 .query_row(
@@ -790,6 +850,53 @@ mod tests {
             .unwrap();
         }
         assert!(DbPool::open_file(&db_path, 1).is_err());
+    }
+
+    #[test]
+    fn cold_start_skips_legacy_book_content_compression_scan_after_v10() {
+        let dir = TempDbDir::new("cold_start_no_scan");
+        let db_path = dir.0.join("library.db");
+
+        {
+            let pool = DbPool::open_file(&db_path, 2).unwrap();
+            pool.shutdown_maintenance();
+        }
+
+        // Insert a synthetic uncompressed row on a DB that already has migration 10 recorded.
+        // Note: trigger on book_content_sections allows raw content when content_zstd IS NULL.
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                "INSERT INTO items (id, title, author, file_path, file_format)
+                 VALUES ('probe-1', 'Probe', 'Autor', 'books/probe-1.pdf', 'pdf')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO book_content_sections (item_id, page_number, section_title, content, content_zstd)
+                 VALUES ('probe-1', 1, 'Ch 1', 'uncompressed sentinel text', NULL)",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Routine reopen must NOT scan or rewrite book_content_sections once v10 is already applied.
+        let pool = DbPool::open_file(&db_path, DEFAULT_READ_POOL_SIZE).unwrap();
+        pool.with_read(|conn| {
+            let (raw, has_zstd): (String, bool) = conn
+                .query_row(
+                    "SELECT content, content_zstd IS NOT NULL
+                     FROM book_content_sections WHERE item_id = 'probe-1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+                )
+                .unwrap();
+            assert_eq!(raw, "uncompressed sentinel text");
+            assert!(!has_zstd);
+            Ok(())
+        })
+        .unwrap();
+        pool.shutdown_maintenance();
     }
 
     #[test]

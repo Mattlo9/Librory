@@ -2,8 +2,8 @@ use crate::db::dto::{
     ActivityStatsSqlPayload, BulkCreateFlashcardsInput, CreateFlashcardInput, CreateNoteInput,
     CreateStudySessionInput, FlashcardStatsSummary, FlashcardWithItem, NoteBacklink,
     NoteMetaWithItem, NoteWithItem, PomodoroBookOption, ReadingStatsSnapshot, ReviewFlashcardInput,
-    ReviewFlashcardResult, StudyEvolutionSqlPayload, StudyOverviewStats, StudySession,
-    UpdateFlashcardInput, UpdateNoteInput,
+    ReviewFlashcardResult, StatsDashboardPayload, StudyEvolutionSqlPayload, StudyOverviewStats,
+    StudySession, UpdateFlashcardInput, UpdateNoteInput,
 };
 use crate::db::{repos, DbState};
 use crate::error::AppError;
@@ -309,6 +309,40 @@ pub async fn db_get_study_overview_stats(
         .await
 }
 
+fn compute_stats_dashboard(
+    tx: &rusqlite::Transaction<'_>,
+    activity_range: &str,
+    study_range: &str,
+    granularity: &str,
+    local_date: &str,
+) -> Result<StatsDashboardPayload, AppError> {
+    let reading = repos::stats::get_reading_stats(tx)?;
+    let activity = repos::stats::get_activity_stats(tx, activity_range, local_date)?;
+    let study_overview = repos::stats::get_study_overview_stats(tx, study_range, local_date)?;
+    let study_evolution = repos::stats::get_study_evolution_stats(tx, granularity, local_date)?;
+    Ok(StatsDashboardPayload {
+        reading,
+        activity,
+        study_overview,
+        study_evolution,
+    })
+}
+
+#[tauri::command]
+pub async fn db_get_stats_dashboard(
+    state: tauri::State<'_, DbState>,
+    activity_range: String,
+    study_range: String,
+    granularity: String,
+    local_date: String,
+) -> Result<StatsDashboardPayload, AppError> {
+    state
+        .run_read_tx(move |tx| {
+            compute_stats_dashboard(tx, &activity_range, &study_range, &granularity, &local_date)
+        })
+        .await
+}
+
 #[tauri::command]
 pub async fn db_get_study_evolution_stats(
     state: tauri::State<'_, DbState>,
@@ -320,4 +354,42 @@ pub async fn db_get_study_evolution_stats(
             repos::stats::get_study_evolution_stats(tx, &granularity, &local_date)
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::DbPool;
+
+    #[test]
+    fn stats_dashboard_returns_unified_snapshot() {
+        let pool = DbPool::open_in_memory().unwrap();
+        pool.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO items (id, title, author, type, status, file_path, file_format, page_count, current_page)
+                 VALUES ('b1', 'Book', 'Auth', 'book', 'reading', 'books/b1.pdf', 'pdf', 100, 40)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO study_sessions (id, item_id, phase, planned_seconds, duration_seconds, completed, started_at, ended_at, local_date, local_hour)
+                 VALUES ('s1', 'b1', 'focus', 1500, 1500, 1, '2026-12-26T10:00:00Z', '2026-12-26T10:25:00Z', '2026-12-26', 10)",
+                [],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_read_tx(|tx| {
+            let dash = compute_stats_dashboard(tx, "7d", "30d", "day14", "2026-12-26")?;
+            assert_eq!(dash.reading.totals.total_items, 1);
+            assert_eq!(dash.activity.range, "7d");
+            assert_eq!(dash.study_overview.total_focus_seconds, 1500);
+            assert_eq!(dash.study_evolution.period_total_seconds, 1500);
+            assert_eq!(dash.study_evolution.buckets.len(), 14);
+            Ok(())
+        })
+        .unwrap();
+    }
 }

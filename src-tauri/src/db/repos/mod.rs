@@ -15,7 +15,7 @@ use crate::db::dto::{
     LibraryItem, NoteMetaWithItem, NoteWithItem, Shelf, StudySession, Tag,
 };
 use crate::error::AppError;
-use crate::srs::{preview_rating_days, SrsCardState};
+use crate::srs::preview_rating_days_fast;
 use std::collections::HashSet;
 
 pub const MAX_TITLE_LEN: usize = 512;
@@ -35,6 +35,11 @@ pub const ITEMS_COLUMNS: &str = "id, title, author, type, status, file_path, cov
 pub const ITEMS_COLUMNS_ALIASED: &str = "i.id, i.title, i.author, i.type, i.status, i.file_path, \
     i.cover_path, i.cover_preset, i.file_format, i.file_hash, i.file_size, i.page_count, i.current_page, \
     i.is_favorite, i.notes, i.finished_at, i.last_opened_at, i.created_at, i.updated_at, i.source_url, \
+    i.rating, i.publication_year, i.started_at";
+
+pub const ITEMS_COLUMNS_ALIASED_NO_NOTES: &str = "i.id, i.title, i.author, i.type, i.status, i.file_path, \
+    i.cover_path, i.cover_preset, i.file_format, i.file_hash, i.file_size, i.page_count, i.current_page, \
+    i.is_favorite, '' AS notes, i.finished_at, i.last_opened_at, i.created_at, i.updated_at, i.source_url, \
     i.rating, i.publication_year, i.started_at";
 
 pub const SHELF_COLUMNS: &str = "id, name, parent_id, category, sort_order, created_at, updated_at";
@@ -463,18 +468,18 @@ pub fn map_flashcard(row: &rusqlite::Row<'_>) -> rusqlite::Result<Flashcard> {
 pub fn map_flashcard_with_item(
     row: &rusqlite::Row<'_>,
     today_local_date: &str,
+    today_days: i64,
 ) -> rusqlite::Result<FlashcardWithItem> {
     let card = map_flashcard(row)?;
-    let rating_preview_days = preview_rating_days(
-        &SrsCardState {
-            state: card.state.clone(),
-            repetitions: card.repetitions,
-            interval_days: card.interval_days,
-            ease_factor: card.ease_factor,
-            lapses: card.lapses,
-            due_date: Some(card.due_date.clone()),
-        },
+    let rating_preview_days = preview_rating_days_fast(
+        &card.state,
+        card.repetitions,
+        card.interval_days,
+        card.ease_factor,
+        card.lapses,
+        Some(card.due_date.as_str()),
         today_local_date,
+        today_days,
         &card.id,
     );
     Ok(FlashcardWithItem {

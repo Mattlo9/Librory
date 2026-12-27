@@ -9,7 +9,7 @@ use crate::db::repos::{map_library_item, ITEMS_COLUMNS};
 use crate::error::AppError;
 use crate::time;
 use rusqlite::{params, Transaction};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const ITEM_STATUSES: &[&str] = &["inbox", "to_read", "reading", "reference", "finished"];
 const ITEM_TYPES: &[&str] = &["book", "summary", "article", "paper", "course", "unsorted"];
@@ -422,151 +422,202 @@ pub fn get_study_overview_stats(
         }
     };
 
-    // Unifies future-date exclusion (`local_date <= today`) and exact integer duration aggregation.
-    let (total_sessions, completed_sessions, total_focus_seconds, active_days): (
-        i64,
-        i64,
-        i64,
-        i64,
-    ) = tx
-        .prepare_cached(
-            "SELECT
-                COUNT(*),
-                COALESCE(SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(MAX(0, duration_seconds)), 0),
-                COUNT(DISTINCT CASE WHEN duration_seconds > 0 THEN local_date ELSE NULL END)
-             FROM study_sessions
-             WHERE phase = 'focus'
-               AND local_date <= ?1
-               AND (?2 IS NULL OR local_date >= ?2)",
-        )
-        .map_err(|err| AppError::from_sqlite("Error preparando totales de estudio", err))?
-        .query_row(params![today_local_date, range_start_date], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })
-        .map_err(|err| AppError::from_sqlite("Error consultando totales de estudio", err))?;
-
-    let peak_hour: Option<i64> = {
-        let mut stmt = tx
-            .prepare_cached(
-                "SELECT local_hour,
-                        SUM(MAX(0, duration_seconds)) AS sec,
-                        COUNT(*) AS cnt
-                 FROM study_sessions
-                 WHERE phase = 'focus'
-                   AND duration_seconds > 0
-                   AND local_date <= ?1
-                   AND (?2 IS NULL OR local_date >= ?2)
-                 GROUP BY local_hour
-                 ORDER BY sec DESC, cnt DESC, local_hour ASC
-                 LIMIT 1",
-            )
-            .map_err(|err| AppError::from_sqlite("Error preparando hora pico de estudio", err))?;
-        let mut rows = stmt
-            .query(params![today_local_date, range_start_date])
-            .map_err(|err| AppError::from_sqlite("Error consultando hora pico", err))?;
-        if let Some(row) = rows
-            .next()
-            .map_err(|err| AppError::from_sqlite("Error leyendo hora pico", err))?
-        {
-            Some(
-                row.get(0).map_err(|err| {
-                    AppError::from_sqlite("Error leyendo valor de hora pico", err)
-                })?,
-            )
-        } else {
-            None
-        }
-    };
-
-    let top_book: Option<StudyTopBook> = {
-        let mut stmt = tx
-            .prepare_cached(
-                "SELECT s.item_id, i.title, i.author,
-                        SUM(MAX(0, s.duration_seconds)) AS sec,
-                        COUNT(*) AS cnt
-                 FROM study_sessions s
-                 INNER JOIN items i ON i.id = s.item_id
-                 WHERE s.phase = 'focus'
-                   AND s.duration_seconds > 0
-                   AND s.local_date <= ?1
-                   AND (?2 IS NULL OR s.local_date >= ?2)
-                 GROUP BY s.item_id
-                 ORDER BY sec DESC, cnt DESC, i.title COLLATE NOCASE ASC
-                 LIMIT 1",
-            )
-            .map_err(|err| AppError::from_sqlite("Error preparando recurso principal", err))?;
-        let mut rows = stmt
-            .query(params![today_local_date, range_start_date])
-            .map_err(|err| AppError::from_sqlite("Error consultando recurso principal", err))?;
-        if let Some(r) = rows
-            .next()
-            .map_err(|err| AppError::from_sqlite("Error leyendo recurso principal", err))?
-        {
-            Some(StudyTopBook {
-                item_id: r.get(0).map_err(|e| AppError::from_sqlite("top book", e))?,
-                title: r.get(1).map_err(|e| AppError::from_sqlite("top book", e))?,
-                author: r.get(2).map_err(|e| AppError::from_sqlite("top book", e))?,
-                focus_seconds: r.get(3).map_err(|e| AppError::from_sqlite("top book", e))?,
-                sessions: r.get(4).map_err(|e| AppError::from_sqlite("top book", e))?,
-            })
-        } else {
-            None
-        }
-    };
-
-    // Global calendar aggregation (streaks, today stats, and 53-week Monday-first heatmap).
-    let mut day_totals: HashMap<String, (i64, i64)> = HashMap::new();
+    // Single covering scan over `idx_study_sessions_focus_covering` (local_date ASC, local_hour,
+    // duration_seconds, completed, item_id) replacing 4 separate scans of `study_sessions`.
+    let mut total_sessions = 0i64;
+    let mut completed_sessions = 0i64;
+    let mut total_focus_seconds = 0i64;
+    let mut active_days = 0i64;
+    let mut last_range_active_date: Option<String> = None;
+    let mut by_hour_sec = [0i64; 24];
+    let mut by_hour_cnt = [0i64; 24];
+    let mut by_item: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut day_totals: HashMap<i64, (i64, i64)> = HashMap::new();
     let mut active_day_numbers: Vec<i64> = Vec::new();
-    let mut active_day_set: HashSet<i64> = HashSet::new();
+    let mut last_cached_date = String::new();
+    let mut last_cached_days: Option<i64> = None;
+    let mut last_global_active_day: Option<i64> = None;
+
     {
         let mut stmt = tx
             .prepare_cached(
-                "SELECT local_date,
-                        SUM(MAX(0, duration_seconds)) AS sec,
-                        COUNT(*) AS cnt
+                "SELECT local_date, local_hour, duration_seconds, completed, item_id
                  FROM study_sessions
-                 WHERE phase = 'focus'
-                   AND duration_seconds > 0
-                   AND local_date <= ?1
-                 GROUP BY local_date
+                 WHERE phase = 'focus' AND local_date <= ?1
                  ORDER BY local_date ASC",
             )
-            .map_err(|err| AppError::from_sqlite("Error preparando calendario de estudio", err))?;
-        let rows = stmt
-            .query_map(params![today_local_date], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
-            })
-            .map_err(|err| AppError::from_sqlite("Error consultando calendario de estudio", err))?;
-        for row in rows {
-            let (date_str, sec, cnt) = row
-                .map_err(|err| AppError::from_sqlite("Error leyendo calendario de estudio", err))?;
-            if let Ok(days) = time::parse_iso_date_to_days(&date_str) {
-                if sec > 0 && active_day_set.insert(days) {
-                    active_day_numbers.push(days);
+            .map_err(|err| {
+                AppError::from_sqlite("Error preparando estadísticas de estudio", err)
+            })?;
+        let mut rows = stmt.query(params![today_local_date]).map_err(|err| {
+            AppError::from_sqlite("Error consultando estadísticas de estudio", err)
+        })?;
+        while let Some(r) = rows
+            .next()
+            .map_err(|err| AppError::from_sqlite("Error leyendo sesión de estudio", err))?
+        {
+            let local_date: String = r
+                .get(0)
+                .map_err(|err| AppError::from_sqlite("Error leyendo fecha de estudio", err))?;
+            let local_hour: i64 = r
+                .get(1)
+                .map_err(|err| AppError::from_sqlite("Error leyendo hora de estudio", err))?;
+            let duration_seconds: i64 = r
+                .get(2)
+                .map_err(|err| AppError::from_sqlite("Error leyendo duración de estudio", err))?;
+            let completed: i64 = r
+                .get(3)
+                .map_err(|err| AppError::from_sqlite("Error leyendo estado de estudio", err))?;
+            let item_id: Option<String> = r
+                .get(4)
+                .map_err(|err| AppError::from_sqlite("Error leyendo recurso de estudio", err))?;
+
+            let dur = duration_seconds.max(0);
+            let in_range = range_start_date
+                .as_deref()
+                .is_none_or(|start| local_date.as_str() >= start);
+
+            if in_range {
+                total_sessions += 1;
+                if completed == 1 {
+                    completed_sessions += 1;
                 }
-                day_totals.insert(date_str, (sec, cnt));
+                total_focus_seconds += dur;
+                if dur > 0 {
+                    if last_range_active_date.as_deref() != Some(local_date.as_str()) {
+                        active_days += 1;
+                        last_range_active_date = Some(local_date.clone());
+                    }
+                    if (0..24).contains(&local_hour) {
+                        let idx = local_hour as usize;
+                        by_hour_sec[idx] += dur;
+                        by_hour_cnt[idx] += 1;
+                    }
+                    if let Some(iid) = item_id {
+                        let entry = by_item.entry(iid).or_insert((0, 0));
+                        entry.0 += dur;
+                        entry.1 += 1;
+                    }
+                }
+            }
+
+            if dur > 0 {
+                let parsed_days = if local_date == last_cached_date {
+                    last_cached_days
+                } else {
+                    let parsed = time::parse_iso_date_to_days(&local_date).ok();
+                    last_cached_date.clone_from(&local_date);
+                    last_cached_days = parsed;
+                    parsed
+                };
+                if let Some(days) = parsed_days {
+                    let entry = day_totals.entry(days).or_insert((0, 0));
+                    entry.0 += dur;
+                    entry.1 += 1;
+                    if last_global_active_day != Some(days) {
+                        active_day_numbers.push(days);
+                        last_global_active_day = Some(days);
+                    }
+                }
             }
         }
     }
 
-    let current_streak_days = if active_day_set.is_empty() {
+    let mut peak_hour: Option<i64> = None;
+    let mut best_hour_key = (0i64, 0i64);
+    for hour in 0..24usize {
+        let sec = by_hour_sec[hour];
+        let cnt = by_hour_cnt[hour];
+        if cnt > 0 && (peak_hour.is_none() || (sec, cnt) > best_hour_key) {
+            peak_hour = Some(hour as i64);
+            best_hour_key = (sec, cnt);
+        }
+    }
+
+    let top_book: Option<StudyTopBook> = if by_item.is_empty() {
+        None
+    } else {
+        let mut best_key = (-1i64, -1i64);
+        let mut candidates: Vec<(String, i64, i64)> = Vec::new();
+        for (iid, (sec, cnt)) in by_item {
+            if (sec, cnt) > best_key {
+                best_key = (sec, cnt);
+                candidates.clear();
+                candidates.push((iid, sec, cnt));
+            } else if (sec, cnt) == best_key {
+                candidates.push((iid, sec, cnt));
+            }
+        }
+        let mut resolved: Option<StudyTopBook> = None;
+        if candidates.len() == 1 {
+            let (iid, sec, cnt) = candidates.pop().unwrap();
+            let mut stmt = tx
+                .prepare_cached("SELECT title, author FROM items WHERE id = ?1 LIMIT 1")
+                .map_err(|err| AppError::from_sqlite("Error preparando recurso principal", err))?;
+            let mut rows = stmt
+                .query(params![iid])
+                .map_err(|err| AppError::from_sqlite("Error consultando recurso principal", err))?;
+            if let Some(r) = rows
+                .next()
+                .map_err(|err| AppError::from_sqlite("Error leyendo recurso principal", err))?
+            {
+                resolved = Some(StudyTopBook {
+                    item_id: iid,
+                    title: r.get(0).map_err(|e| AppError::from_sqlite("top book", e))?,
+                    author: r.get(1).map_err(|e| AppError::from_sqlite("top book", e))?,
+                    focus_seconds: sec,
+                    sessions: cnt,
+                });
+            }
+        } else {
+            let ids: Vec<&str> = candidates.iter().map(|(id, _, _)| id.as_str()).collect();
+            let ids_json = serde_json::to_string(&ids)
+                .map_err(|_| AppError::internal("Error serializando IDs de recurso principal."))?;
+            let mut stats_by_id: HashMap<String, (i64, i64)> = candidates
+                .into_iter()
+                .map(|(id, s, c)| (id, (s, c)))
+                .collect();
+            let mut stmt = tx
+                .prepare_cached(
+                    "SELECT id, title, author FROM items
+                     WHERE id IN (SELECT value FROM json_each(?1))
+                     ORDER BY title COLLATE NOCASE ASC",
+                )
+                .map_err(|err| AppError::from_sqlite("Error preparando recurso principal", err))?;
+            let mut rows = stmt
+                .query(params![ids_json])
+                .map_err(|err| AppError::from_sqlite("Error consultando recurso principal", err))?;
+            if let Some(r) = rows
+                .next()
+                .map_err(|err| AppError::from_sqlite("Error leyendo recurso principal", err))?
+            {
+                let iid: String = r.get(0).map_err(|e| AppError::from_sqlite("top book", e))?;
+                let (sec, cnt) = stats_by_id.remove(&iid).unwrap_or(best_key);
+                resolved = Some(StudyTopBook {
+                    item_id: iid,
+                    title: r.get(1).map_err(|e| AppError::from_sqlite("top book", e))?,
+                    author: r.get(2).map_err(|e| AppError::from_sqlite("top book", e))?,
+                    focus_seconds: sec,
+                    sessions: cnt,
+                });
+            }
+        }
+        resolved
+    };
+
+    let current_streak_days = if day_totals.is_empty() {
         0
     } else {
-        let mut cursor = if active_day_set.contains(&today_days) {
+        let mut cursor = if day_totals.contains_key(&today_days) {
             Some(today_days)
-        } else if active_day_set.contains(&(today_days - 1)) {
+        } else if day_totals.contains_key(&(today_days - 1)) {
             Some(today_days - 1)
         } else {
             None
         };
         let mut streak = 0i64;
         while let Some(day) = cursor {
-            if !active_day_set.contains(&day) || streak >= 3660 {
+            if !day_totals.contains_key(&day) || streak >= 3660 {
                 break;
             }
             streak += 1;
@@ -597,7 +648,7 @@ pub fn get_study_overview_stats(
     let mut heatmap_days = Vec::with_capacity(span);
     for d in grid_start..=today_days {
         let key = time::days_to_iso_date(d)?;
-        let (focus_seconds, sessions) = day_totals.get(&key).copied().unwrap_or((0, 0));
+        let (focus_seconds, sessions) = day_totals.get(&d).copied().unwrap_or((0, 0));
         heatmap_days.push(StudyHeatmapDay {
             date: key,
             focus_seconds,
@@ -607,7 +658,7 @@ pub fn get_study_overview_stats(
     }
 
     let (today_focus_seconds, today_sessions) =
-        day_totals.get(today_local_date).copied().unwrap_or((0, 0));
+        day_totals.get(&today_days).copied().unwrap_or((0, 0));
 
     Ok(StudyOverviewStats {
         range: range.to_string(),
@@ -655,110 +706,21 @@ pub fn get_study_evolution_stats(
     let prev_month_end = format!("{prev_m_year:04}-{prev_m:02}-{prev_month_last_day:02}");
 
     let min_allowed_year = (today_year - 25).max(2000);
-    let earliest_date: Option<String> = tx
-        .prepare_cached(
-            "SELECT MIN(local_date) FROM study_sessions WHERE phase = 'focus' AND local_date <= ?1",
-        )
-        .map_err(|err| AppError::from_sqlite("Error consultando fecha inicial de estudio", err))?
-        .query_row(params![today_local_date], |r| r.get(0))
-        .map_err(|err| AppError::from_sqlite("Error leyendo fecha inicial de estudio", err))?;
+    let min_allowed_date = format!("{min_allowed_year:04}-01-01");
 
-    let earliest_year = earliest_date
-        .as_deref()
-        .and_then(|d| time::parse_iso_ymd(d).ok())
-        .map(|(y, _, _)| y.max(min_allowed_year))
-        .unwrap_or(today_year);
-
-    // 1. Unified summary totals (all metrics gated by `local_date <= today_local_date`).
-    struct EvolutionSummaryAgg {
-        today_sec: i64,
-        today_ses: i64,
-        yest_sec: i64,
-        this_w_sec: i64,
-        this_w_ses: i64,
-        prev_w_sec: i64,
-        this_m_sec: i64,
-        this_m_ses: i64,
-        prev_m_sec: i64,
-        all_time_seconds: i64,
-        all_time_sessions: i64,
+    #[derive(Clone, Copy)]
+    enum EvoGranularity {
+        Day14,
+        Day30,
+        Week12,
+        Month12,
+        Year,
     }
 
-    let summary_agg = tx
-        .prepare_cached(
-            "SELECT
-                COALESCE(SUM(CASE WHEN local_date = ?1 THEN MAX(0, duration_seconds) ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN local_date = ?1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN local_date = ?2 THEN MAX(0, duration_seconds) ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN local_date >= ?3 AND local_date <= ?1 THEN MAX(0, duration_seconds) ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN local_date >= ?3 AND local_date <= ?1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN local_date >= ?4 AND local_date <= ?5 THEN MAX(0, duration_seconds) ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN local_date >= ?6 AND local_date <= ?1 THEN MAX(0, duration_seconds) ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN local_date >= ?6 AND local_date <= ?1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN local_date >= ?7 AND local_date <= ?8 THEN MAX(0, duration_seconds) ELSE 0 END), 0),
-                COALESCE(SUM(MAX(0, duration_seconds)), 0),
-                COUNT(*)
-             FROM study_sessions
-             WHERE phase = 'focus' AND local_date <= ?1",
-        )
-        .map_err(|err| AppError::from_sqlite("Error preparando resumen de evolución", err))?
-        .query_row(
-            params![
-                today_local_date,
-                yesterday_key,
-                this_week_start,
-                prev_week_start,
-                prev_week_end,
-                this_month_start,
-                prev_month_start,
-                prev_month_end,
-            ],
-            |r| {
-                Ok(EvolutionSummaryAgg {
-                    today_sec: r.get(0)?,
-                    today_ses: r.get(1)?,
-                    yest_sec: r.get(2)?,
-                    this_w_sec: r.get(3)?,
-                    this_w_ses: r.get(4)?,
-                    prev_w_sec: r.get(5)?,
-                    this_m_sec: r.get(6)?,
-                    this_m_ses: r.get(7)?,
-                    prev_m_sec: r.get(8)?,
-                    all_time_seconds: r.get(9)?,
-                    all_time_sessions: r.get(10)?,
-                })
-            },
-        )
-        .map_err(|err| AppError::from_sqlite("Error consultando resumen de evolución", err))?;
-
-    let summaries = StudyEvolutionSummary {
-        today: StudyPeriodComparison {
-            current_seconds: summary_agg.today_sec,
-            previous_seconds: summary_agg.yest_sec,
-            current_sessions: summary_agg.today_ses,
-            delta_percent: compute_delta_percent(summary_agg.today_sec, summary_agg.yest_sec),
-        },
-        this_week: StudyPeriodComparison {
-            current_seconds: summary_agg.this_w_sec,
-            previous_seconds: summary_agg.prev_w_sec,
-            current_sessions: summary_agg.this_w_ses,
-            delta_percent: compute_delta_percent(summary_agg.this_w_sec, summary_agg.prev_w_sec),
-        },
-        this_month: StudyPeriodComparison {
-            current_seconds: summary_agg.this_m_sec,
-            previous_seconds: summary_agg.prev_m_sec,
-            current_sessions: summary_agg.this_m_ses,
-            delta_percent: compute_delta_percent(summary_agg.this_m_sec, summary_agg.prev_m_sec),
-        },
-        all_time_seconds: summary_agg.all_time_seconds,
-        all_time_sessions: summary_agg.all_time_sessions,
-    };
-
-    // 2. Determine ordered bucket keys and period bounds.
-    let (bucket_defs, period_start_date, sql_bucket_expr): (
+    let (evo_kind, known_defs, known_period_start): (
+        EvoGranularity,
         Vec<(String, bool)>,
-        String,
-        &'static str,
+        Option<String>,
     ) = match granularity {
         "day14" => {
             let mut defs = Vec::with_capacity(14);
@@ -767,7 +729,7 @@ pub fn get_study_evolution_stats(
                 defs.push((d, offset == 0));
             }
             let start = defs[0].0.clone();
-            (defs, start, "local_date")
+            (EvoGranularity::Day14, defs, Some(start))
         }
         "day30" => {
             let mut defs = Vec::with_capacity(30);
@@ -776,7 +738,7 @@ pub fn get_study_evolution_stats(
                 defs.push((d, offset == 0));
             }
             let start = defs[0].0.clone();
-            (defs, start, "local_date")
+            (EvoGranularity::Day30, defs, Some(start))
         }
         "week12" => {
             let mut defs = Vec::with_capacity(12);
@@ -785,12 +747,7 @@ pub fn get_study_evolution_stats(
                 defs.push((monday, w == 0));
             }
             let start = defs[0].0.clone();
-            // Compute Monday of each row's `local_date`: `date(local_date, '-' || ((strftime('%w', local_date) + 6) % 7) || ' days')`
-            (
-                defs,
-                start,
-                "date(local_date, '-' || ((CAST(strftime('%w', local_date) AS INTEGER) + 6) % 7) || ' days')",
-            )
+            (EvoGranularity::Week12, defs, Some(start))
         }
         "month12" => {
             let mut defs = Vec::with_capacity(12);
@@ -799,17 +756,9 @@ pub fn get_study_evolution_stats(
                 defs.push((format!("{y:04}-{m:02}"), offset == 0));
             }
             let start = format!("{}-01", defs[0].0);
-            (defs, start, "substr(local_date, 1, 7)")
+            (EvoGranularity::Month12, defs, Some(start))
         }
-        "year" => {
-            let start_year = earliest_year.min(today_year - 2).max(min_allowed_year);
-            let mut defs = Vec::new();
-            for y in start_year..=today_year {
-                defs.push((format!("{y:04}"), y == today_year));
-            }
-            let start = format!("{start_year:04}-01-01");
-            (defs, start, "substr(local_date, 1, 4)")
-        }
+        "year" => (EvoGranularity::Year, Vec::new(), None),
         _ => {
             return Err(AppError::validation(
                 "Granularidad de evolución inválida (day14, day30, week12, month12 o year).",
@@ -817,36 +766,159 @@ pub fn get_study_evolution_stats(
         }
     };
 
+    // Single covering scan over `idx_study_sessions_focus_covering` replacing 4 scans.
+    let mut earliest_date: Option<String> = None;
+    let mut today_sec = 0i64;
+    let mut today_ses = 0i64;
+    let mut yest_sec = 0i64;
+    let mut this_w_sec = 0i64;
+    let mut this_w_ses = 0i64;
+    let mut prev_w_sec = 0i64;
+    let mut this_m_sec = 0i64;
+    let mut this_m_ses = 0i64;
+    let mut prev_m_sec = 0i64;
+    let mut all_time_seconds = 0i64;
+    let mut all_time_sessions = 0i64;
     let mut bucket_totals: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut by_book: HashMap<Option<String>, (i64, i64)> = HashMap::new();
+
+    let mut last_week_date = String::new();
+    let mut last_week_key = String::new();
+
     {
-        let sql = format!(
-            "SELECT {sql_bucket_expr} AS k,
-                    SUM(MAX(0, duration_seconds)) AS sec,
-                    COUNT(*) AS cnt
-             FROM study_sessions
-             WHERE phase = 'focus'
-               AND local_date >= ?1
-               AND local_date <= ?2
-             GROUP BY k"
-        );
         let mut stmt = tx
-            .prepare(&sql)
-            .map_err(|err| AppError::from_sqlite("Error preparando buckets de evolución", err))?;
-        let rows = stmt
-            .query_map(params![period_start_date, today_local_date], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
-            })
-            .map_err(|err| AppError::from_sqlite("Error consultando buckets de evolución", err))?;
-        for row in rows {
-            let (k, sec, cnt) =
-                row.map_err(|err| AppError::from_sqlite("Error leyendo bucket de evolución", err))?;
-            bucket_totals.insert(k, (sec, cnt));
+            .prepare_cached(
+                "SELECT local_date, duration_seconds, item_id
+                 FROM study_sessions
+                 WHERE phase = 'focus' AND local_date <= ?1
+                 ORDER BY local_date ASC",
+            )
+            .map_err(|err| AppError::from_sqlite("Error preparando evolución de estudio", err))?;
+        let mut rows = stmt
+            .query(params![today_local_date])
+            .map_err(|err| AppError::from_sqlite("Error consultando evolución de estudio", err))?;
+        while let Some(r) = rows
+            .next()
+            .map_err(|err| AppError::from_sqlite("Error leyendo sesión de evolución", err))?
+        {
+            let local_date: String = r
+                .get(0)
+                .map_err(|err| AppError::from_sqlite("Error leyendo fecha de evolución", err))?;
+            let duration_seconds: i64 = r
+                .get(1)
+                .map_err(|err| AppError::from_sqlite("Error leyendo duración de evolución", err))?;
+            let item_id: Option<String> = r
+                .get(2)
+                .map_err(|err| AppError::from_sqlite("Error leyendo recurso de evolución", err))?;
+
+            if earliest_date.is_none() {
+                earliest_date = Some(local_date.clone());
+            }
+
+            let dur = duration_seconds.max(0);
+            all_time_seconds += dur;
+            all_time_sessions += 1;
+
+            let d_str = local_date.as_str();
+            if d_str == today_local_date {
+                today_sec += dur;
+                today_ses += 1;
+            } else if d_str == yesterday_key.as_str() {
+                yest_sec += dur;
+            }
+            if d_str >= this_week_start.as_str() {
+                this_w_sec += dur;
+                this_w_ses += 1;
+            } else if d_str >= prev_week_start.as_str() && d_str <= prev_week_end.as_str() {
+                prev_w_sec += dur;
+            }
+            if d_str >= this_month_start.as_str() {
+                this_m_sec += dur;
+                this_m_ses += 1;
+            } else if d_str >= prev_month_start.as_str() && d_str <= prev_month_end.as_str() {
+                prev_m_sec += dur;
+            }
+
+            let lower_bound = known_period_start
+                .as_deref()
+                .unwrap_or(min_allowed_date.as_str());
+            if d_str >= lower_bound {
+                let bucket_key = match evo_kind {
+                    EvoGranularity::Day14 | EvoGranularity::Day30 => Some(d_str.to_string()),
+                    EvoGranularity::Week12 => {
+                        if d_str != last_week_date.as_str() {
+                            last_week_date.clone_from(&local_date);
+                            last_week_key = time::parse_iso_date_to_days(d_str)
+                                .ok()
+                                .and_then(|days| {
+                                    time::days_to_iso_date(days - time::days_to_weekday_mon0(days))
+                                        .ok()
+                                })
+                                .unwrap_or_default();
+                        }
+                        if last_week_key.is_empty() {
+                            None
+                        } else {
+                            Some(last_week_key.clone())
+                        }
+                    }
+                    EvoGranularity::Month12 => d_str.get(..7).map(str::to_string),
+                    EvoGranularity::Year => d_str.get(..4).map(str::to_string),
+                };
+                if let Some(k) = bucket_key {
+                    let entry = bucket_totals.entry(k).or_insert((0, 0));
+                    entry.0 += dur;
+                    entry.1 += 1;
+                }
+                if dur > 0 {
+                    let entry = by_book.entry(item_id).or_insert((0, 0));
+                    entry.0 += dur;
+                    entry.1 += 1;
+                }
+            }
         }
     }
+
+    let earliest_year = earliest_date
+        .as_deref()
+        .and_then(|d| time::parse_iso_ymd(d).ok())
+        .map(|(y, _, _)| y.max(min_allowed_year))
+        .unwrap_or(today_year);
+
+    let bucket_defs: Vec<(String, bool)> = match evo_kind {
+        EvoGranularity::Year => {
+            let start_year = earliest_year.min(today_year - 2).max(min_allowed_year);
+            let mut defs = Vec::new();
+            for y in start_year..=today_year {
+                defs.push((format!("{y:04}"), y == today_year));
+            }
+            defs
+        }
+        _ => known_defs,
+    };
+
+    let summaries = StudyEvolutionSummary {
+        today: StudyPeriodComparison {
+            current_seconds: today_sec,
+            previous_seconds: yest_sec,
+            current_sessions: today_ses,
+            delta_percent: compute_delta_percent(today_sec, yest_sec),
+        },
+        this_week: StudyPeriodComparison {
+            current_seconds: this_w_sec,
+            previous_seconds: prev_w_sec,
+            current_sessions: this_w_ses,
+            delta_percent: compute_delta_percent(this_w_sec, prev_w_sec),
+        },
+        this_month: StudyPeriodComparison {
+            current_seconds: this_m_sec,
+            previous_seconds: prev_m_sec,
+            current_sessions: this_m_ses,
+            delta_percent: compute_delta_percent(this_m_sec, prev_m_sec),
+        },
+        all_time_seconds,
+        all_time_sessions,
+    };
 
     let mut running_cumulative = 0i64;
     let mut period_sessions = 0i64;
@@ -890,48 +962,53 @@ pub fn get_study_evolution_stats(
         0
     };
 
-    // 3. Per-book breakdown within the selected period `[period_start_date..=today_local_date]`.
-    let mut raw_books: Vec<(Option<String>, String, String, i64, i64)> = Vec::new();
-    let mut breakdown_total = 0i64;
-    {
+    // Resolve item metadata only for the distinct non-null item_ids present in `by_book`.
+    let non_null_ids: Vec<&str> = by_book.keys().filter_map(|k| k.as_deref()).collect();
+    let mut item_meta: HashMap<String, (String, String)> =
+        HashMap::with_capacity(non_null_ids.len());
+    if !non_null_ids.is_empty() {
+        let ids_json = serde_json::to_string(&non_null_ids)
+            .map_err(|_| AppError::internal("Error serializando IDs de desglose."))?;
         let mut stmt = tx
             .prepare_cached(
-                "SELECT s.item_id,
-                        COALESCE(
-                            i.title,
-                            CASE WHEN s.item_id IS NULL THEN 'Estudio libre' ELSE 'Recurso eliminado' END
-                        ) AS resolved_title,
-                        COALESCE(i.author, '') AS resolved_author,
-                        SUM(MAX(0, s.duration_seconds)) AS sec,
-                        COUNT(*) AS cnt
-                 FROM study_sessions s
-                 LEFT JOIN items i ON i.id = s.item_id
-                 WHERE s.phase = 'focus'
-                   AND s.duration_seconds > 0
-                   AND s.local_date >= ?1
-                   AND s.local_date <= ?2
-                 GROUP BY COALESCE(s.item_id, '__free__')
-                 ORDER BY sec DESC, cnt DESC, resolved_title COLLATE NOCASE ASC",
+                "SELECT id, title, author FROM items WHERE id IN (SELECT value FROM json_each(?1))",
             )
-            .map_err(|err| AppError::from_sqlite("Error preparando desglose por recurso", err))?;
+            .map_err(|err| AppError::from_sqlite("Error preparando metadatos de desglose", err))?;
         let rows = stmt
-            .query_map(params![period_start_date, today_local_date], |r| {
+            .query_map(params![ids_json], |r| {
                 Ok((
-                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, i64>(4)?,
                 ))
             })
-            .map_err(|err| AppError::from_sqlite("Error consultando desglose por recurso", err))?;
+            .map_err(|err| AppError::from_sqlite("Error consultando metadatos de desglose", err))?;
         for row in rows {
-            let entry = row
-                .map_err(|err| AppError::from_sqlite("Error leyendo desglose por recurso", err))?;
-            breakdown_total += entry.3;
-            raw_books.push(entry);
+            let (id, title, author) = row
+                .map_err(|err| AppError::from_sqlite("Error leyendo metadato de desglose", err))?;
+            item_meta.insert(id, (title, author));
         }
     }
+
+    let mut raw_books: Vec<(Option<String>, String, String, i64, i64)> =
+        Vec::with_capacity(by_book.len());
+    let mut breakdown_total = 0i64;
+    for (item_id, (sec, cnt)) in by_book {
+        let (title, author) = match item_id.as_deref() {
+            None => ("Estudio libre".to_string(), String::new()),
+            Some(id) => item_meta
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| ("Recurso eliminado".to_string(), String::new())),
+        };
+        breakdown_total += sec;
+        raw_books.push((item_id, title, author, sec, cnt));
+    }
+    raw_books.sort_by(|a, b| {
+        b.3.cmp(&a.3)
+            .then_with(|| b.4.cmp(&a.4))
+            .then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()))
+    });
 
     let denom = if breakdown_total > 0 {
         breakdown_total
@@ -1062,6 +1139,49 @@ mod tests {
             let year_evo = get_study_evolution_stats(tx, "year", "2026-12-14")?;
             assert!(year_evo.buckets.len() <= 26);
             assert!(year_evo.buckets.len() >= 3);
+
+            // Verify week12 / month12 / 30d / 7d single-pass parity and covering index usage
+            let week_evo = get_study_evolution_stats(tx, "week12", "2026-12-14")?;
+            assert_eq!(week_evo.buckets.len(), 12);
+            assert_eq!(week_evo.period_total_seconds, 2400);
+            assert_eq!(week_evo.buckets.last().unwrap().focus_seconds, 1500);
+
+            let month_evo = get_study_evolution_stats(tx, "month12", "2026-12-14")?;
+            assert_eq!(month_evo.buckets.len(), 12);
+            assert_eq!(month_evo.period_total_seconds, 2400);
+
+            let overview_7d = get_study_overview_stats(tx, "7d", "2026-12-14")?;
+            assert_eq!(overview_7d.total_focus_seconds, 2400);
+            assert_eq!(overview_7d.total_sessions, 2);
+            assert_eq!(overview_7d.active_days, 2);
+            assert_eq!(overview_7d.peak_hour, Some(10));
+            assert_eq!(overview_7d.top_book.as_ref().unwrap().item_id, "b1");
+
+            // Confirm covering index is valid and usable with no temp B-tree sort
+            let mut plan_stmt = tx
+                .prepare(
+                    "EXPLAIN QUERY PLAN
+                     SELECT local_date, local_hour, duration_seconds, completed, item_id
+                     FROM study_sessions INDEXED BY idx_study_sessions_focus_covering
+                     WHERE phase = 'focus' AND local_date <= ?1
+                     ORDER BY local_date ASC",
+                )
+                .unwrap();
+            let details: Vec<String> = plan_stmt
+                .query_map(["2026-12-14"], |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(
+                details
+                    .iter()
+                    .any(|d| d.contains("COVERING INDEX idx_study_sessions_focus_covering")),
+                "expected covering index in query plan, got: {details:?}"
+            );
+            assert!(
+                !details.iter().any(|d| d.contains("TEMP B-TREE")),
+                "expected no temp B-tree sort with covering index, got: {details:?}"
+            );
             Ok(())
         })
         .unwrap();

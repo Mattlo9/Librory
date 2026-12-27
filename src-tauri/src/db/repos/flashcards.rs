@@ -8,7 +8,7 @@ use crate::db::repos::{
 };
 use crate::error::AppError;
 use crate::srs::{
-    clamp_ease, compute_review_streak, compute_sm2_review_for_card, preview_rating_days,
+    clamp_ease, compute_review_streak, compute_sm2_review_for_card, preview_rating_days_fast,
     SrsCardState, DEFAULT_EASE_FACTOR,
 };
 use crate::time;
@@ -34,6 +34,7 @@ pub fn get_flashcard_with_item_sync(
     id: &str,
     today_local_date: &str,
 ) -> Result<Option<FlashcardWithItem>, AppError> {
+    let today_days = time::parse_iso_date_to_days(today_local_date).unwrap_or(0);
     let sql = format!(
         "SELECT {FLASHCARD_WITH_ITEM_COLUMNS}
          FROM flashcards f
@@ -45,7 +46,7 @@ pub fn get_flashcard_with_item_sync(
         .prepare_cached(&sql)
         .map_err(|err| AppError::from_sqlite("Error consultando flashcard", err))?;
     stmt.query_row(params![id], |r| {
-        map_flashcard_with_item(r, today_local_date)
+        map_flashcard_with_item(r, today_local_date, today_days)
     })
     .optional()
     .map_err(|err| AppError::from_sqlite("Error leyendo flashcard", err))
@@ -53,6 +54,7 @@ pub fn get_flashcard_with_item_sync(
 
 pub fn list_flashcards_with_items(conn: &Connection) -> Result<Vec<FlashcardWithItem>, AppError> {
     let today_local = resolve_today_local(conn, None)?;
+    let today_days = time::parse_iso_date_to_days(&today_local).unwrap_or(0);
     let sql = format!(
         "SELECT {FLASHCARD_WITH_ITEM_COLUMNS}
          FROM flashcards f
@@ -63,7 +65,7 @@ pub fn list_flashcards_with_items(conn: &Connection) -> Result<Vec<FlashcardWith
         .prepare_cached(&sql)
         .map_err(|err| AppError::from_sqlite("Error preparando lista de flashcards", err))?;
     let rows = stmt
-        .query_map([], |r| map_flashcard_with_item(r, &today_local))
+        .query_map([], |r| map_flashcard_with_item(r, &today_local, today_days))
         .map_err(|err| AppError::from_sqlite("Error listando flashcards", err))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|err| AppError::from_sqlite("Error leyendo flashcards", err))?;
@@ -77,6 +79,7 @@ pub fn list_due_flashcards(
     limit: Option<i64>,
 ) -> Result<Vec<FlashcardWithItem>, AppError> {
     validate_iso_date_key(local_date).map_err(AppError::validation)?;
+    let today_days = time::parse_iso_date_to_days(local_date).unwrap_or(0);
     let safe_limit = clamp_limit(limit, 200, 1000);
     let order_clause = "ORDER BY f.due_date ASC, \
         CASE f.state \
@@ -101,7 +104,7 @@ pub fn list_due_flashcards(
             .map_err(|err| AppError::from_sqlite("Error preparando cola de repaso", err))?;
         let rows = stmt
             .query_map(params![local_date, iid, safe_limit], |r| {
-                map_flashcard_with_item(r, local_date)
+                map_flashcard_with_item(r, local_date, today_days)
             })
             .map_err(|err| AppError::from_sqlite("Error listando cola de repaso", err))?
             .collect::<Result<Vec<_>, _>>()
@@ -121,7 +124,7 @@ pub fn list_due_flashcards(
             .map_err(|err| AppError::from_sqlite("Error preparando cola de repaso", err))?;
         let rows = stmt
             .query_map(params![local_date, safe_limit], |r| {
-                map_flashcard_with_item(r, local_date)
+                map_flashcard_with_item(r, local_date, today_days)
             })
             .map_err(|err| AppError::from_sqlite("Error listando cola de repaso", err))?
             .collect::<Result<Vec<_>, _>>()
@@ -206,6 +209,7 @@ pub fn search_flashcards_fts(
         Some(d) => d.to_string(),
         None => resolve_today_local(conn, filters.local_date.filter(|s| !s.trim().is_empty()))?,
     };
+    let preview_today_days = time::parse_iso_date_to_days(&preview_today).unwrap_or(0);
     let safe_limit = clamp_limit(limit, 50, 200);
 
     let sql = format!(
@@ -240,7 +244,7 @@ pub fn search_flashcards_fts(
                 resolved_local_date,
                 safe_limit
             ],
-            |r| map_flashcard_with_item(r, &preview_today),
+            |r| map_flashcard_with_item(r, &preview_today, preview_today_days),
         )
         .map_err(|err| AppError::from_sqlite("Error buscando flashcards", err))?
         .collect::<Result<Vec<_>, _>>()
@@ -409,6 +413,7 @@ pub fn bulk_create_flashcards_from_highlights(
 
     // Query 2: single prepared INSERT loop + in-memory DTO construction.
     let now = time::utc_now_iso();
+    let due_date_days = time::parse_iso_date_to_days(&due_date).unwrap_or(0);
     let mut created_cards = Vec::with_capacity(by_highlight_id.len());
     {
         let mut stmt_insert = tx
@@ -458,16 +463,15 @@ pub fn bulk_create_flashcards_from_highlights(
                 ])
                 .map_err(|err| AppError::from_sqlite("Error insertando flashcard en lote", err))?;
 
-            let preview = preview_rating_days(
-                &SrsCardState {
-                    state: "new".to_string(),
-                    repetitions: 0,
-                    interval_days: 0,
-                    ease_factor: DEFAULT_EASE_FACTOR,
-                    lapses: 0,
-                    due_date: Some(due_date.clone()),
-                },
+            let preview = preview_rating_days_fast(
+                "new",
+                0,
+                0,
+                DEFAULT_EASE_FACTOR,
+                0,
+                Some(due_date.as_str()),
                 &due_date,
+                due_date_days,
                 &card_id,
             );
 
@@ -804,25 +808,24 @@ pub fn get_flashcard_stats(
         })
         .map_err(|err| AppError::from_sqlite("Error consultando métricas de flashcards", err))?;
 
-    let reviewed_today: i64 = tx
-        .prepare_cached("SELECT COUNT(*) FROM flashcard_reviews WHERE local_date = ?1")
-        .map_err(|err| AppError::from_sqlite("Error preparando repasos del día", err))?
-        .query_row(params![local_date], |r| r.get(0))
-        .map_err(|err| AppError::from_sqlite("Error consultando repasos del día", err))?;
-
-    let (total_30d, passed_30d): (i64, i64) = tx
+    let (reviewed_today, total_30d, passed_30d): (i64, i64, i64) = tx
         .prepare_cached(
             "SELECT
+                COALESCE(SUM(CASE WHEN local_date = ?2 THEN 1 ELSE 0 END), 0),
                 COUNT(*),
                 COALESCE(SUM(CASE WHEN rating >= 2 THEN 1 ELSE 0 END), 0)
              FROM flashcard_reviews
              WHERE local_date >= ?1 AND local_date <= ?2",
         )
-        .map_err(|err| AppError::from_sqlite("Error preparando retención 30d", err))?
+        .map_err(|err| AppError::from_sqlite("Error preparando métricas de repasos", err))?
         .query_row(params![cutoff_30d, local_date], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
         })
-        .map_err(|err| AppError::from_sqlite("Error consultando retención 30d", err))?;
+        .map_err(|err| AppError::from_sqlite("Error consultando métricas de repasos", err))?;
 
     let retention_rate_30d = if total_30d > 0 {
         ((passed_30d as f64 / total_30d as f64) * 1000.0).round() / 10.0
