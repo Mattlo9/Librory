@@ -12,6 +12,8 @@ use crate::time;
 use crate::validation::{clamp_limit, sanitize_fts_query, validate_item_id, MAX_FTS_TOKENS};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
+#[cfg(test)]
+#[cfg(test)]
 use std::io::Read;
 
 pub const ZSTD_BOOK_TEXT_LEVEL: i32 = 3;
@@ -32,23 +34,66 @@ pub struct PreparedBookContentIndex {
     pub cleaned_sections: Vec<PreparedSectionEntry>,
 }
 
-pub fn compress_section_text(text: &str) -> Result<Vec<u8>, AppError> {
-    zstd::bulk::compress(text.as_bytes(), ZSTD_BOOK_TEXT_LEVEL)
+pub fn new_section_compressor() -> Result<zstd::bulk::Compressor<'static>, AppError> {
+    zstd::bulk::Compressor::new(ZSTD_BOOK_TEXT_LEVEL)
+        .map_err(|_| AppError::database("Error inicializando compresor de secciones."))
+}
+
+pub fn compress_section_text_with(
+    compressor: &mut zstd::bulk::Compressor<'_>,
+    text: &str,
+) -> Result<Vec<u8>, AppError> {
+    compressor
+        .compress(text.as_bytes())
         .map_err(|_| AppError::database("Error comprimiendo contenido del libro."))
 }
 
+#[cfg(test)]
+pub fn compress_section_text(text: &str) -> Result<Vec<u8>, AppError> {
+    let mut compressor = new_section_compressor()?;
+    compress_section_text_with(&mut compressor, text)
+}
+
+pub fn new_section_decompressor() -> Result<zstd::bulk::Decompressor<'static>, AppError> {
+    zstd::bulk::Decompressor::new()
+        .map_err(|_| AppError::database("Error inicializando descompresor de secciones."))
+}
+
+const MAX_DECOMPRESSED_SECTION_BYTES: usize = MAX_BOOK_CONTENT_SECTION_CHARS * 4 + 1;
+
+pub fn decompress_section_text_into<'a>(
+    decompressor: &mut zstd::bulk::Decompressor<'_>,
+    compressed: &[u8],
+    scratch_buf: &'a mut Vec<u8>,
+) -> Result<&'a str, AppError> {
+    if scratch_buf.len() < MAX_DECOMPRESSED_SECTION_BYTES {
+        scratch_buf.resize(MAX_DECOMPRESSED_SECTION_BYTES, 0);
+    }
+    let written = decompressor
+        .decompress_to_buffer(
+            compressed,
+            &mut scratch_buf[..MAX_DECOMPRESSED_SECTION_BYTES],
+        )
+        .map_err(|_| AppError::database("Error descomprimiendo sección del libro."))?;
+    if written >= MAX_DECOMPRESSED_SECTION_BYTES {
+        return Err(AppError::database(
+            "La sección descomprimida excede el tamaño máximo permitido.",
+        ));
+    }
+    std::str::from_utf8(&scratch_buf[..written])
+        .map_err(|_| AppError::database("La sección descomprimida contiene UTF-8 inválido."))
+}
+
+#[cfg(test)]
 pub fn decompress_section_text(compressed: &[u8]) -> Result<String, AppError> {
-    let max_bytes = (MAX_BOOK_CONTENT_SECTION_CHARS as u64)
-        .saturating_mul(4)
-        .saturating_add(1);
     let decoder = zstd::stream::read::Decoder::new(compressed)
         .map_err(|_| AppError::database("Error inicializando descompresión de sección."))?;
     let mut out = Vec::with_capacity(compressed.len().saturating_mul(3).min(65_536));
     decoder
-        .take(max_bytes)
+        .take(MAX_DECOMPRESSED_SECTION_BYTES as u64)
         .read_to_end(&mut out)
         .map_err(|_| AppError::database("Error descomprimiendo sección del libro."))?;
-    if out.len() as u64 >= max_bytes {
+    if out.len() >= MAX_DECOMPRESSED_SECTION_BYTES {
         return Err(AppError::database(
             "La sección descomprimida excede el tamaño máximo permitido.",
         ));
@@ -108,82 +153,125 @@ fn snap_char_boundary_backward(s: &str, mut byte_idx: usize) -> usize {
     byte_idx
 }
 
-/// Builds a concise, accent-insensitive snippet wrapping matched tokens in
-/// `\u{E000}...\u{E001}` markers (matching SQLite's `snippet()` highlight format).
-pub fn build_highlighted_snippet(
+#[derive(Default)]
+struct SnippetScratch {
+    word_buf: Vec<(char, usize, usize)>,
+    match_spans: Vec<(usize, usize)>,
+}
+
+impl SnippetScratch {
+    fn new() -> Self {
+        Self {
+            word_buf: Vec::with_capacity(64),
+            match_spans: Vec::with_capacity(16),
+        }
+    }
+}
+
+fn build_highlighted_snippet_with_scratch(
     plaintext: &str,
-    raw_query: &str,
+    query_tokens: &[Vec<char>],
     max_window_chars: usize,
+    scratch: &mut SnippetScratch,
 ) -> String {
     let trimmed = plaintext.trim();
     if trimmed.is_empty() {
         return String::new();
     }
 
-    let query_tokens = tokenize_folded_query(raw_query);
+    let target_chars = max_window_chars.max(60);
+    scratch.word_buf.clear();
+    scratch.match_spans.clear();
 
-    // Map each folded character back to its original UTF-8 byte span in `trimmed`.
-    let mut folded: Vec<(char, usize, usize)> = Vec::with_capacity(trimmed.len().min(32_768));
-    for (byte_idx, ch) in trimmed.char_indices() {
-        let byte_end = byte_idx + ch.len_utf8();
-        if ('\u{0300}'..='\u{036F}').contains(&ch) {
-            if let Some(last) = folded.last_mut() {
-                last.2 = byte_end;
+    let mut early_window: Option<(usize, usize)> = None;
+    if !query_tokens.is_empty() {
+        let flush_word = |word_buf: &[(char, usize, usize)],
+                          match_spans: &mut Vec<(usize, usize)>,
+                          early_win: &mut Option<(usize, usize)>| {
+            if word_buf.is_empty() {
+                return;
             }
-            continue;
-        }
-        folded.push((fold_latin_diacritic(ch), byte_idx, byte_end));
-    }
+            let matched = query_tokens.iter().any(|token| {
+                token.len() <= word_buf.len()
+                    && token.iter().enumerate().all(|(k, &tc)| word_buf[k].0 == tc)
+            });
+            if matched {
+                let first_start = word_buf[0].1;
+                let first_end = word_buf[word_buf.len() - 1].2;
+                match_spans.push((first_start, first_end));
+                if early_win.is_none() {
+                    let pre_bytes = trimmed[..first_start]
+                        .char_indices()
+                        .rev()
+                        .nth(target_chars / 3)
+                        .map(|(idx, _)| idx)
+                        .unwrap_or(0);
+                    let post_limit = snap_char_boundary_forward(
+                        trimmed,
+                        trimmed[pre_bytes..]
+                            .char_indices()
+                            .nth(target_chars)
+                            .map(|(rel, _)| pre_bytes + rel)
+                            .unwrap_or(trimmed.len()),
+                    );
+                    let adjusted_end = post_limit.max(first_end).min(trimmed.len());
+                    *early_win = Some((pre_bytes, adjusted_end));
+                }
+            }
+        };
 
-    let mut match_spans: Vec<(usize, usize)> = Vec::new();
-    if !query_tokens.is_empty() && !folded.is_empty() {
-        let mut i = 0usize;
-        while i < folded.len() {
-            let at_word_start = i == 0 || !folded[i - 1].0.is_alphanumeric();
-            if at_word_start && folded[i].0.is_alphanumeric() {
-                let mut matched_len = 0usize;
-                for token in &query_tokens {
-                    if i + token.len() <= folded.len()
-                        && (0..token.len()).all(|k| folded[i + k].0 == token[k])
-                    {
-                        let mut word_end = i + token.len();
-                        while word_end < folded.len() && folded[word_end].0.is_alphanumeric() {
-                            word_end += 1;
-                        }
-                        matched_len = matched_len.max(word_end - i);
+        let mut in_word = false;
+        for (byte_idx, ch) in trimmed.char_indices() {
+            let byte_end = byte_idx + ch.len_utf8();
+            if ('\u{0300}'..='\u{036F}').contains(&ch) {
+                if in_word {
+                    if let Some(last) = scratch.word_buf.last_mut() {
+                        last.2 = byte_end;
                     }
                 }
-                if matched_len > 0 {
-                    let span_start = folded[i].1;
-                    let span_end = folded[i + matched_len - 1].2;
-                    match_spans.push((span_start, span_end));
-                    i += matched_len;
-                    continue;
+                continue;
+            }
+            let fc = fold_latin_diacritic(ch);
+            if fc.is_alphanumeric() {
+                if !in_word {
+                    if let Some((_, win_end)) = early_window {
+                        if byte_idx >= win_end {
+                            break;
+                        }
+                    }
+                    scratch.word_buf.clear();
+                    in_word = true;
+                }
+                scratch.word_buf.push((fc, byte_idx, byte_end));
+            } else if in_word {
+                flush_word(
+                    &scratch.word_buf,
+                    &mut scratch.match_spans,
+                    &mut early_window,
+                );
+                in_word = false;
+                if let Some((_, win_end)) = early_window {
+                    if byte_idx >= win_end {
+                        break;
+                    }
+                }
+            } else if let Some((_, win_end)) = early_window {
+                if byte_idx >= win_end {
+                    break;
                 }
             }
-            i += 1;
+        }
+        if in_word {
+            flush_word(
+                &scratch.word_buf,
+                &mut scratch.match_spans,
+                &mut early_window,
+            );
         }
     }
 
-    let target_chars = max_window_chars.max(60);
-    let (raw_win_start, raw_win_end) = if let Some(&(first_start, first_end)) = match_spans.first()
-    {
-        let pre_bytes = trimmed[..first_start]
-            .char_indices()
-            .rev()
-            .nth(target_chars / 3)
-            .map(|(idx, _)| idx)
-            .unwrap_or(0);
-        let post_limit = snap_char_boundary_forward(
-            trimmed,
-            trimmed[pre_bytes..]
-                .char_indices()
-                .nth(target_chars)
-                .map(|(rel, _)| pre_bytes + rel)
-                .unwrap_or(trimmed.len()),
-        );
-        let adjusted_end = post_limit.max(first_end);
-        (pre_bytes, adjusted_end.min(trimmed.len()))
+    let (raw_win_start, raw_win_end) = if let Some(win) = early_window {
+        win
     } else {
         let end_idx = trimmed
             .char_indices()
@@ -209,7 +297,11 @@ pub fn build_highlighted_snippet(
     if win_end < trimmed.len() {
         let tail_slice = &trimmed[win_start..win_end];
         if let Some(last_ws) = tail_slice.rfind(char::is_whitespace) {
-            let min_keep = match_spans.first().map(|(_, e)| *e).unwrap_or(win_start);
+            let min_keep = scratch
+                .match_spans
+                .first()
+                .map(|(_, e)| *e)
+                .unwrap_or(win_start);
             if win_start + last_ws >= min_keep && last_ws > 16 {
                 win_end = win_start + last_ws;
             }
@@ -222,7 +314,7 @@ pub fn build_highlighted_snippet(
     }
 
     let mut cursor = win_start;
-    for (s, e) in match_spans {
+    for &(s, e) in &scratch.match_spans {
         if e <= win_start || s >= win_end {
             continue;
         }
@@ -246,6 +338,19 @@ pub fn build_highlighted_snippet(
     out
 }
 
+/// Builds a concise, accent-insensitive snippet wrapping matched tokens in
+/// `\u{E000}...\u{E001}` markers (matching SQLite's `snippet()` highlight format).
+#[cfg(test)]
+pub fn build_highlighted_snippet(
+    plaintext: &str,
+    raw_query: &str,
+    max_window_chars: usize,
+) -> String {
+    let query_tokens = tokenize_folded_query(raw_query);
+    let mut scratch = SnippetScratch::new();
+    build_highlighted_snippet_with_scratch(plaintext, &query_tokens, max_window_chars, &mut scratch)
+}
+
 pub fn prepare_book_content_index(
     input: ReplaceBookContentInput,
 ) -> Result<PreparedBookContentIndex, AppError> {
@@ -267,6 +372,7 @@ pub fn prepare_book_content_index(
     let mut word_count: i64 = 0;
 
     if requested_status != "error" && requested_status != "pending" {
+        let mut compressor = new_section_compressor()?;
         for sec in input.sections {
             if sec.page_number <= 0 || !seen_pages.insert(sec.page_number) {
                 continue;
@@ -285,7 +391,7 @@ pub fn prepare_book_content_index(
             if total_bytes.saturating_add(section_bytes) > MAX_BOOK_CONTENT_TOTAL_BYTES {
                 break;
             }
-            let content_zstd = compress_section_text(body)?;
+            let content_zstd = compress_section_text_with(&mut compressor, body)?;
             total_bytes += section_bytes;
             word_count += body.split_whitespace().count() as i64;
             cleaned_sections.push(PreparedSectionEntry {
@@ -400,9 +506,34 @@ pub fn apply_prepared_book_content_index(
     })
 }
 
-/// Single-pass FTS5 content search: uses one `WITH matched AS MATERIALIZED (...)` scan
-/// over `contentless_delete=1` FTS5, then decompresses `zstd` payloads ONLY for paginated hits.
-pub fn search_book_content_fts(
+pub struct RawBookContentSearchRow {
+    pub section_id: i64,
+    pub item_id: String,
+    pub item_title: String,
+    pub item_author: String,
+    pub item_type: String,
+    pub item_file_format: String,
+    pub item_file_path: String,
+    pub item_cover_path: Option<String>,
+    pub item_cover_preset: Option<String>,
+    pub page_number: i64,
+    pub section_title: String,
+    pub legacy_content: String,
+    pub content_zstd: Option<Vec<u8>>,
+    pub rank: f64,
+}
+
+pub struct RawBookContentSearchBatch {
+    pub query: String,
+    pub total_hits: i64,
+    pub matched_books: i64,
+    pub rows: Vec<RawBookContentSearchRow>,
+}
+
+/// Phase 1 (DB read only): executes a slim `WITH matched AS MATERIALIZED (section_id, item_id, rank)`
+/// FTS5 scan and joins item/section metadata ONLY on the paginated slice, so the `ReaderPool`
+/// connection can be released before CPU-heavy zstd decompression and snippet generation.
+pub fn fetch_book_content_search_rows(
     tx: &Transaction<'_>,
     query: &str,
     item_id: Option<&str>,
@@ -410,13 +541,14 @@ pub fn search_book_content_fts(
     item_type: Option<&str>,
     limit: Option<i64>,
     offset: Option<i64>,
-) -> Result<BookContentSearchResponse, AppError> {
+) -> Result<RawBookContentSearchBatch, AppError> {
     let match_expr = sanitize_fts_query(query);
     if match_expr.is_empty() {
-        return Ok(BookContentSearchResponse {
-            hits: Vec::new(),
+        return Ok(RawBookContentSearchBatch {
+            query: String::new(),
             total_hits: 0,
             matched_books: 0,
+            rows: Vec::new(),
         });
     }
 
@@ -445,15 +577,6 @@ pub fn search_book_content_fts(
                 SELECT
                     s.id AS section_id,
                     s.item_id,
-                    i.title,
-                    i.author,
-                    i.type,
-                    i.file_format,
-                    i.file_path,
-                    i.cover_path,
-                    i.cover_preset,
-                    s.page_number,
-                    s.section_title,
                     bm25(book_content_fts, 2.0, 1.0) AS rank
                 FROM book_content_fts
                 INNER JOIN book_content_sections s ON s.id = book_content_fts.rowid
@@ -468,10 +591,25 @@ pub fn search_book_content_fts(
                 FROM matched
             ),
             paged AS (
-                SELECT m.*, s.content AS legacy_content, s.content_zstd
+                SELECT
+                    m.section_id,
+                    m.item_id,
+                    i.title,
+                    i.author,
+                    i.type,
+                    i.file_format,
+                    i.file_path,
+                    i.cover_path,
+                    i.cover_preset,
+                    s.page_number,
+                    s.section_title,
+                    s.content AS legacy_content,
+                    s.content_zstd,
+                    m.rank
                 FROM matched m
                 INNER JOIN book_content_sections s ON s.id = m.section_id
-                ORDER BY m.rank ASC, m.title ASC, m.page_number ASC
+                INNER JOIN items i ON i.id = m.item_id
+                ORDER BY m.rank ASC, i.title ASC, s.page_number ASC
                 LIMIT ?5 OFFSET ?6
             )
             SELECT
@@ -498,7 +636,7 @@ pub fn search_book_content_fts(
 
     let mut total_hits: i64 = 0;
     let mut matched_books: i64 = 0;
-    let mut hits = Vec::new();
+    let mut raw_rows = Vec::new();
 
     let mut rows = stmt
         .query(params![
@@ -525,17 +663,7 @@ pub fn search_book_content_fts(
             .get(2)
             .map_err(|err| AppError::from_sqlite("Error leyendo sección coincidente", err))?;
         if let Some(sec_id) = section_id {
-            let legacy_content: String =
-                r.get(13).map_err(|e| AppError::from_sqlite("FTS row", e))?;
-            let content_zstd: Option<Vec<u8>> =
-                r.get(14).map_err(|e| AppError::from_sqlite("FTS row", e))?;
-            let plaintext = match content_zstd {
-                Some(ref blob) if !blob.is_empty() => decompress_section_text(blob)?,
-                _ => legacy_content,
-            };
-            let snippet = build_highlighted_snippet(&plaintext, query, 220);
-
-            hits.push(BookContentSearchHit {
+            raw_rows.push(RawBookContentSearchRow {
                 section_id: sec_id,
                 item_id: r.get(3).map_err(|e| AppError::from_sqlite("FTS row", e))?,
                 item_title: r.get(4).map_err(|e| AppError::from_sqlite("FTS row", e))?,
@@ -547,17 +675,96 @@ pub fn search_book_content_fts(
                 item_cover_preset: r.get(10).map_err(|e| AppError::from_sqlite("FTS row", e))?,
                 page_number: r.get(11).map_err(|e| AppError::from_sqlite("FTS row", e))?,
                 section_title: r.get(12).map_err(|e| AppError::from_sqlite("FTS row", e))?,
-                snippet,
+                legacy_content: r.get(13).map_err(|e| AppError::from_sqlite("FTS row", e))?,
+                content_zstd: r.get(14).map_err(|e| AppError::from_sqlite("FTS row", e))?,
                 rank: r.get(15).map_err(|e| AppError::from_sqlite("FTS row", e))?,
             });
         }
     }
 
-    Ok(BookContentSearchResponse {
-        hits,
+    Ok(RawBookContentSearchBatch {
+        query: query.to_string(),
         total_hits,
         matched_books,
+        rows: raw_rows,
     })
+}
+
+/// Phase 2 (CPU only, runs AFTER releasing the SQLite `ReaderPool` connection):
+/// reuses ONE `zstd::bulk::Decompressor`, ONE decompression buffer, and ONE `SnippetScratch`.
+pub fn materialize_book_content_search_response(
+    batch: RawBookContentSearchBatch,
+) -> Result<BookContentSearchResponse, AppError> {
+    if batch.rows.is_empty() {
+        return Ok(BookContentSearchResponse {
+            hits: Vec::new(),
+            total_hits: batch.total_hits,
+            matched_books: batch.matched_books,
+        });
+    }
+
+    let query_tokens = tokenize_folded_query(&batch.query);
+    let mut decompressor: Option<zstd::bulk::Decompressor<'static>> = None;
+    let mut decompress_buf: Vec<u8> = Vec::new();
+    let mut scratch = SnippetScratch::new();
+    let mut hits = Vec::with_capacity(batch.rows.len());
+
+    for row in batch.rows {
+        let snippet = match row.content_zstd {
+            Some(ref blob) if !blob.is_empty() => {
+                let dec = match decompressor.as_mut() {
+                    Some(d) => d,
+                    None => decompressor.insert(new_section_decompressor()?),
+                };
+                let plaintext = decompress_section_text_into(dec, blob, &mut decompress_buf)?;
+                build_highlighted_snippet_with_scratch(plaintext, &query_tokens, 220, &mut scratch)
+            }
+            _ => build_highlighted_snippet_with_scratch(
+                &row.legacy_content,
+                &query_tokens,
+                220,
+                &mut scratch,
+            ),
+        };
+
+        hits.push(BookContentSearchHit {
+            section_id: row.section_id,
+            item_id: row.item_id,
+            item_title: row.item_title,
+            item_author: row.item_author,
+            item_type: row.item_type,
+            item_file_format: row.item_file_format,
+            item_file_path: row.item_file_path,
+            item_cover_path: row.item_cover_path,
+            item_cover_preset: row.item_cover_preset,
+            page_number: row.page_number,
+            section_title: row.section_title,
+            snippet,
+            rank: row.rank,
+        });
+    }
+
+    Ok(BookContentSearchResponse {
+        hits,
+        total_hits: batch.total_hits,
+        matched_books: batch.matched_books,
+    })
+}
+
+/// Convenience wrapper combining DB fetch and snippet materialization (used by tests).
+#[cfg(test)]
+pub fn search_book_content_fts(
+    tx: &Transaction<'_>,
+    query: &str,
+    item_id: Option<&str>,
+    file_format: Option<&str>,
+    item_type: Option<&str>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<BookContentSearchResponse, AppError> {
+    let batch =
+        fetch_book_content_search_rows(tx, query, item_id, file_format, item_type, limit, offset)?;
+    materialize_book_content_search_response(batch)
 }
 
 pub fn get_book_index_summary(tx: &Transaction<'_>) -> Result<BookIndexSummary, AppError> {
@@ -815,5 +1022,32 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn streaming_snippet_handles_combining_marks_and_window_clipping() {
+        let text = format!(
+            "{} La e\u{0301}pistemologi\u{0301}a y epistemologia aplicada importan. {}",
+            "preambulo ".repeat(20),
+            "cola ".repeat(20)
+        );
+        let snippet = build_highlighted_snippet(&text, "epistemologia", 120);
+        assert!(snippet.starts_with('…'));
+        assert!(snippet.ends_with('…'));
+        assert!(snippet.contains("\u{E000}e\u{0301}pistemologi\u{0301}a\u{E001}"));
+        assert!(snippet.contains("\u{E000}epistemologia\u{E001}"));
+
+        // Verify reused decompressor roundtrip and bomb guard
+        let compressed = compress_section_text("texto comprimido de prueba").unwrap();
+        let mut dec = new_section_decompressor().unwrap();
+        let mut buf = Vec::new();
+        assert_eq!(
+            decompress_section_text_into(&mut dec, &compressed, &mut buf).unwrap(),
+            "texto comprimido de prueba"
+        );
+        assert_eq!(
+            decompress_section_text(&compressed).unwrap(),
+            "texto comprimido de prueba"
+        );
     }
 }

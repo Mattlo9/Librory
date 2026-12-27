@@ -4,8 +4,9 @@ use crate::db::dto::{
 };
 use crate::db::repos::{
     clean_bounded_text, dedup_bulk_ids, map_library_item, validate_file_format,
-    validate_item_status, validate_item_type, ITEMS_COLUMNS, ITEMS_COLUMNS_ALIASED, MAX_AUTHOR_LEN,
-    MAX_BULK_IDS, MAX_TEXT_FIELD_LEN, MAX_TITLE_LEN,
+    validate_item_status, validate_item_type, ITEMS_COLUMNS, ITEMS_COLUMNS_ALIASED,
+    ITEMS_COLUMNS_ALIASED_NO_NOTES, MAX_AUTHOR_LEN, MAX_BULK_IDS, MAX_TEXT_FIELD_LEN,
+    MAX_TITLE_LEN,
 };
 use crate::error::AppError;
 use crate::time;
@@ -151,12 +152,13 @@ pub fn query_item_by_id_internal(
         .map_err(|err| AppError::from_sqlite("Error consultando libro", err))
 }
 
-pub fn query_list_items_with_parts(
+pub fn query_list_items_with_parts_opts(
     conn: &Connection,
     mut parts: FilterSql,
     sort_by: Option<&str>,
     recent_only: bool,
     limit: Option<i64>,
+    include_notes: bool,
 ) -> Result<Vec<LibraryItem>, AppError> {
     if parts.empty_result {
         return Ok(Vec::new());
@@ -172,13 +174,17 @@ pub fn query_list_items_with_parts(
         }
     }
 
+    let cols = if include_notes {
+        ITEMS_COLUMNS_ALIASED
+    } else {
+        ITEMS_COLUMNS_ALIASED_NO_NOTES
+    };
     let sql = format!(
-        "SELECT {ITEMS_COLUMNS_ALIASED} FROM items i {} {} {}",
+        "SELECT {cols} FROM items i {} {} {}",
         parts.where_sql, order_sql, limit_sql
     );
-    // Dynamic filter + sort uses `prepare()` to avoid thrashing the 96-entry statement cache.
     let mut stmt = conn
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|err| AppError::from_sqlite("Error preparando consulta de libros", err))?;
     let rows = stmt
         .query_map(params_from_iter(parts.params.iter()), map_library_item)
@@ -191,62 +197,126 @@ pub fn query_list_items_with_parts(
     Ok(out)
 }
 
-pub fn list_items_with_relations(
+pub fn query_list_items_with_parts(
+    conn: &Connection,
+    parts: FilterSql,
+    sort_by: Option<&str>,
+    recent_only: bool,
+    limit: Option<i64>,
+) -> Result<Vec<LibraryItem>, AppError> {
+    query_list_items_with_parts_opts(conn, parts, sort_by, recent_only, limit, true)
+}
+
+pub fn list_items_with_relations_opts(
     tx: &Transaction<'_>,
     parts: FilterSql,
     sort_by: Option<&str>,
     recent_only: bool,
     limit: Option<i64>,
+    include_notes: bool,
 ) -> Result<Vec<LibraryItemWithRelations>, AppError> {
-    let items = query_list_items_with_parts(tx, parts, sort_by, recent_only, limit)?;
+    let items =
+        query_list_items_with_parts_opts(tx, parts, sort_by, recent_only, limit, include_notes)?;
     if items.is_empty() {
         return Ok(Vec::new());
     }
 
-    let item_ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
-    let ids_json = serde_json::to_string(&item_ids)
-        .map_err(|_| AppError::internal("Error serializando IDs de recursos."))?;
+    let mut shelves_by_item: HashMap<String, Vec<String>> = HashMap::with_capacity(items.len());
+    let mut tags_by_item: HashMap<String, Vec<String>> = HashMap::with_capacity(items.len());
 
-    let mut shelves_by_item: HashMap<String, Vec<String>> = HashMap::new();
-    let mut tags_by_item: HashMap<String, Vec<String>> = HashMap::new();
-
-    {
-        let mut stmt_s = tx
-            .prepare_cached(
-                "SELECT item_id, shelf_id
-                 FROM item_shelves
-                 WHERE item_id IN (SELECT value FROM json_each(?1))",
-            )
-            .map_err(|err| AppError::from_sqlite("Error consultando estanterías de libros", err))?;
-        let shelf_rows = stmt_s
-            .query_map(params![&ids_json], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })
-            .map_err(|err| AppError::from_sqlite("Error consultando estanterías de libros", err))?;
-        for pair in shelf_rows {
-            let (item_id, shelf_id) = pair
-                .map_err(|err| AppError::from_sqlite("Error leyendo estantería de libro", err))?;
-            shelves_by_item.entry(item_id).or_default().push(shelf_id);
+    if items.len() > 250 {
+        let wanted_ids: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        {
+            let mut stmt_s = tx
+                .prepare_cached("SELECT item_id, shelf_id FROM item_shelves")
+                .map_err(|err| {
+                    AppError::from_sqlite("Error consultando estanterías de libros", err)
+                })?;
+            let shelf_rows = stmt_s
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|err| {
+                    AppError::from_sqlite("Error consultando estanterías de libros", err)
+                })?;
+            for pair in shelf_rows {
+                let (item_id, shelf_id) = pair.map_err(|err| {
+                    AppError::from_sqlite("Error leyendo estantería de libro", err)
+                })?;
+                if wanted_ids.contains(item_id.as_str()) {
+                    shelves_by_item.entry(item_id).or_default().push(shelf_id);
+                }
+            }
         }
-    }
+        {
+            let mut stmt_t = tx
+                .prepare_cached("SELECT item_id, tag_id FROM item_tags")
+                .map_err(|err| {
+                    AppError::from_sqlite("Error consultando etiquetas de libros", err)
+                })?;
+            let tag_rows = stmt_t
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|err| {
+                    AppError::from_sqlite("Error consultando etiquetas de libros", err)
+                })?;
+            for pair in tag_rows {
+                let (item_id, tag_id) = pair
+                    .map_err(|err| AppError::from_sqlite("Error leyendo etiqueta de libro", err))?;
+                if wanted_ids.contains(item_id.as_str()) {
+                    tags_by_item.entry(item_id).or_default().push(tag_id);
+                }
+            }
+        }
+    } else {
+        let item_ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        let ids_json = serde_json::to_string(&item_ids)
+            .map_err(|_| AppError::internal("Error serializando IDs de recursos."))?;
 
-    {
-        let mut stmt_t = tx
-            .prepare_cached(
-                "SELECT item_id, tag_id
-                 FROM item_tags
-                 WHERE item_id IN (SELECT value FROM json_each(?1))",
-            )
-            .map_err(|err| AppError::from_sqlite("Error consultando etiquetas de libros", err))?;
-        let tag_rows = stmt_t
-            .query_map(params![&ids_json], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })
-            .map_err(|err| AppError::from_sqlite("Error consultando etiquetas de libros", err))?;
-        for pair in tag_rows {
-            let (item_id, tag_id) =
-                pair.map_err(|err| AppError::from_sqlite("Error leyendo etiqueta de libro", err))?;
-            tags_by_item.entry(item_id).or_default().push(tag_id);
+        {
+            let mut stmt_s = tx
+                .prepare_cached(
+                    "SELECT item_id, shelf_id
+                     FROM item_shelves
+                     WHERE item_id IN (SELECT value FROM json_each(?1))",
+                )
+                .map_err(|err| {
+                    AppError::from_sqlite("Error consultando estanterías de libros", err)
+                })?;
+            let shelf_rows = stmt_s
+                .query_map(params![&ids_json], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(|err| {
+                    AppError::from_sqlite("Error consultando estanterías de libros", err)
+                })?;
+            for pair in shelf_rows {
+                let (item_id, shelf_id) = pair.map_err(|err| {
+                    AppError::from_sqlite("Error leyendo estantería de libro", err)
+                })?;
+                shelves_by_item.entry(item_id).or_default().push(shelf_id);
+            }
+        }
+
+        {
+            let mut stmt_t = tx
+                .prepare_cached(
+                    "SELECT item_id, tag_id
+                     FROM item_tags
+                     WHERE item_id IN (SELECT value FROM json_each(?1))",
+                )
+                .map_err(|err| {
+                    AppError::from_sqlite("Error consultando etiquetas de libros", err)
+                })?;
+            let tag_rows = stmt_t
+                .query_map(params![&ids_json], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(|err| {
+                    AppError::from_sqlite("Error consultando etiquetas de libros", err)
+                })?;
+            for pair in tag_rows {
+                let (item_id, tag_id) = pair
+                    .map_err(|err| AppError::from_sqlite("Error leyendo etiqueta de libro", err))?;
+                tags_by_item.entry(item_id).or_default().push(tag_id);
+            }
         }
     }
 
@@ -262,6 +332,16 @@ pub fn list_items_with_relations(
             }
         })
         .collect())
+}
+
+pub fn list_items_with_relations(
+    tx: &Transaction<'_>,
+    parts: FilterSql,
+    sort_by: Option<&str>,
+    recent_only: bool,
+    limit: Option<i64>,
+) -> Result<Vec<LibraryItemWithRelations>, AppError> {
+    list_items_with_relations_opts(tx, parts, sort_by, recent_only, limit, true)
 }
 
 pub fn get_item_with_relations_by_id(
@@ -887,6 +967,86 @@ pub fn search_items_fts(
     Ok(out)
 }
 
+pub type ItemTypeAndStatusCounts = (HashMap<String, i64>, HashMap<String, i64>);
+
+pub fn get_item_type_and_status_counts(
+    conn: &Connection,
+    filter: &ItemFilter,
+) -> Result<ItemTypeAndStatusCounts, AppError> {
+    if let Some(ref status) = filter.status {
+        validate_item_status(status)?;
+    }
+    if let Some(ref item_type) = filter.item_type {
+        validate_item_type(item_type)?;
+    }
+
+    let mut base_filter = filter.clone();
+    base_filter.item_type = None;
+    base_filter.status = None;
+    let parts = build_filter_sql(&base_filter)?;
+
+    let mut counts_by_type: HashMap<String, i64> = [
+        "all", "book", "summary", "article", "paper", "course", "unsorted",
+    ]
+    .into_iter()
+    .map(|k| (k.to_string(), 0))
+    .collect();
+    let mut counts_by_status: HashMap<String, i64> = [
+        "all",
+        "inbox",
+        "to_read",
+        "reading",
+        "reference",
+        "finished",
+    ]
+    .into_iter()
+    .map(|k| (k.to_string(), 0))
+    .collect();
+
+    if parts.empty_result {
+        return Ok((counts_by_type, counts_by_status));
+    }
+
+    let sql = format!(
+        "SELECT i.type, i.status, COUNT(*) AS count FROM items i {} GROUP BY i.type, i.status",
+        parts.where_sql
+    );
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|err| AppError::from_sqlite("Error contando recursos por tipo y estado", err))?;
+    let rows = stmt
+        .query_map(params_from_iter(parts.params.iter()), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(|err| AppError::from_sqlite("Error contando recursos por tipo y estado", err))?;
+
+    let mut type_total = 0i64;
+    let mut status_total = 0i64;
+    let filter_status = filter.status.as_deref();
+    let filter_type = filter.item_type.as_deref();
+
+    for row in rows {
+        let (item_type, item_status, count) =
+            row.map_err(|err| AppError::from_sqlite("Error leyendo conteo", err))?;
+        if filter_status.is_none_or(|s| s == item_status.as_str()) {
+            *counts_by_type.entry(item_type.clone()).or_insert(0) += count;
+            type_total += count;
+        }
+        if filter_type.is_none_or(|t| t == item_type.as_str()) {
+            *counts_by_status.entry(item_status).or_insert(0) += count;
+            status_total += count;
+        }
+    }
+
+    counts_by_type.insert("all".to_string(), type_total);
+    counts_by_status.insert("all".to_string(), status_total);
+    Ok((counts_by_type, counts_by_status))
+}
+
 pub fn get_item_counts_by_type(
     conn: &Connection,
     filter: ItemFilter,
@@ -911,7 +1071,7 @@ pub fn get_item_counts_by_type(
         parts.where_sql
     );
     let mut stmt = conn
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|err| AppError::from_sqlite("Error contando recursos por tipo", err))?;
     let rows = stmt
         .query_map(params_from_iter(parts.params.iter()), |r| {
@@ -958,7 +1118,7 @@ pub fn get_item_counts_by_status(
         parts.where_sql
     );
     let mut stmt = conn
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|err| AppError::from_sqlite("Error contando recursos por estado", err))?;
     let rows = stmt
         .query_map(params_from_iter(parts.params.iter()), |r| {
