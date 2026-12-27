@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { clearEpubChapterCache } from '@/features/reader/lib/epubChapterCache';
 import { isTauriRuntime } from '@/ipc/client';
 import { queryKeys } from '@/query/keys';
 import {
@@ -43,6 +44,7 @@ export function useSettingsBackupActions() {
   const restoreBackupMutation = useMutation({
     mutationFn: (restoreToken: string) => restoreBackup(restoreToken),
     onSuccess: async () => {
+      clearEpubChapterCache();
       useSelectionStore.getState().clearSelection();
       useNavigationStore.getState().setSelectedItemId(null);
       useNavigationStore.getState().closeReader();

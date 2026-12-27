@@ -70,14 +70,23 @@ export const ItemInspectorModal = memo(function ItemInspectorModal({
       };
     }
     if (detailQuery.data) {
-      setLastLoadedItem(detailQuery.data);
+      if (!detailQuery.isPlaceholderData) {
+        setLastLoadedItem(detailQuery.data);
+      }
     } else if (!detailQuery.isLoading && detailQuery.data === null) {
       setLastLoadedItem(null);
       onClose();
     }
-  }, [detailQuery.data, detailQuery.isLoading, itemId, onClose]);
+  }, [
+    detailQuery.data,
+    detailQuery.isLoading,
+    detailQuery.isPlaceholderData,
+    itemId,
+    onClose,
+  ]);
 
   const activeItem = itemId ? detailQuery.data : lastLoadedItem;
+  const isHydratingDetail = Boolean(itemId) && detailQuery.isPlaceholderData;
 
   return (
     <Sheet
@@ -108,6 +117,7 @@ export const ItemInspectorModal = memo(function ItemInspectorModal({
               <InspectorCoverPanel item={activeItem} onOpenReader={onOpenReader} />
               <InspectorMetadataForm
                 item={activeItem}
+                isHydratingNotes={isHydratingDetail}
                 onClose={onClose}
                 onPendingChange={setIsPending}
               />

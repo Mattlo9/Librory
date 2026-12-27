@@ -11,6 +11,7 @@ import {
   invalidateShelfMembership,
 } from '@/query/invalidations';
 import { queryKeys } from '@/query/keys';
+import { clearEpubChapterCache } from '@/features/reader/lib/epubChapterCache';
 import { removeBooksFromQueue } from '@/services/bookIndexingService';
 import {
   bulkUpdateItemsStatus,
@@ -121,8 +122,18 @@ function isFavoritesViewQuery(query: { queryKey: readonly unknown[] }): boolean 
   return query.queryKey[2] === 'favorites';
 }
 
-function cleanupStoresAfterItemDeletion(deletedIds: readonly string[]): void {
+function cleanupStoresAfterItemDeletion(
+  deletedIds: readonly string[],
+  deletedFilePaths?: readonly string[],
+): void {
   if (deletedIds.length === 0) return;
+  if (deletedFilePaths && deletedFilePaths.length > 0) {
+    for (const filePath of deletedFilePaths) {
+      clearEpubChapterCache(filePath);
+    }
+  } else {
+    clearEpubChapterCache();
+  }
   removeBooksFromQueue(deletedIds);
   usePomodoroSessionStore.getState().clearDeletedBooks(deletedIds);
   useSelectionStore.getState().pruneSelection(deletedIds);
@@ -449,8 +460,11 @@ export function useDeleteItem() {
       const { deleteItemAndFiles } = await import('@/services/importService');
       return deleteItemAndFiles(id);
     },
-    onSuccess: (_data, id) => {
-      cleanupStoresAfterItemDeletion([id]);
+    onSuccess: (data, id) => {
+      const filePaths = Array.isArray(data)
+        ? data.map((row) => row.file_path).filter(Boolean)
+        : undefined;
+      cleanupStoresAfterItemDeletion([id], filePaths);
       void invalidateItemsDelete(queryClient, [id]);
     },
   });
@@ -498,8 +512,11 @@ export function useBulkDeleteItems() {
       );
       return bulkDeleteItemsAndFiles(ids);
     },
-    onSuccess: (_data, ids) => {
-      cleanupStoresAfterItemDeletion(ids);
+    onSuccess: (data, ids) => {
+      const filePaths = Array.isArray(data)
+        ? data.map((row) => row.file_path).filter(Boolean)
+        : undefined;
+      cleanupStoresAfterItemDeletion(ids, filePaths);
       void invalidateItemsDelete(queryClient, ids);
     },
   });

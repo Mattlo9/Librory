@@ -134,6 +134,7 @@ interface ScrollSnapshot {
 }
 
 interface RenderedChapterEntry {
+  chapterIndex: number;
   version: number;
   title: string;
   html: string;
@@ -666,6 +667,7 @@ export function EpubReaderView({
       const cached = getCachedEpubChapter(filePath, targetIndex);
       if (cached) {
         return {
+          chapterIndex: targetIndex,
           version: cached.version,
           title: cached.payload.title,
           html: cached.sanitizedHtml,
@@ -686,6 +688,7 @@ export function EpubReaderView({
         headings,
       );
       return {
+        chapterIndex: targetIndex,
         version: stored.version,
         title: stored.payload.title,
         html: stored.sanitizedHtml,
@@ -706,6 +709,7 @@ export function EpubReaderView({
     const cached = getCachedEpubChapter(filePath, chapterIndex);
     if (cached) {
       setChapterContent({
+        chapterIndex,
         version: cached.version,
         title: cached.payload.title,
         html: cached.sanitizedHtml,
@@ -779,7 +783,9 @@ export function EpubReaderView({
   // Intentionally decoupled from activeHighlightId and scrollTop.
   useLayoutEffect(() => {
     const proseEl = proseRef.current;
-    if (!proseEl || !chapterContent) return;
+    if (!proseEl || !chapterContent || chapterContent.chapterIndex !== chapterIndex) {
+      return;
+    }
 
     highlightRangeMapRef.current = paintEpubHighlights(
       proseEl,
@@ -789,7 +795,7 @@ export function EpubReaderView({
       epubInstanceId,
       chapterContent.version,
     );
-  }, [chapterContent, currentChapterNumber, epubInstanceId, highlights]);
+  }, [chapterContent, chapterIndex, currentChapterNumber, epubInstanceId, highlights]);
 
   // Flash active highlight using cached Range map without re-walking the DOM or touching scrollTop.
   useEffect(() => {
@@ -799,12 +805,14 @@ export function EpubReaderView({
     setEpubActiveHighlight(activeRange, epubInstanceId);
   }, [activeHighlightId, epubInstanceId]);
 
-  // Restore scroll/anchor/search/highlight jump strictly when chapterContent or search changes
-  // (never resetting scrollTop = 0 on highlight mutations or activeHighlightId flashes).
+  // Restore scroll/anchor/search/highlight jump strictly when chapterContent matches chapterIndex
+  // (never consuming pending jumps on stale previous-chapter DOM or resetting scrollTop on highlights).
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     const proseEl = proseRef.current;
-    if (!container || !proseEl || !chapterContent) return;
+    if (!container || !proseEl || !chapterContent || chapterContent.chapterIndex !== chapterIndex) {
+      return;
+    }
 
     const isNewChapter = lastScrolledChapterRef.current !== chapterContent;
     lastScrolledChapterRef.current = chapterContent;

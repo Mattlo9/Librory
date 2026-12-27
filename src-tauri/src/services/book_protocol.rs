@@ -169,7 +169,12 @@ fn weak_etag_matches(if_none_match: &str, current_etag: &str) -> bool {
 }
 
 fn if_range_matches_etag(if_range: &str, current_etag: &str) -> bool {
-    if_range.trim() == current_etag
+    let trimmed = if_range.trim();
+    // RFC 9110 §13.1.5: If-Range requires strong comparison (weak validators never match).
+    if trimmed.starts_with("W/") || current_etag.starts_with("W/") {
+        return false;
+    }
+    trimmed == current_etag
 }
 
 fn get_or_open_cached_pdf(
@@ -208,7 +213,7 @@ fn get_or_open_cached_pdf(
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
     let mtime_nanos = file_mtime_nanos(&meta);
-    let etag = format!("W/\"{total_len}-{}\"", mtime_nanos.unwrap_or(0));
+    let etag = format!("\"{total_len}-{}\"", mtime_nanos.unwrap_or(0));
     let canonical_key = normalize_path_cache_key(&canonical);
 
     let handle = Arc::new(CachedPdfHandle {
@@ -651,7 +656,7 @@ mod tests {
             .to_str()
             .unwrap()
             .to_string();
-        assert!(etag.starts_with("W/\""));
+        assert!(etag.starts_with('"') && etag.ends_with('"') && !etag.starts_with("W/"));
 
         // If-None-Match hits -> 304 Not Modified
         let not_mod = serve_pdf_from_books_dir(
@@ -724,14 +729,25 @@ mod tests {
             &format!("bytes 9-18/{}", payload.len())
         );
 
-        // Stale If-Range falls back to 200 full body
+        // Stale or weak If-Range falls back to 200 full body (RFC 9110 §13.1.5)
+        let weak_if_range = serve_pdf_from_books_dir(
+            &books_dir,
+            "books/sample-id.pdf",
+            &Method::GET,
+            Some("bytes=9-18"),
+            None,
+            Some(&format!("W/{etag}")),
+        );
+        assert_eq!(weak_if_range.status(), StatusCode::OK);
+        assert_eq!(weak_if_range.body().as_slice(), payload);
+
         let stale_if_range = serve_pdf_from_books_dir(
             &books_dir,
             "books/sample-id.pdf",
             &Method::GET,
             Some("bytes=9-18"),
             None,
-            Some("W/\"999-999\""),
+            Some("\"999-999\""),
         );
         assert_eq!(stale_if_range.status(), StatusCode::OK);
         assert_eq!(stale_if_range.body().as_slice(), payload);

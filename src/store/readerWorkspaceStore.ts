@@ -495,6 +495,8 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
             ? {
                 ...t,
                 itemId: splitPane.itemId,
+                title: undefined,
+                fileFormat: undefined,
                 page: splitPane.page,
                 searchQuery: splitPane.searchQuery,
                 jumpNonce: t.jumpNonce + 1,

@@ -11,6 +11,7 @@ import type { StudyStatsRange } from '@/types/domain';
 
 interface StudyOverviewCardProps {
   onOpenItem: (itemId: string) => void;
+  enabled?: boolean;
 }
 
 const NUMBER_FMT = new Intl.NumberFormat('es');
@@ -24,11 +25,14 @@ const RANGE_OPTIONS: Array<{ value: StudyStatsRange; label: string }> = [
 /**
  * Overview card displaying Pomodoro focus KPIs (2x3) and a 53-week green study heatmap.
  */
-export function StudyOverviewCard({ onOpenItem }: StudyOverviewCardProps) {
+export function StudyOverviewCard({
+  onOpenItem,
+  enabled = true,
+}: StudyOverviewCardProps) {
   const [range, setRange] = useState<StudyStatsRange>('all');
-  const studyQuery = useStudyOverviewStats(range, true);
+  const studyQuery = useStudyOverviewStats(range, enabled);
 
-  if (studyQuery.isLoading) {
+  if (!enabled || studyQuery.isLoading) {
     return (
       <section
         aria-label="Resumen de estudio"

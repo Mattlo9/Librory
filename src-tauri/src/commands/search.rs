@@ -101,24 +101,46 @@ fn execute_command_palette_search(
     bookmarks_limit: Option<i64>,
     content_limit: Option<i64>,
 ) -> Result<CommandPaletteSearchPayload, AppError> {
-    // Run all 4 FTS5 queries in a single read snapshot and release the reader BEFORE zstd decompression.
+    // Run enabled FTS5 queries in a single read snapshot and release the reader BEFORE zstd decompression.
     let (items, highlights, bookmarks, raw_content) = pool.with_read_tx(|tx| {
-        let items = repos::items::search_items_fts(tx, query, items_limit)?;
-        let highlights =
-            repos::highlights::search_highlights_fts(tx, query, None, None, highlights_limit)?;
-        let bookmarks = repos::bookmarks::search_bookmarks_fts(tx, query, None, bookmarks_limit)?;
-        let raw_content = repos::book_content::fetch_book_content_search_rows(
-            tx,
-            query,
-            None,
-            None,
-            None,
-            content_limit,
-            Some(0),
-        )?;
+        let items = if matches!(items_limit, Some(v) if v <= 0) {
+            Vec::new()
+        } else {
+            repos::items::search_items_fts(tx, query, items_limit)?
+        };
+        let highlights = if matches!(highlights_limit, Some(v) if v <= 0) {
+            Vec::new()
+        } else {
+            repos::highlights::search_highlights_fts(tx, query, None, None, highlights_limit)?
+        };
+        let bookmarks = if matches!(bookmarks_limit, Some(v) if v <= 0) {
+            Vec::new()
+        } else {
+            repos::bookmarks::search_bookmarks_fts(tx, query, None, bookmarks_limit)?
+        };
+        let raw_content = if matches!(content_limit, Some(v) if v <= 0) {
+            None
+        } else {
+            Some(repos::book_content::fetch_book_content_search_rows(
+                tx,
+                query,
+                None,
+                None,
+                None,
+                content_limit,
+                Some(0),
+            )?)
+        };
         Ok((items, highlights, bookmarks, raw_content))
     })?;
-    let book_content = repos::book_content::materialize_book_content_search_response(raw_content)?;
+    let book_content = match raw_content {
+        Some(batch) => repos::book_content::materialize_book_content_search_response(batch)?,
+        None => BookContentSearchResponse {
+            hits: Vec::new(),
+            total_hits: 0,
+            matched_books: 0,
+        },
+    };
     Ok(CommandPaletteSearchPayload {
         items,
         highlights,
@@ -243,5 +265,21 @@ mod tests {
         assert_eq!(payload.bookmarks.len(), 1);
         assert_eq!(payload.book_content.total_hits, 1);
         assert!(payload.book_content.hits[0].snippet.contains('\u{E000}'));
+
+        // Zero limits MUST skip queries instead of falling back to default clamp_limit(50).
+        let skipped = execute_command_palette_search(
+            &pool,
+            "arquitectura",
+            Some(5),
+            Some(0),
+            Some(0),
+            Some(0),
+        )
+        .unwrap();
+        assert_eq!(skipped.items.len(), 1);
+        assert!(skipped.highlights.is_empty());
+        assert!(skipped.bookmarks.is_empty());
+        assert_eq!(skipped.book_content.total_hits, 0);
+        assert!(skipped.book_content.hits.is_empty());
     }
 }

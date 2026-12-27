@@ -191,6 +191,7 @@ const PdfSavedHighlightsLayer = memo(function PdfSavedHighlightsLayer({
 });
 
 function PdfDocumentSession({
+  paneRole,
   item,
   bookUrl,
   initialPage,
@@ -206,6 +207,7 @@ function PdfDocumentSession({
   notesCount,
   onClose,
 }: {
+  paneRole: 'primary' | 'secondary';
   item: LibraryItem;
   bookUrl: string;
   initialPage?: number;
@@ -253,12 +255,16 @@ function PdfDocumentSession({
   const initialDocuments = useMemo(
     () => [
       {
-        source: { kind: 'url' as const, url: bookUrl, id: item.id },
+        source: {
+          kind: 'url' as const,
+          url: bookUrl,
+          id: `${paneRole}:${item.id}`,
+        },
         name: item.title,
         active: true,
       },
     ],
-    [bookUrl, item.id, item.title],
+    [bookUrl, item.id, item.title, paneRole],
   );
 
   const sharedEngine = useMemo(() => getSharedPdfEngine(), []);
@@ -1476,6 +1482,7 @@ export function PdfReaderView({
   return (
     <PdfDocumentSession
       key={`${paneRole}:${item.id}:${bookUrl}`}
+      paneRole={paneRole}
       item={item}
       bookUrl={bookUrl}
       initialPage={initialPage}

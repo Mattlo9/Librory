@@ -12,6 +12,7 @@ import type {
 
 interface StudyEvolutionCardProps {
   onOpenItem: (itemId: string) => void;
+  enabled?: boolean;
 }
 
 type EvolutionChartMode = 'period' | 'cumulative';
@@ -554,12 +555,13 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
  */
 export const StudyEvolutionCard = memo(function StudyEvolutionCard({
   onOpenItem,
+  enabled = true,
 }: StudyEvolutionCardProps) {
   const [granularity, setGranularity] =
     useState<StudyEvolutionGranularity>('day14');
   const [chartMode, setChartMode] = useState<EvolutionChartMode>('period');
 
-  const evolutionQuery = useStudyEvolutionStats(granularity, true);
+  const evolutionQuery = useStudyEvolutionStats(granularity, enabled);
 
   const maxBookSeconds = useMemo(() => {
     const breakdown = evolutionQuery.data?.bookBreakdown;
@@ -573,7 +575,7 @@ export const StudyEvolutionCard = memo(function StudyEvolutionCard({
     return maxVal;
   }, [evolutionQuery.data?.bookBreakdown]);
 
-  if (evolutionQuery.isLoading) {
+  if (!enabled || evolutionQuery.isLoading) {
     return (
       <section
         aria-label="Evolución de tiempo Pomodoro"

@@ -566,6 +566,10 @@ pub fn gc_orphan_files_in_dir(
             let file_len = cached_len
                 .or_else(|| entry.metadata().ok().map(|m| m.len()))
                 .unwrap_or(0);
+            if folder_name == "books" {
+                crate::services::epub::evict_cached_book(&canonical_path);
+                crate::services::book_protocol::evict_cached_book(&canonical_path);
+            }
             match retry_fs_op(|| fs::remove_file(&canonical_path)) {
                 Ok(()) => {
                     report.removed_files = report.removed_files.saturating_add(1);
@@ -795,7 +799,7 @@ mod tests {
                 + report.covers_bytes
                 + report.safety_backups_bytes
         );
-        assert_eq!(report.schema_version, 15);
+        assert_eq!(report.schema_version, 16);
         assert_eq!(report.journal_mode.to_ascii_lowercase(), "wal");
         assert!(report.quick_check_ok);
 

@@ -13,7 +13,6 @@ use crate::validation::{clamp_limit, sanitize_fts_query, validate_item_id, MAX_F
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
 #[cfg(test)]
-#[cfg(test)]
 use std::io::Read;
 
 pub const ZSTD_BOOK_TEXT_LEVEL: i32 = 3;

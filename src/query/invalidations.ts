@@ -135,7 +135,7 @@ export function invalidateItemsDelete(
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.bookContentSearchRoot,
-      refetchType: 'none',
+      refetchType: 'active',
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.searchFtsRoot,
@@ -337,7 +337,6 @@ export function invalidateCreateHighlight(
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardHighlightIds,
-      refetchType: 'none',
     }),
   ]);
 }
@@ -407,7 +406,6 @@ export function invalidateDeleteHighlight(
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardHighlightIds,
-      refetchType: 'none',
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardStatsRoot,
@@ -487,7 +485,6 @@ export function invalidateFlashcardMutation(
     queryClient.invalidateQueries({ queryKey: queryKeys.flashcardStatsRoot }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardHighlightIds,
-      refetchType: 'none',
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.searchFlashcardsFtsRoot,
@@ -520,7 +517,6 @@ export function invalidateStudySessionMutation(
 ): Promise<void> {
   return queryClient.invalidateQueries({
     queryKey: queryKeys.studyStatsRoot,
-    refetchType: 'none',
   });
 }
 

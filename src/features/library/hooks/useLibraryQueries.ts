@@ -312,6 +312,10 @@ export function useLibraryBootstrap(
         statusFilter,
         sortBy,
       );
+      if (typeof section === 'object' && section.kind === 'shelf') {
+        delete filter.shelfIds;
+        filter.shelfId = section.shelfId;
+      }
       const payload = await bootstrapLibrary({
         filter,
         localDate,

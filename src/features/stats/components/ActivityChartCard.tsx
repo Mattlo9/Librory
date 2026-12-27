@@ -283,12 +283,16 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
 /**
  * Stacked bar activity chart with numeric Y-axis, 6m/30d/7d toggles, and breakdown table.
  */
-export function ActivityChartCard() {
+export function ActivityChartCard({
+  enabled = true,
+}: {
+  enabled?: boolean;
+} = {}) {
   const [range, setRange] = useState<ActivityRange>('30d');
 
-  const activityQuery = useActivityStats(range, true);
+  const activityQuery = useActivityStats(range, enabled);
 
-  if (activityQuery.isLoading) {
+  if (!enabled || activityQuery.isLoading) {
     return (
       <section className="space-y-4 rounded-xl border border-border bg-card p-5">
         <div className="flex items-center justify-between">
