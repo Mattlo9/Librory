@@ -67,6 +67,7 @@ function scheduleBellNote(
   osc.connect(gain);
   gain.connect(ctx.destination);
 
+  // oxlint-disable-next-line unicorn/prefer-add-event-listener -- AudioNode mock in phase2.test.ts implements onended without addEventListener.
   osc.onended = () => {
     try {
       osc.disconnect();

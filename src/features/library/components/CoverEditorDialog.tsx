@@ -534,7 +534,6 @@ function CoverEditorBody({
   }, [existingCoverAssetUrl, item.cover_path, loadImageBytes]);
 
   // Render live 2:3 preview canvas whenever image or framing controls change.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-draw cached backdrop + foreground whenever framing controls update.
   useEffect(() => {
     if (activeTab !== 'image' || !sourceBitmap || !canvasRef.current) return;
     drawPreviewFrame();

@@ -645,14 +645,15 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
         {/* Resizable split divider & secondary pane */}
         {splitOpen && splitPane ? (
           <>
-            {/* biome-ignore lint/a11y/useSemanticElements: interactive resizable split separator */}
             <div
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Interactive resizable split separator with ARIA value range (hr is unsuitable).
               role="separator"
               aria-orientation="vertical"
               aria-label="Redimensionar paneles del lector"
               aria-valuemin={Math.round(MIN_SPLIT_RATIO * 100)}
               aria-valuemax={Math.round(MAX_SPLIT_RATIO * 100)}
               aria-valuenow={Math.round(splitRatio * 100)}
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Interactive focusable separator supporting keyboard arrow resize.
               tabIndex={0}
               title="Arrastra para ajustar · Doble clic para restablecer al 50%"
               onPointerDown={handleDividerPointerDown}

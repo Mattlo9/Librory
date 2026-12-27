@@ -262,8 +262,8 @@ export const ReaderNavigationDrawer = memo(function ReaderNavigationDrawer({
   compact = false,
 }: ReaderNavigationDrawerProps) {
   const createBookmark = useCreateBookmark();
-  const updateBookmark = useUpdateBookmark();
-  const deleteBookmark = useDeleteBookmark();
+  const { mutateAsync: updateBookmarkAsync } = useUpdateBookmark();
+  const { mutateAsync: deleteBookmarkAsync } = useDeleteBookmark();
 
   const handleAddBookmarkHere = async () => {
     const locationCfi = getCurrentLocationCfi?.() ?? null;
@@ -281,20 +281,20 @@ export const ReaderNavigationDrawer = memo(function ReaderNavigationDrawer({
 
   const handleSaveBookmark = useCallback(
     async (id: string, title: string, note: string) => {
-      await updateBookmark.mutateAsync({
+      await updateBookmarkAsync({
         id,
         itemId,
         patch: { title, note },
       });
     },
-    [itemId, updateBookmark.mutateAsync],
+    [itemId, updateBookmarkAsync],
   );
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
-      await deleteBookmark.mutateAsync({ id, itemId });
+      await deleteBookmarkAsync({ id, itemId });
     },
-    [deleteBookmark.mutateAsync, itemId],
+    [deleteBookmarkAsync, itemId],
   );
 
   return (

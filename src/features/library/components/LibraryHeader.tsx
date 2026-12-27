@@ -95,7 +95,6 @@ const CoverSizeControl = memo(function CoverSizeControl() {
   const committedSize = isListMode ? listCoverSize : coverSize;
   const [dragSize, setDragSize] = useState<number | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Reset transient slider drag state when view mode switches.
   useEffect(() => {
     setDragSize(null);
     clearLiveCoverVars();

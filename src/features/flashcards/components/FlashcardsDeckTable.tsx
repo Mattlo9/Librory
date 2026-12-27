@@ -52,6 +52,8 @@ type DeckStatusFilter =
   | 'mature'
   | 'suspended';
 
+const EMPTY_FLASHCARDS: FlashcardWithItem[] = [];
+
 const STATUS_FILTER_OPTIONS: Array<{ value: DeckStatusFilter; label: string }> = [
   { value: 'all', label: 'Todas' },
   { value: 'due', label: 'Pendientes hoy' },
@@ -304,7 +306,7 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
   const [pendingId, setPendingId] = useState<string | null>(null);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const sourceList = isFtsActive ? (ftsQuery.data ?? []) : cards;
+  const sourceList = isFtsActive ? (ftsQuery.data ?? EMPTY_FLASHCARDS) : cards;
 
   const filteredCards = useMemo(() => {
     return sourceList.filter((card) => {

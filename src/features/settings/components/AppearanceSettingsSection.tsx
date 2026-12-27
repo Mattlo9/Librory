@@ -128,22 +128,30 @@ export function AppearanceSettingsSection() {
           </select>
         </div>
 
-        <label className="flex cursor-pointer items-center justify-between gap-3 py-3 last:pb-0">
+        <div className="flex items-center justify-between gap-3 py-3 last:pb-0">
           <div>
-            <span className="block text-xs font-medium text-foreground">
+            <label
+              htmlFor="settings-group-by-shelf"
+              className="block cursor-pointer text-xs font-medium text-foreground"
+            >
               Agrupar por estanterías en cuadrícula
-            </span>
-            <span className="text-[11px] text-muted-foreground">
+            </label>
+            <p
+              id="settings-group-by-shelf-desc"
+              className="text-[11px] text-muted-foreground"
+            >
               Organiza All Books y estanterías padre en secciones jerárquicas.
-            </span>
+            </p>
           </div>
           <input
+            id="settings-group-by-shelf"
             type="checkbox"
+            aria-describedby="settings-group-by-shelf-desc"
             checked={groupByShelf}
             onChange={(e) => setGroupByShelf(e.target.checked)}
-            className="size-4 accent-accent-brand"
+            className="size-4 cursor-pointer accent-accent-brand"
           />
-        </label>
+        </div>
       </div>
     </section>
   );

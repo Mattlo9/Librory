@@ -148,8 +148,12 @@ function notifyItemIndexed(itemId: string, status: BookIndexState): void {
   }
 }
 
+function isCurrentGeneration(myGeneration: number): boolean {
+  return myGeneration === runGeneration;
+}
+
 async function waitWhilePaused(myGeneration: number): Promise<boolean> {
-  while (myGeneration === runGeneration) {
+  while (isCurrentGeneration(myGeneration)) {
     if (!snapshot.isPaused && !snapshot.pausedForReader) {
       return true;
     }
@@ -259,7 +263,7 @@ function ensureEpubWorkerLoop(): Promise<void> {
         }
       }
 
-      while (epubQueue.length > 0 && myGeneration === runGeneration) {
+      while (epubQueue.length > 0 && isCurrentGeneration(myGeneration)) {
         const canContinue = await waitWhilePaused(myGeneration);
         if (!canContinue || myGeneration !== runGeneration) break;
 
@@ -410,7 +414,7 @@ function ensurePdfWorkerLoop(): Promise<void> {
         }
       }
 
-      while (pdfQueue.length > 0 && myGeneration === runGeneration) {
+      while (pdfQueue.length > 0 && isCurrentGeneration(myGeneration)) {
         const canContinue = await waitWhilePaused(myGeneration);
         if (!canContinue || myGeneration !== runGeneration) break;
 

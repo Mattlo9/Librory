@@ -105,7 +105,6 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
 }) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Clear chart tooltip hover index when time range changes.
   useEffect(() => {
     setHoveredIndex(null);
   }, [range]);

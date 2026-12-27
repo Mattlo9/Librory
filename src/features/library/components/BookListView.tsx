@@ -408,7 +408,6 @@ export const BookListView = memo(function BookListView({
     overscan: 4,
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-measure virtualizer when committed row height changes.
   useLayoutEffect(() => {
     virtualizer.measure();
   }, [rowHeight, virtualizer]);

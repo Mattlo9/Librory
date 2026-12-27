@@ -45,6 +45,12 @@ export async function getLibraryViewSnapshot(options: {
   });
 }
 
+function clampSearchLimit(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0
+    ? Math.min(200, Math.floor(value))
+    : fallback;
+}
+
 export async function commandPaletteSearch(options: {
   query: string;
   itemsLimit?: number;
@@ -60,17 +66,13 @@ export async function commandPaletteSearch(options: {
       book_content: { hits: [], totalHits: 0, matchedBooks: 0 },
     };
   }
-  const safeLimit = (value: number | undefined, fallback: number): number =>
-    value !== undefined && Number.isFinite(value) && value >= 0
-      ? Math.min(200, Math.floor(value))
-      : fallback;
 
   return invokeCommand('db_command_palette_search', {
     query: options.query,
-    itemsLimit: safeLimit(options.itemsLimit, 25),
-    highlightsLimit: safeLimit(options.highlightsLimit, 8),
-    bookmarksLimit: safeLimit(options.bookmarksLimit, 8),
-    contentLimit: safeLimit(options.contentLimit, 6),
+    itemsLimit: clampSearchLimit(options.itemsLimit, 25),
+    highlightsLimit: clampSearchLimit(options.highlightsLimit, 8),
+    bookmarksLimit: clampSearchLimit(options.bookmarksLimit, 8),
+    contentLimit: clampSearchLimit(options.contentLimit, 6),
   });
 }
 

@@ -164,42 +164,58 @@ export function PomodoroSettingsSection() {
       </div>
 
       <div className="mt-4 divide-y divide-border/60 border-t border-border/60">
-        <label className="flex cursor-pointer items-center justify-between gap-3 py-3">
+        <div className="flex items-center justify-between gap-3 py-3">
           <div>
-            <span className="block text-xs font-medium text-foreground">
+            <label
+              htmlFor="settings-pomo-autostart"
+              className="block cursor-pointer text-xs font-medium text-foreground"
+            >
               Iniciar siguiente fase automáticamente
-            </span>
-            <span className="text-[11px] text-muted-foreground">
+            </label>
+            <p
+              id="settings-pomo-autostart-desc"
+              className="text-[11px] text-muted-foreground"
+            >
               Al terminar un bloque de enfoque o descanso, comienza el siguiente
               sin esperar clic.
-            </span>
+            </p>
           </div>
           <input
+            id="settings-pomo-autostart"
             type="checkbox"
+            aria-describedby="settings-pomo-autostart-desc"
             checked={autoStartNext}
             onChange={(e) =>
               updateSettings({ autoStartNext: e.target.checked })
             }
-            className="size-4 accent-emerald-600"
+            className="size-4 cursor-pointer accent-emerald-600"
           />
-        </label>
+        </div>
 
-        <label className="flex cursor-pointer items-center justify-between gap-3 py-3 last:pb-0">
+        <div className="flex items-center justify-between gap-3 py-3 last:pb-0">
           <div>
-            <span className="block text-xs font-medium text-foreground">
+            <label
+              htmlFor="settings-pomo-sound"
+              className="block cursor-pointer text-xs font-medium text-foreground"
+            >
               Sonido suave al terminar
-            </span>
-            <span className="text-[11px] text-muted-foreground">
+            </label>
+            <p
+              id="settings-pomo-sound-desc"
+              className="text-[11px] text-muted-foreground"
+            >
               Reproduce un aviso sintetizado offline al completar una fase.
-            </span>
+            </p>
           </div>
           <input
+            id="settings-pomo-sound"
             type="checkbox"
+            aria-describedby="settings-pomo-sound-desc"
             checked={soundEnabled}
             onChange={(e) => updateSettings({ soundEnabled: e.target.checked })}
-            className="size-4 accent-emerald-600"
+            className="size-4 cursor-pointer accent-emerald-600"
           />
-        </label>
+        </div>
       </div>
     </section>
   );

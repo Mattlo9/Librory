@@ -97,16 +97,17 @@ function flushStorage(storage: Storage): void {
   }
 }
 
+function flushAllRegistered(): void {
+  for (const flush of registeredFlushers) {
+    flush();
+  }
+}
+
 function bindLifecycleFlush(): void {
   if (lifecycleFlushBound || typeof window === 'undefined') return;
   if (typeof window.addEventListener !== 'function') return;
   lifecycleFlushBound = true;
-  const flushAll = () => {
-    for (const flush of registeredFlushers) {
-      flush();
-    }
-  };
-  window.addEventListener('pagehide', flushAll);
+  window.addEventListener('pagehide', flushAllRegistered);
 }
 
 /**

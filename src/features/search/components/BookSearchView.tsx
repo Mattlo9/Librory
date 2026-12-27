@@ -48,6 +48,7 @@ import {
   type BookContentSearchHit,
   type FileFormat,
   type ItemType,
+  type LibraryItem,
 } from '@/types/domain';
 
 interface BookSearchViewProps {
@@ -271,6 +272,7 @@ const BookGroupCard = memo(function BookGroupCard({
 const BOOK_SEARCH_ROW_GAP_PX = 16;
 const BOOK_SEARCH_FLAT_GAP_PX = 10;
 const EMPTY_BOOK_HITS: BookContentSearchHit[] = [];
+const EMPTY_BOOK_OPTIONS: LibraryItem[] = [];
 
 function VirtualizedBookSearchResults({
   viewMode,
@@ -434,7 +436,7 @@ export function BookSearchView({
   const totalInBatch = useIndexingStore((s) => s.totalInBatch);
 
   const summary = summaryQuery.data ?? null;
-  const bookOptions = bookOptionsQuery.data ?? [];
+  const bookOptions = bookOptionsQuery.data ?? EMPTY_BOOK_OPTIONS;
   const scopedBook = useMemo(
     () =>
       scopedItemId

@@ -75,7 +75,6 @@ export const TypeFilterBar = memo(function TypeFilterBar({
     );
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-measure animated tab indicator whenever filter counts change widths.
   useLayoutEffect(() => {
     activeTypeRef.current = activeType;
     measureIndicator();
@@ -112,6 +111,7 @@ export const TypeFilterBar = memo(function TypeFilterBar({
                   buttonRefs.current[option.key] = el;
                 }}
                 type="button"
+                aria-label={`${option.label} (${count})`}
                 aria-pressed={isActive}
                 onClick={() => onSelectType(option.key)}
                 className={cn(

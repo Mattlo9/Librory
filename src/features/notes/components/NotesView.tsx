@@ -62,6 +62,7 @@ import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import type {
   NoteMetaWithItem,
   NoteWithItem,
+  PomodoroBookOption,
   UpdateNoteInput,
 } from '@/types/domain';
 
@@ -73,6 +74,7 @@ interface NotesViewProps {
 const FOLDER_COLLATOR = new Intl.Collator('es');
 const CHECKLIST_LINE_RE = /^(\s*[-*]\s+\[)[ xX](\])/;
 const EMPTY_NOTES_META: NoteMetaWithItem[] = [];
+const EMPTY_BOOK_OPTIONS: PomodoroBookOption[] = [];
 
 /**
  * Obsidian-style Markdown notes workspace backed by lightweight SQLite metadata projections,
@@ -118,12 +120,12 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const draftRef = useRef<NoteDraft | null>(null);
   const selectedNoteIdRef = useRef<string | null>(selectedNoteId);
   const selectedNoteRef = useRef<NoteWithItem | null>(selectedNote);
-  const bookOptionsRef = useRef(bookOptionsQuery.data ?? []);
+  const bookOptionsRef = useRef(bookOptionsQuery.data ?? EMPTY_BOOK_OPTIONS);
   const updateMutateAsyncRef = useRef(updateNoteMutation.mutateAsync);
   const createMutateAsyncRef = useRef(createNoteMutation.mutateAsync);
 
   const allNotes = notesMetaQuery.data ?? EMPTY_NOTES_META;
-  const bookOptions = bookOptionsQuery.data ?? [];
+  const bookOptions = bookOptionsQuery.data ?? EMPTY_BOOK_OPTIONS;
 
   useEffect(() => {
     draftRef.current = draft;

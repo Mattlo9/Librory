@@ -120,40 +120,43 @@ function isBlockedEmbeddedIpv4(hiWord: number, loWord: number): boolean {
   );
 }
 
+function parseIpv6SegmentList(
+  raw: string,
+  allowIpv4Tail: boolean,
+): number[] | null {
+  if (!raw) return [];
+  const tokens = raw.split(':');
+  const out: number[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i] ?? '';
+    if (allowIpv4Tail && i === tokens.length - 1 && tok.includes('.')) {
+      const words = parseIpv4TailToWords(tok);
+      if (!words) return null;
+      out.push(words[0], words[1]);
+    } else {
+      if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null;
+      out.push(Number.parseInt(tok, 16));
+    }
+  }
+  return out;
+}
+
 function parseIpv6Hextets(hostWithoutBrackets: string): number[] | null {
   if (!hostWithoutBrackets.includes(':')) return null;
   const doubleColonParts = hostWithoutBrackets.split('::');
   if (doubleColonParts.length > 2) return null;
 
-  const parseSegmentList = (raw: string, allowIpv4Tail: boolean): number[] | null => {
-    if (!raw) return [];
-    const tokens = raw.split(':');
-    const out: number[] = [];
-    for (let i = 0; i < tokens.length; i += 1) {
-      const tok = tokens[i] ?? '';
-      if (allowIpv4Tail && i === tokens.length - 1 && tok.includes('.')) {
-        const words = parseIpv4TailToWords(tok);
-        if (!words) return null;
-        out.push(words[0], words[1]);
-      } else {
-        if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null;
-        out.push(Number.parseInt(tok, 16));
-      }
-    }
-    return out;
-  };
-
   if (doubleColonParts.length === 1) {
-    const words = parseSegmentList(doubleColonParts[0] ?? '', true);
+    const words = parseIpv6SegmentList(doubleColonParts[0] ?? '', true);
     return words && words.length === 8 ? words : null;
   }
 
-  const left = parseSegmentList(doubleColonParts[0] ?? '', false);
-  const right = parseSegmentList(doubleColonParts[1] ?? '', true);
+  const left = parseIpv6SegmentList(doubleColonParts[0] ?? '', false);
+  const right = parseIpv6SegmentList(doubleColonParts[1] ?? '', true);
   if (!left || !right) return null;
   const missing = 8 - (left.length + right.length);
   if (missing < 1) return null;
-  return [...left, ...new Array<number>(missing).fill(0), ...right];
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right];
 }
 
 function isLoopbackOrUnspecifiedHost(hostname: string): boolean {

@@ -420,6 +420,21 @@ function scrollRangeIntoContainer(
   });
 }
 
+function handleProseAuxClick(event: ReactMouseEvent<HTMLElement>) {
+  if (event.button !== 1) return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const anchor = target.closest('a');
+  if (!anchor) return;
+  event.preventDefault();
+  if (anchor.dataset.epubExternal === 'true') {
+    const href = anchor.getAttribute('href');
+    if (href && isSafeHttpUrl(href)) {
+      useNavigationStore.getState().requestOpenExternalUrl(href);
+    }
+  }
+}
+
 export function EpubReaderView({
   itemId,
   initialPage,
@@ -1306,21 +1321,6 @@ export function EpubReaderView({
     }
   }
 
-  function handleProseAuxClick(event: ReactMouseEvent<HTMLElement>) {
-    if (event.button !== 1) return;
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    const anchor = target.closest('a');
-    if (!anchor) return;
-    event.preventDefault();
-    if (anchor.dataset.epubExternal === 'true') {
-      const href = anchor.getAttribute('href');
-      if (href && isSafeHttpUrl(href)) {
-        useNavigationStore.getState().requestOpenExternalUrl(href);
-      }
-    }
-  }
-
   function handleReaderScroll() {
     if (!syncReadingProgress || !manifest) return;
     if (scrollRafRef.current !== null) return;
@@ -1416,6 +1416,49 @@ export function EpubReaderView({
     },
     [item, onSendSelectionToSplitNote, showToastMessage],
   );
+
+  const tocContent = useMemo(() => {
+    if (leftDrawerTab !== 'toc' || !manifest) return null;
+    return (
+      <ul className="space-y-0.5 p-2">
+        {manifest.toc.map((entry) => {
+          const isActive =
+            entry.chapterIndex === chapterIndex &&
+            (manifest.chapterCount > 1
+              ? entry.anchorId === null ||
+                !chaptersWithRootEntry.has(entry.chapterIndex)
+              : entry.anchorId === null);
+          return (
+            <li key={entry.id}>
+              <button
+                type="button"
+                onClick={() =>
+                  navigateToChapter(entry.chapterIndex, entry.anchorId)
+                }
+                style={{
+                  paddingLeft: `${10 + Math.min(3, entry.depth) * 14}px`,
+                }}
+                className={cn(
+                  'w-full truncate rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  isActive
+                    ? 'bg-sidebar-accent font-medium text-accent-brand'
+                    : 'text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
+                )}
+              >
+                {entry.label}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }, [
+    chapterIndex,
+    chaptersWithRootEntry,
+    leftDrawerTab,
+    manifest,
+    navigateToChapter,
+  ]);
 
   if (detailQuery.isLoading) {
     return (
@@ -1617,49 +1660,6 @@ export function EpubReaderView({
     </div>
   );
 
-  const tocContent = useMemo(() => {
-    if (leftDrawerTab !== 'toc' || !manifest) return null;
-    return (
-      <ul className="space-y-0.5 p-2">
-        {manifest.toc.map((entry) => {
-          const isActive =
-            entry.chapterIndex === chapterIndex &&
-            (manifest.chapterCount > 1
-              ? entry.anchorId === null ||
-                !chaptersWithRootEntry.has(entry.chapterIndex)
-              : entry.anchorId === null);
-          return (
-            <li key={entry.id}>
-              <button
-                type="button"
-                onClick={() =>
-                  navigateToChapter(entry.chapterIndex, entry.anchorId)
-                }
-                style={{
-                  paddingLeft: `${10 + Math.min(3, entry.depth) * 14}px`,
-                }}
-                className={cn(
-                  'w-full truncate rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  isActive
-                    ? 'bg-sidebar-accent font-medium text-accent-brand'
-                    : 'text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
-                )}
-              >
-                {entry.label}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    );
-  }, [
-    chapterIndex,
-    chaptersWithRootEntry,
-    leftDrawerTab,
-    manifest,
-    navigateToChapter,
-  ]);
-
   const leftDrawer =
     leftDrawerTab && manifest ? (
       <ReaderNavigationDrawer
@@ -1829,6 +1829,7 @@ export function EpubReaderView({
                 </span>
               </div>
 
+              {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- Event delegation for sanitized EPUB prose links; native anchors handle keyboard activation. */}
               <article
                 ref={proseRef}
                 onMouseUp={handleProseMouseUp}
@@ -1840,7 +1841,6 @@ export function EpubReaderView({
                 )}
                 style={{ fontSize: `${prefs.fontSize}px` }}
                 // HTML reconstruido con lista blanca estricta en epubSanitizer.ts.
-                // biome-ignore lint/security/noDangerouslySetInnerHtml: Output is produced by allowlist DOM sanitizer sanitizeChapterMarkupToHtml.
                 dangerouslySetInnerHTML={{ __html: chapterContent.html }}
               />
 

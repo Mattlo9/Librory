@@ -9,6 +9,7 @@ import { outlinePlugin, useOutline, useOutlineState } from '@embedpdf/react/outl
 import { RenderLayer, renderPlugin } from '@embedpdf/react/render';
 import {
   DocumentGate,
+  type DocumentGateProps,
   type PageContextValue,
   Viewer,
   usePageList,
@@ -1324,6 +1325,19 @@ function PdfViewerController({
     search.clear();
   }, [search]);
 
+  const { mutateAsync: openBookExternallyAsync } = openBookExternally;
+  const renderDocumentError = useCallback(
+    (failed: Parameters<NonNullable<DocumentGateProps['error']>>[0]) => (
+      <PdfDocumentErrorState
+        message={failed.error.message}
+        embedded={embedded}
+        onClose={handleClose}
+        onOpenExternal={() => void openBookExternallyAsync(item)}
+      />
+    ),
+    [embedded, handleClose, item, openBookExternallyAsync],
+  );
+
   return (
     <ReaderShell
       item={item}
@@ -1402,35 +1416,7 @@ function PdfViewerController({
               </p>
             </div>
           }
-          error={(failed) => (
-            <div className="flex h-full w-full items-center justify-center p-6">
-              <EmptyState
-                icon={<BookOpen className="size-5" />}
-                title="No se pudo abrir el archivo PDF"
-                description={
-                  failed.error.message || 'El documento PDF parece dañado o protegido.'
-                }
-                actions={
-                  <>
-                    {!embedded ? (
-                      <Button type="button" size="sm" onClick={handleClose}>
-                        Volver
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void openBookExternally.mutateAsync(item)}
-                    >
-                      <ExternalLink className="size-4" />
-                      Abrir externo
-                    </Button>
-                  </>
-                }
-              />
-            </div>
-          )}
+          error={renderDocumentError}
         >
           {isFocused ? <SelectionClipboard /> : null}
           <Stage
@@ -1442,6 +1428,46 @@ function PdfViewerController({
         </DocumentGate>
       </div>
     </ReaderShell>
+  );
+}
+
+function PdfDocumentErrorState({
+  message,
+  embedded,
+  onClose,
+  onOpenExternal,
+}: {
+  message?: string;
+  embedded: boolean;
+  onClose: () => void;
+  onOpenExternal: () => void;
+}) {
+  return (
+    <div className="flex h-full w-full items-center justify-center p-6">
+      <EmptyState
+        icon={<BookOpen className="size-5" />}
+        title="No se pudo abrir el archivo PDF"
+        description={message || 'El documento PDF parece dañado o protegido.'}
+        actions={
+          <>
+            {!embedded ? (
+              <Button type="button" size="sm" onClick={onClose}>
+                Volver
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenExternal}
+            >
+              <ExternalLink className="size-4" />
+              Abrir externo
+            </Button>
+          </>
+        }
+      />
+    </div>
   );
 }
 

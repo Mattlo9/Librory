@@ -158,7 +158,6 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
 
   const createStudySessionMutation = useCreateStudySession();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Exit inline duration editor if timer starts running or switches phase.
   useEffect(() => {
     if (status !== 'idle') {
       setIsEditingTime(false);

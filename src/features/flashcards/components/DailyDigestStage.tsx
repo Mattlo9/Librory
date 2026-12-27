@@ -48,6 +48,8 @@ interface DailyDigestStageProps {
   onOpenInReader: (itemId: string, page?: number) => void;
 }
 
+const EMPTY_HIGHLIGHTS: HighlightWithItem[] = [];
+
 export const DailyDigestStage = memo(function DailyDigestStage({
   localDate,
   selectedItemIdFilter,
@@ -69,7 +71,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
   } | null>(null);
   const [quickAddError, setQuickAddError] = useState<string | null>(null);
 
-  const allHighlights = highlightsQuery.data ?? [];
+  const allHighlights = highlightsQuery.data ?? EMPTY_HIGHLIGHTS;
   const scopedHighlights = useMemo(() => {
     if (!selectedItemIdFilter) return allHighlights;
     return allHighlights.filter((h) => h.item_id === selectedItemIdFilter);

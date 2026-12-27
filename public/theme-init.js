@@ -1,17 +1,19 @@
+function readStoredThemePreference(storageKey) {
+  const raw = window.localStorage.getItem(storageKey);
+  if (!raw) return undefined;
+  const parsed = JSON.parse(raw);
+  const candidate = parsed && parsed.state ? parsed.state.theme : undefined;
+  return candidate === 'light' || candidate === 'dark' || candidate === 'system'
+    ? candidate
+    : undefined;
+}
+
 (() => {
   let isDark = true;
   try {
-    const readTheme = (storageKey) => {
-      const raw = window.localStorage.getItem(storageKey);
-      if (!raw) return undefined;
-      const parsed = JSON.parse(raw);
-      const candidate = parsed && parsed.state ? parsed.state.theme : undefined;
-      return candidate === 'light' || candidate === 'dark' || candidate === 'system'
-        ? candidate
-        : undefined;
-    };
-
-    const theme = readTheme('librory-prefs-v1') ?? readTheme('librory-ui-v1');
+    const theme =
+      readStoredThemePreference('librory-prefs-v1') ??
+      readStoredThemePreference('librory-ui-v1');
     if (theme === 'light') {
       isDark = false;
     } else if (theme === 'dark') {

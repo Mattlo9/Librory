@@ -36,6 +36,7 @@ interface ReviewViewProps {
 type ReviewTab = 'session' | 'digest' | 'deck';
 
 const TITLE_COLLATOR = new Intl.Collator('es', { sensitivity: 'base' });
+const EMPTY_FLASHCARDS: FlashcardWithItem[] = [];
 
 export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
   const localDate = formatLocalDateKey(new Date());
@@ -81,8 +82,8 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
   const dueCardsQuery = useDueFlashcards(localDate, selectedItemId, true);
 
   const stats = statsQuery.data;
-  const allCards = allCardsQuery.data ?? [];
-  const dueCards = dueCardsQuery.data ?? [];
+  const allCards = allCardsQuery.data ?? EMPTY_FLASHCARDS;
+  const dueCards = dueCardsQuery.data ?? EMPTY_FLASHCARDS;
   const hasLoadedAllCards = allCardsQuery.data !== undefined;
 
   const bookOptions = useMemo(() => {

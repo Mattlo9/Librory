@@ -190,7 +190,6 @@ export const BookShelfGrid = memo(function BookShelfGrid({
     overscan: 2,
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-measure virtual rows when committed cover size or column count changes.
   useLayoutEffect(() => {
     virtualizer.measure();
   }, [columns, estimatedCardRowHeight, virtualizer]);

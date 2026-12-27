@@ -455,7 +455,9 @@ export function buildLatestJsonManifest({
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`Signature verification failed for "${asset.name}": ${message}`);
+        throw new Error(`Signature verification failed for "${asset.name}": ${message}`, {
+          cause: error,
+        });
       }
     }
 
@@ -519,7 +521,7 @@ async function githubRequest(url, token, options = {}) {
       Authorization: `Bearer ${token}`,
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'librory-release-manifest-builder',
-      ...(options.headers ?? {}),
+      ...options.headers,
     },
   });
 

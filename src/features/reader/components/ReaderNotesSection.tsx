@@ -59,6 +59,7 @@ interface ReaderNoteDraft {
 type EditorMode = 'edit' | 'preview';
 
 const CHECKLIST_LINE_RE = /^(\s*[-*]\s+\[)[ xX](\])/;
+const EMPTY_NOTES: NoteWithItem[] = [];
 
 function appendSnippet(existing: string, snippet: string): string {
   if (!existing.trim()) {
@@ -90,7 +91,7 @@ export function ReaderNotesSection({
   const updateNoteMutation = useUpdateNote();
   const deleteNoteMutation = useDeleteNote();
 
-  const bookNotes = notesQuery.data ?? [];
+  const bookNotes = notesQuery.data ?? EMPTY_NOTES;
 
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ReaderNoteDraft | null>(null);

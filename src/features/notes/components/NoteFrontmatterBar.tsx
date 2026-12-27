@@ -65,7 +65,9 @@ export const NoteFrontmatterBar = memo(function NoteFrontmatterBar({
           />
           <datalist id="librory-note-folders">
             {uniqueFolders.map((f) => (
-              <option key={f} value={f} />
+              <option key={f} value={f}>
+                {f}
+              </option>
             ))}
           </datalist>
         </div>

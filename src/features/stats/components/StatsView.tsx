@@ -523,6 +523,7 @@ export function StatsView({
                     <button
                       key={shelf.id}
                       type="button"
+                      aria-label={`${shelf.name}: ${shelf.finishedCount} de ${shelf.totalCount} (${pct}%)`}
                       onClick={() => onSelectShelf(shelf.id)}
                       className="block w-full space-y-1.5 rounded-lg p-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring"
                     >

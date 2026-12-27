@@ -18,7 +18,7 @@ import {
 import { useHighlightsList } from '@/features/highlights/hooks/useHighlights';
 import { HIGHLIGHT_BORDER_CLASS } from '@/lib/highlights';
 import { cn } from '@/lib/utils';
-import type { FlashcardType } from '@/types/domain';
+import type { FlashcardType, HighlightWithItem } from '@/types/domain';
 
 interface BulkImportHighlightsDialogProps {
   open: boolean;
@@ -28,6 +28,7 @@ interface BulkImportHighlightsDialogProps {
 }
 
 const TITLE_COLLATOR = new Intl.Collator('es', { sensitivity: 'base' });
+const EMPTY_HIGHLIGHTS: HighlightWithItem[] = [];
 
 export function BulkImportHighlightsDialog({
   open,
@@ -75,7 +76,7 @@ function BulkImportBody({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const allHighlights = highlightsQuery.data ?? [];
+  const allHighlights = highlightsQuery.data ?? EMPTY_HIGHLIGHTS;
 
   const itemOptions = useMemo(() => {
     const byId = new Map<string, string>();
@@ -255,6 +256,7 @@ function BulkImportBody({
               if (!hl) return null;
               const checked = selectedIds.has(hl.id);
               const alreadyInDeck = convertedIds.has(hl.id);
+              const checkboxId = `bulk-hl-${hl.id}`;
               return (
                 <div
                   key={hl.id}
@@ -268,20 +270,24 @@ function BulkImportBody({
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
                 >
-                  <label
+                  <div
                     className={cn(
-                      'flex cursor-pointer items-start gap-3 border-b border-l-2 border-b-border/60 px-3.5 py-2.5 transition-colors hover:bg-secondary/45',
+                      'flex items-start gap-3 border-b border-l-2 border-b-border/60 px-3.5 py-2.5 transition-colors hover:bg-secondary/45',
                       HIGHLIGHT_BORDER_CLASS[hl.color],
                       checked && 'bg-accent-brand/8',
                     )}
                   >
                     <input
+                      id={checkboxId}
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleId(hl.id)}
-                      className="mt-1 size-3.5 shrink-0 accent-accent-brand"
+                      className="mt-1 size-3.5 shrink-0 cursor-pointer accent-accent-brand"
                     />
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <label
+                      htmlFor={checkboxId}
+                      className="min-w-0 flex-1 cursor-pointer space-y-1"
+                    >
                       <p className="line-clamp-2 font-serif text-[13.5px] leading-snug text-foreground">
                         &ldquo;{hl.quote_text}&rdquo;
                       </p>
@@ -302,8 +308,8 @@ function BulkImportBody({
                           </Badge>
                         ) : null}
                       </div>
-                    </div>
-                  </label>
+                    </label>
+                  </div>
                 </div>
               );
             })}
