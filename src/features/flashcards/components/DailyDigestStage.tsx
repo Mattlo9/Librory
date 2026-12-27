@@ -364,8 +364,8 @@ export const DailyDigestStage = memo(function DailyDigestStage({
         </div>
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
           <div
-            className="h-full rounded-full bg-accent-brand transition-[width] duration-300"
-            style={{ width: `${progressPct}%` }}
+            className="h-full w-full origin-left rounded-full bg-accent-brand transition-transform duration-300"
+            style={{ transform: `scaleX(${progressPct / 100})` }}
           />
         </div>
       </div>

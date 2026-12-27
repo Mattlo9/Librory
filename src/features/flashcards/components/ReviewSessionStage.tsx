@@ -64,79 +64,114 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
     requeuedSet,
     cardShownAtRef,
     applyRatingOutcome,
+    refreshCardInQueue,
+    rollbackRatingOutcome,
     removeSuspendedCard,
     restartQueue,
   } = useReviewSession(scopeKey, dueCards, isLoading);
 
   const [revealed, setRevealed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const actionInFlightRef = useRef(false);
+  const [inFlightIds, setInFlightIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const inFlightCardIdsRef = useRef<Set<string>>(new Set());
+  const suspendInFlightRef = useRef(false);
 
   const currentCardId = currentCard?.id ?? null;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Reset transient card UI state when active card or scope changes.
   useEffect(() => {
     setRevealed(false);
-    setActionError(null);
     cardShownAtRef.current = Date.now();
   }, [currentCardId, scopeKey, cardShownAtRef]);
+
+  useEffect(() => {
+    setActionError(null);
+  }, [scopeKey]);
 
   const ratingPreviews = currentCard?.rating_preview_days ?? null;
 
   const handleRate = useCallback(
-    async (rating: ReviewRating) => {
+    (rating: ReviewRating) => {
       if (
         !currentCard ||
-        actionInFlightRef.current ||
-        reviewFlashcard.isPending ||
-        updateFlashcard.isPending
+        inFlightCardIdsRef.current.has(currentCard.id) ||
+        suspendInFlightRef.current
       ) {
         return;
       }
-      actionInFlightRef.current = true;
+
       const cardId = currentCard.id;
       const elapsedMs = Math.max(
         0,
         Math.min(3_600_000, Date.now() - cardShownAtRef.current),
       );
+      const rollbackSnapshot = {
+        card: currentCard,
+        rating,
+        wasRequeued: requeuedSet.has(cardId),
+        wasCompleted: session.completedIds.includes(cardId),
+      };
+
+      inFlightCardIdsRef.current.add(cardId);
+      setInFlightIds(new Set(inFlightCardIdsRef.current));
       setActionError(null);
 
-      try {
-        const result = await reviewFlashcard.mutateAsync({
+      // Advance queue & reset card face synchronously in 0 ms without waiting for IPC.
+      applyRatingOutcome(cardId, rating);
+      setRevealed(false);
+      cardShownAtRef.current = Date.now();
+
+      reviewFlashcard.mutate(
+        {
           id: cardId,
           rating,
           local_date: localDate,
           review_duration_ms: elapsedMs,
-        });
-        applyRatingOutcome(cardId, rating, result.card);
-        setRevealed(false);
-        cardShownAtRef.current = Date.now();
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : String(err));
-      } finally {
-        actionInFlightRef.current = false;
-      }
+        },
+        {
+          onSuccess: (result) => {
+            if (rating === 1) {
+              refreshCardInQueue(result.card);
+            }
+          },
+          onError: (err) => {
+            rollbackRatingOutcome(rollbackSnapshot);
+            setActionError(
+              err instanceof Error
+                ? `No se pudo guardar el repaso: ${err.message}`
+                : `No se pudo guardar el repaso: ${String(err)}`,
+            );
+          },
+          onSettled: () => {
+            inFlightCardIdsRef.current.delete(cardId);
+            setInFlightIds(new Set(inFlightCardIdsRef.current));
+          },
+        },
+      );
     },
     [
       applyRatingOutcome,
       cardShownAtRef,
       currentCard,
       localDate,
+      refreshCardInQueue,
+      requeuedSet,
       reviewFlashcard,
-      updateFlashcard.isPending,
+      rollbackRatingOutcome,
+      session.completedIds,
     ],
   );
 
   const handleSuspendCurrent = useCallback(async () => {
     if (
       !currentCard ||
-      actionInFlightRef.current ||
-      reviewFlashcard.isPending ||
-      updateFlashcard.isPending
+      inFlightCardIdsRef.current.has(currentCard.id) ||
+      suspendInFlightRef.current
     ) {
       return;
     }
-    actionInFlightRef.current = true;
+    suspendInFlightRef.current = true;
     const cardId = currentCard.id;
     setActionError(null);
     try {
@@ -148,14 +183,9 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      actionInFlightRef.current = false;
+      suspendInFlightRef.current = false;
     }
-  }, [
-    currentCard,
-    removeSuspendedCard,
-    reviewFlashcard.isPending,
-    updateFlashcard,
-  ]);
+  }, [currentCard, removeSuspendedCard, updateFlashcard]);
 
   const handleRestartQueue = useCallback(() => {
     restartQueue();
@@ -179,10 +209,13 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
     [onOpenInReader, onOpenItem],
   );
 
+  const isCurrentCardInFlight =
+    currentCard !== null && inFlightIds.has(currentCard.id);
+
   const latestRef = useRef({
     currentCard,
     revealed,
-    isPending: reviewFlashcard.isPending || updateFlashcard.isPending,
+    isPending: isCurrentCardInFlight || updateFlashcard.isPending,
     handleRate,
     onEditCard,
     openCurrentSource,
@@ -192,7 +225,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
     latestRef.current = {
       currentCard,
       revealed,
-      isPending: reviewFlashcard.isPending || updateFlashcard.isPending,
+      isPending: isCurrentCardInFlight || updateFlashcard.isPending,
       handleRate,
       onEditCard,
       openCurrentSource,
@@ -200,7 +233,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
   }, [
     currentCard,
     revealed,
-    reviewFlashcard.isPending,
+    isCurrentCardInFlight,
     updateFlashcard.isPending,
     handleRate,
     onEditCard,
@@ -212,7 +245,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
       const ctx = latestRef.current;
       if (
         event.repeat ||
-        actionInFlightRef.current ||
+        suspendInFlightRef.current ||
         !ctx.currentCard ||
         ctx.isPending ||
         event.defaultPrevented ||
@@ -458,8 +491,8 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
           className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
         >
           <div
-            className="h-full rounded-full bg-accent-brand transition-[width] duration-300"
-            style={{ width: `${progressPct}%` }}
+            className="h-full w-full origin-left rounded-full bg-accent-brand transition-transform duration-300"
+            style={{ transform: `scaleX(${progressPct / 100})` }}
           />
         </div>
       </div>
@@ -475,17 +508,27 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
       />
 
       {actionError ? (
-        <p role="alert" className="text-center text-xs text-destructive">
-          {actionError}
-        </p>
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2 text-xs text-destructive"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-destructive/15"
+          >
+            Cerrar
+          </button>
+        </div>
       ) : null}
 
       <ReviewRatingBar
         revealed={revealed}
         ratingPreviewDays={ratingPreviews}
-        isSubmitting={reviewFlashcard.isPending}
+        isSubmitting={isCurrentCardInFlight}
         onReveal={() => setRevealed(true)}
-        onRate={(rating) => void handleRate(rating)}
+        onRate={handleRate}
       />
     </div>
   );

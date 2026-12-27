@@ -16,7 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { memo, useMemo, useRef } from 'react';
+import { memo, type MouseEvent, useCallback, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -78,16 +78,7 @@ interface NoteSidebarRowProps {
   snippet: string;
   dateLabel: string;
   displayFolder: string;
-  linkedBookId: string | null;
   onSelect: (id: string) => void;
-  onTogglePin: (note: NoteMetaWithItem) => void;
-  onRename: (note: NoteMetaWithItem) => void;
-  onDuplicate: (note: NoteMetaWithItem) => void;
-  onExportSingle: (note: NoteMetaWithItem) => void;
-  onCopyMarkdown: (note: NoteMetaWithItem) => void;
-  onOpenReader: (itemId: string) => void;
-  onOpenItem: (itemId: string) => void;
-  onRequestDelete: (note: NoteMetaWithItem) => void;
 }
 
 const NoteSidebarRow = memo(function NoteSidebarRow({
@@ -97,139 +88,55 @@ const NoteSidebarRow = memo(function NoteSidebarRow({
   snippet,
   dateLabel,
   displayFolder,
-  linkedBookId,
   onSelect,
-  onTogglePin,
-  onRename,
-  onDuplicate,
-  onExportSingle,
-  onCopyMarkdown,
-  onOpenReader,
-  onOpenItem,
-  onRequestDelete,
 }: NoteSidebarRowProps) {
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <button
-          type="button"
-          onClick={() => onSelect(note.id)}
-          className={cn(
-            'w-full rounded-lg border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-            isSelected
-              ? 'border-accent-brand/40 bg-accent-brand/10'
-              : 'border-transparent hover:bg-secondary/60',
-          )}
-        >
-          <div className="flex items-start justify-between gap-2">
-            <p className="truncate text-xs font-semibold text-foreground">
-              {displayTitle}
-            </p>
-            <div className="flex shrink-0 items-center gap-1">
-              {note.is_pinned === 1 ? (
-                <Pin className="size-3 text-accent-brand" />
-              ) : null}
-              <span className="font-mono text-[10px] text-muted-foreground">
-                {dateLabel}
-              </span>
-            </div>
-          </div>
-
-          <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">
-            {snippet}
-          </p>
-
-          {displayFolder || note.item_title ? (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              {displayFolder ? (
-                <span className="inline-flex max-w-[120px] items-center gap-1 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                  <Folder className="size-2.5 shrink-0" />
-                  <span className="truncate">{displayFolder}</span>
-                </span>
-              ) : null}
-              {note.item_title ? (
-                <span className="inline-flex max-w-[130px] items-center gap-1 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                  <BookOpen className="size-2.5 shrink-0" />
-                  <span className="truncate">{note.item_title}</span>
-                </span>
-              ) : null}
-            </div>
+    <button
+      type="button"
+      data-note-id={note.id}
+      onClick={() => onSelect(note.id)}
+      className={cn(
+        'w-full rounded-lg border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+        isSelected
+          ? 'border-accent-brand/40 bg-accent-brand/10'
+          : 'border-transparent hover:bg-secondary/60',
+      )}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <p className="truncate text-xs font-semibold text-foreground">
+          {displayTitle}
+        </p>
+        <div className="flex shrink-0 items-center gap-1">
+          {note.is_pinned === 1 ? (
+            <Pin className="size-3 text-accent-brand" />
           ) : null}
-        </button>
-      </ContextMenuTrigger>
+          <span className="font-mono text-[10px] text-muted-foreground">
+            {dateLabel}
+          </span>
+        </div>
+      </div>
 
-      <ContextMenuContent
-        className="w-56"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ContextMenuItem
-          className="text-xs"
-          onSelect={() => onTogglePin(note)}
-        >
-          <Pin className="size-3.5" />
-          <span>{note.is_pinned === 1 ? 'Desfijar nota' : 'Fijar nota'}</span>
-        </ContextMenuItem>
-        <ContextMenuItem className="text-xs" onSelect={() => onRename(note)}>
-          <Pencil className="size-3.5" />
-          <span>Renombrar</span>
-        </ContextMenuItem>
-        <ContextMenuItem
-          className="text-xs"
-          onSelect={() => onDuplicate(note)}
-        >
-          <CopyPlus className="size-3.5" />
-          <span>Duplicar</span>
-        </ContextMenuItem>
+      <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">
+        {snippet}
+      </p>
 
-        <ContextMenuSeparator />
-
-        <ContextMenuItem
-          className="text-xs"
-          onSelect={() => onExportSingle(note)}
-        >
-          <FileDown className="size-3.5" />
-          <span>Exportar nota (.md)</span>
-        </ContextMenuItem>
-        <ContextMenuItem
-          className="text-xs"
-          onSelect={() => onCopyMarkdown(note)}
-        >
-          <Copy className="size-3.5" />
-          <span>Copiar Markdown (Obsidian)</span>
-        </ContextMenuItem>
-
-        {linkedBookId ? (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              className="text-xs"
-              onSelect={() => onOpenReader(linkedBookId)}
-            >
-              <BookOpen className="size-3.5" />
-              <span>Leer libro vinculado</span>
-            </ContextMenuItem>
-            <ContextMenuItem
-              className="text-xs"
-              onSelect={() => onOpenItem(linkedBookId)}
-            >
-              <Eye className="size-3.5" />
-              <span>Ver ficha del libro</span>
-            </ContextMenuItem>
-          </>
-        ) : null}
-
-        <ContextMenuSeparator />
-
-        <ContextMenuItem
-          variant="destructive"
-          className="text-xs"
-          onSelect={() => onRequestDelete(note)}
-        >
-          <Trash2 className="size-3.5" />
-          <span>Eliminar</span>
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+      {displayFolder || note.item_title ? (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {displayFolder ? (
+            <span className="inline-flex max-w-[120px] items-center gap-1 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              <Folder className="size-2.5 shrink-0" />
+              <span className="truncate">{displayFolder}</span>
+            </span>
+          ) : null}
+          {note.item_title ? (
+            <span className="inline-flex max-w-[130px] items-center gap-1 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              <BookOpen className="size-2.5 shrink-0" />
+              <span className="truncate">{note.item_title}</span>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </button>
   );
 });
 
@@ -297,14 +204,46 @@ export const NotesSidebar = memo(function NotesSidebar({
   onRequestDelete,
 }: NotesSidebarProps) {
   const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const [contextMenuNoteId, setContextMenuNoteId] = useState<string | null>(
+    null,
+  );
 
-  const dateLabelsById = useMemo(() => {
-    const map = new Map<string, string>();
+  const { dateLabelsById, snippetsById, notesById } = useMemo(() => {
+    const dates = new Map<string, string>();
+    const snippets = new Map<string, string>();
+    const byId = new Map<string, NoteMetaWithItem>();
     for (const n of notes) {
-      map.set(n.id, formatNoteShortDate(n.updated_at));
+      dates.set(n.id, formatNoteShortDate(n.updated_at));
+      snippets.set(n.id, buildNoteSnippet(n.snippet));
+      byId.set(n.id, n);
     }
-    return map;
+    return { dateLabelsById: dates, snippetsById: snippets, notesById: byId };
   }, [notes]);
+
+  const contextMenuNote = contextMenuNoteId
+    ? (notesById.get(contextMenuNoteId) ?? null)
+    : null;
+  const contextMenuLinkedBookId = contextMenuNote
+    ? contextMenuNote.id === selectedNoteId && draftOverride !== null
+      ? draftOverride.itemId
+      : contextMenuNote.item_id
+    : null;
+
+  const handleListContextMenuCapture = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      const target = event.target;
+      const row =
+        target instanceof Element ? target.closest('[data-note-id]') : null;
+      const noteId = row?.getAttribute('data-note-id') ?? null;
+      if (!noteId || !notesById.has(noteId)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      setContextMenuNoteId(noteId);
+    },
+    [notesById],
+  );
 
   const virtualizer = useVirtualizer({
     count: notes.length,
@@ -481,84 +420,158 @@ export const NotesSidebar = memo(function NotesSidebar({
         </select>
       </div>
 
-      {/* Virtualized notes metadata list */}
-      <div
-        ref={listScrollRef}
-        className="scrollbar-subtle flex-1 overflow-y-auto p-2"
-      >
-        {notes.length === 0 ? (
-          <div className="px-3 py-10 text-center text-xs text-muted-foreground">
-            {totalCount === 0
-              ? 'Crea tu primera nota en Markdown.'
-              : 'No hay notas que coincidan con el filtro.'}
-          </div>
-        ) : (
+      {/* Virtualized notes metadata list with a single shared ContextMenu */}
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
           <div
-            style={{
-              height: `${virtualizer.getTotalSize()}px`,
-              width: '100%',
-              position: 'relative',
-            }}
+            ref={listScrollRef}
+            onContextMenuCapture={handleListContextMenuCapture}
+            className="scrollbar-subtle flex-1 overflow-y-auto p-2"
           >
-            {virtualItems.map((virtualRow) => {
-              const note = notes[virtualRow.index];
-              if (!note) return null;
+            {notes.length === 0 ? (
+              <div className="px-3 py-10 text-center text-xs text-muted-foreground">
+                {totalCount === 0
+                  ? 'Crea tu primera nota en Markdown.'
+                  : 'No hay notas que coincidan con el filtro.'}
+              </div>
+            ) : (
+              <div
+                style={{
+                  height: `${virtualizer.getTotalSize()}px`,
+                  width: '100%',
+                  position: 'relative',
+                }}
+              >
+                {virtualItems.map((virtualRow) => {
+                  const note = notes[virtualRow.index];
+                  if (!note) return null;
 
-              const isSelected = note.id === selectedNoteId;
-              const useDraft = isSelected && draftOverride !== null;
-              const displayTitle = useDraft
-                ? draftOverride.title || 'Nota sin título'
-                : note.title;
-              const snippet = useDraft
-                ? draftOverride.snippet
-                : buildNoteSnippet(note.snippet);
-              const dateLabel = dateLabelsById.get(note.id) ?? '';
-              const displayFolder = useDraft
-                ? draftOverride.folder
-                : note.folder;
-              const linkedBookId = useDraft
-                ? draftOverride.itemId
-                : note.item_id;
+                  const isSelected = note.id === selectedNoteId;
+                  const useDraft = isSelected && draftOverride !== null;
+                  const displayTitle = useDraft
+                    ? draftOverride.title || 'Nota sin título'
+                    : note.title;
+                  const snippet = useDraft
+                    ? draftOverride.snippet
+                    : (snippetsById.get(note.id) ?? 'Nota vacía');
+                  const dateLabel = dateLabelsById.get(note.id) ?? '';
+                  const displayFolder = useDraft
+                    ? draftOverride.folder
+                    : note.folder;
 
-              return (
-                <div
-                  key={note.id}
-                  data-index={virtualRow.index}
-                  ref={virtualizer.measureElement}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: '100%',
-                    transform: `translateY(${virtualRow.start}px)`,
-                    paddingBottom:
-                      virtualRow.index < notes.length - 1 ? '4px' : undefined,
-                  }}
-                >
-                  <NoteSidebarRow
-                    note={note}
-                    isSelected={isSelected}
-                    displayTitle={displayTitle}
-                    snippet={snippet}
-                    dateLabel={dateLabel}
-                    displayFolder={displayFolder}
-                    linkedBookId={linkedBookId}
-                    onSelect={onSelectNote}
-                    onTogglePin={onTogglePin}
-                    onRename={onRename}
-                    onDuplicate={onDuplicate}
-                    onExportSingle={onExportSingle}
-                    onCopyMarkdown={onCopyMarkdown}
-                    onOpenReader={onOpenReader}
-                    onOpenItem={onOpenItem}
-                    onRequestDelete={onRequestDelete}
-                  />
-                </div>
-              );
-            })}
+                  return (
+                    <div
+                      key={note.id}
+                      data-index={virtualRow.index}
+                      ref={virtualizer.measureElement}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        transform: `translateY(${virtualRow.start}px)`,
+                        paddingBottom:
+                          virtualRow.index < notes.length - 1 ? '4px' : undefined,
+                      }}
+                    >
+                      <NoteSidebarRow
+                        note={note}
+                        isSelected={isSelected}
+                        displayTitle={displayTitle}
+                        snippet={snippet}
+                        dateLabel={dateLabel}
+                        displayFolder={displayFolder}
+                        onSelect={onSelectNote}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </ContextMenuTrigger>
+
+        {contextMenuNote ? (
+          <ContextMenuContent
+            className="w-56"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ContextMenuItem
+              className="text-xs"
+              onSelect={() => onTogglePin(contextMenuNote)}
+            >
+              <Pin className="size-3.5" />
+              <span>
+                {contextMenuNote.is_pinned === 1
+                  ? 'Desfijar nota'
+                  : 'Fijar nota'}
+              </span>
+            </ContextMenuItem>
+            <ContextMenuItem
+              className="text-xs"
+              onSelect={() => onRename(contextMenuNote)}
+            >
+              <Pencil className="size-3.5" />
+              <span>Renombrar</span>
+            </ContextMenuItem>
+            <ContextMenuItem
+              className="text-xs"
+              onSelect={() => onDuplicate(contextMenuNote)}
+            >
+              <CopyPlus className="size-3.5" />
+              <span>Duplicar</span>
+            </ContextMenuItem>
+
+            <ContextMenuSeparator />
+
+            <ContextMenuItem
+              className="text-xs"
+              onSelect={() => onExportSingle(contextMenuNote)}
+            >
+              <FileDown className="size-3.5" />
+              <span>Exportar nota (.md)</span>
+            </ContextMenuItem>
+            <ContextMenuItem
+              className="text-xs"
+              onSelect={() => onCopyMarkdown(contextMenuNote)}
+            >
+              <Copy className="size-3.5" />
+              <span>Copiar Markdown (Obsidian)</span>
+            </ContextMenuItem>
+
+            {contextMenuLinkedBookId ? (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  className="text-xs"
+                  onSelect={() => onOpenReader(contextMenuLinkedBookId)}
+                >
+                  <BookOpen className="size-3.5" />
+                  <span>Leer libro vinculado</span>
+                </ContextMenuItem>
+                <ContextMenuItem
+                  className="text-xs"
+                  onSelect={() => onOpenItem(contextMenuLinkedBookId)}
+                >
+                  <Eye className="size-3.5" />
+                  <span>Ver ficha del libro</span>
+                </ContextMenuItem>
+              </>
+            ) : null}
+
+            <ContextMenuSeparator />
+
+            <ContextMenuItem
+              variant="destructive"
+              className="text-xs"
+              onSelect={() => onRequestDelete(contextMenuNote)}
+            >
+              <Trash2 className="size-3.5" />
+              <span>Eliminar</span>
+            </ContextMenuItem>
+          </ContextMenuContent>
+        ) : null}
+      </ContextMenu>
     </aside>
   );
 });

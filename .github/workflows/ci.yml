@@ -100,11 +100,14 @@ jobs:
       - name: Verify IPC contract
         run: node scripts/verify-ipc-contract.mjs
 
-      - name: Frontend production build
-        run: bun run build:vite
-
-      - name: Verify production dist bundle
-        run: node scripts/smoke-dist.mjs dist generic
+      - name: Verify production dist bundles (windows & unix)
+        shell: bash
+        run: |
+          TAURI_ENV_PLATFORM=windows bun x vite build --outDir dist-w
+          node scripts/smoke-dist.mjs dist-w windows
+          TAURI_ENV_PLATFORM=darwin bun x vite build --outDir dist-u
+          node scripts/smoke-dist.mjs dist-u unix
+          rm -rf dist-w dist-u
 
   rust:
     needs: changes

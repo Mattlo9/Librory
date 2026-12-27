@@ -60,7 +60,7 @@ export const UpdateNoticeBanner = memo(function UpdateNoticeBanner({
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-auto w-84 max-w-[calc(100vw-2.5rem)] rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2"
+      className="pointer-events-auto w-84 max-w-[calc(100vw-2.5rem)] rounded-xl border border-border bg-popover/98 p-3.5 text-popover-foreground shadow-lg animate-in fade-in-0 slide-in-from-bottom-2"
     >
       <div className="flex items-start gap-2.5">
         <div
@@ -114,12 +114,16 @@ export const UpdateNoticeBanner = memo(function UpdateNoticeBanner({
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                 <div
                   className={cn(
-                    'h-full rounded-full bg-accent-brand transition-[width] duration-200',
-                    downloadProgress === null && 'w-1/2 animate-pulse',
+                    'h-full rounded-full bg-accent-brand',
+                    downloadProgress === null
+                      ? 'w-1/2 animate-pulse'
+                      : 'w-full origin-left transition-transform duration-200',
                   )}
                   style={
                     downloadProgress !== null
-                      ? { width: `${downloadProgress}%` }
+                      ? {
+                          transform: `scaleX(${Math.max(0, Math.min(100, downloadProgress)) / 100})`,
+                        }
                       : undefined
                   }
                 />

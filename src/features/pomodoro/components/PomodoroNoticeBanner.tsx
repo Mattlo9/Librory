@@ -55,7 +55,7 @@ export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
     <div
       role={isErrorNotice ? 'alert' : 'status'}
       aria-live={isErrorNotice ? 'assertive' : 'polite'}
-      className="pointer-events-auto w-80 max-w-[calc(100vw-2.5rem)] rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2"
+      className="pointer-events-auto w-80 max-w-[calc(100vw-2.5rem)] rounded-xl border border-border bg-popover/98 p-3.5 text-popover-foreground shadow-lg animate-in fade-in-0 slide-in-from-bottom-2"
     >
       <div className="flex items-start gap-2.5">
         <div

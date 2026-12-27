@@ -18,7 +18,16 @@ import {
   Quote,
   Trash2,
 } from 'lucide-react';
-import { memo, type RefObject, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import {
+  memo,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -55,6 +64,7 @@ export interface NoteDraft {
 
 interface NoteEditorPaneProps {
   noteId: string;
+  backlinkTitle?: string;
   isPinned: boolean;
   draft: NoteDraft;
   deferredPreviewContent: string;
@@ -92,6 +102,7 @@ interface NoteEditorPaneProps {
 
 export const NoteEditorPane = memo(function NoteEditorPane({
   noteId,
+  backlinkTitle,
   isPinned,
   draft,
   deferredPreviewContent,
@@ -181,68 +192,235 @@ export const NoteEditorPane = memo(function NoteEditorPane({
     setActiveSuggestionIndex(0);
   }, [noteId]);
 
-  const updateCaretPosition = useCallback((el: HTMLTextAreaElement, offset: number) => {
-    if (typeof document === 'undefined' || !el.clientWidth || !el.clientHeight) {
-      setMenuPosition({ top: 40, left: 24 });
-      return;
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const markerRef = useRef<HTMLSpanElement | null>(null);
+  const mirrorStylesDirtyRef = useRef(true);
+  const mirrorTextareaElRef = useRef<HTMLTextAreaElement | null>(null);
+  const mirrorLineHeightRef = useRef(21);
+  const lastCaretMeasureRef = useRef<{
+    el: HTMLTextAreaElement;
+    offset: number;
+    prefixLen: number;
+    prefixHash: number;
+    scrollTop: number;
+    scrollLeft: number;
+    clientWidth: number;
+    clientHeight: number;
+  } | null>(null);
+  const caretRafRef = useRef<number | null>(null);
+  const pendingCaretRef = useRef<{
+    el: HTMLTextAreaElement;
+    offset: number;
+  } | null>(null);
+
+  const measureCaretNow = useCallback(
+    (el: HTMLTextAreaElement, offset: number) => {
+      if (typeof document === 'undefined' || !el.clientWidth || !el.clientHeight) {
+        setMenuPosition((prev) =>
+          prev.top === 40 && prev.left === 24 && !prev.openUpward
+            ? prev
+            : { top: 40, left: 24 },
+        );
+        return;
+      }
+
+      const scrollTop = el.scrollTop;
+      const scrollLeft = el.scrollLeft;
+      const clientWidth = el.clientWidth;
+      const clientHeight = el.clientHeight;
+      const prefix = el.value.slice(0, offset);
+      let prefixHash = 2166136261;
+      for (let i = 0; i < prefix.length; i += 1) {
+        prefixHash ^= prefix.charCodeAt(i);
+        prefixHash = Math.imul(prefixHash, 16777619);
+      }
+
+      const prevMeasure = lastCaretMeasureRef.current;
+      if (
+        !mirrorStylesDirtyRef.current &&
+        prevMeasure &&
+        prevMeasure.el === el &&
+        prevMeasure.offset === offset &&
+        prevMeasure.prefixLen === prefix.length &&
+        prevMeasure.prefixHash === prefixHash &&
+        prevMeasure.scrollTop === scrollTop &&
+        prevMeasure.scrollLeft === scrollLeft &&
+        prevMeasure.clientWidth === clientWidth &&
+        prevMeasure.clientHeight === clientHeight
+      ) {
+        return;
+      }
+
+      let mirror = mirrorRef.current;
+      let marker = markerRef.current;
+      if (!mirror || !marker) {
+        mirror = document.createElement('div');
+        mirror.setAttribute('aria-hidden', 'true');
+        mirror.style.position = 'fixed';
+        mirror.style.top = '-9999px';
+        mirror.style.left = '-9999px';
+        mirror.style.visibility = 'hidden';
+        mirror.style.pointerEvents = 'none';
+        mirror.style.whiteSpace = 'pre-wrap';
+        mirror.style.overflowWrap = 'break-word';
+        marker = document.createElement('span');
+        marker.textContent = '\u200b';
+        mirror.appendChild(document.createTextNode(''));
+        mirror.appendChild(marker);
+        document.body.appendChild(mirror);
+        mirrorRef.current = mirror;
+        markerRef.current = marker;
+        mirrorStylesDirtyRef.current = true;
+      }
+
+      if (mirrorStylesDirtyRef.current || mirrorTextareaElRef.current !== el) {
+        const computed = window.getComputedStyle(el);
+        const styleProps = [
+          'boxSizing',
+          'width',
+          'paddingTop',
+          'paddingRight',
+          'paddingBottom',
+          'paddingLeft',
+          'borderTopWidth',
+          'borderRightWidth',
+          'borderBottomWidth',
+          'borderLeftWidth',
+          'fontStyle',
+          'fontVariant',
+          'fontWeight',
+          'fontStretch',
+          'fontSize',
+          'lineHeight',
+          'fontFamily',
+          'letterSpacing',
+          'wordSpacing',
+          'tabSize',
+        ] as const;
+        for (const prop of styleProps) {
+          mirror.style[prop] = computed[prop];
+        }
+        mirrorLineHeightRef.current = Number.parseFloat(computed.lineHeight) || 21;
+        mirrorTextareaElRef.current = el;
+        mirrorStylesDirtyRef.current = false;
+      }
+
+      const textNode = mirror.firstChild;
+      if (textNode && textNode.nodeType === 3) {
+        textNode.nodeValue = prefix;
+      } else {
+        mirror.insertBefore(document.createTextNode(prefix), marker);
+      }
+
+      const lineHeight = mirrorLineHeightRef.current;
+      const markerTop = marker.offsetTop;
+      const markerLeft = marker.offsetLeft;
+      const rawTop = markerTop - scrollTop + lineHeight + 4;
+      const rawLeft = markerLeft - scrollLeft;
+
+      lastCaretMeasureRef.current = {
+        el,
+        offset,
+        prefixLen: prefix.length,
+        prefixHash,
+        scrollTop,
+        scrollLeft,
+        clientWidth,
+        clientHeight,
+      };
+
+      const menuWidth = 320;
+      const maxLeft = Math.max(
+        12,
+        clientWidth - Math.min(menuWidth, clientWidth - 24) - 12,
+      );
+      const left = Math.min(Math.max(12, rawLeft), maxLeft);
+      const openUpward = rawTop + 260 > clientHeight && markerTop - scrollTop > 220;
+      const top = openUpward
+        ? Math.max(12, markerTop - scrollTop - 6)
+        : Math.min(Math.max(12, rawTop), Math.max(12, clientHeight - 64));
+
+      setMenuPosition((prev) =>
+        prev.top === top &&
+        prev.left === left &&
+        Boolean(prev.openUpward) === openUpward
+          ? prev
+          : { top, left, openUpward },
+      );
+    },
+    [],
+  );
+
+  const updateCaretPosition = useCallback(
+    (el: HTMLTextAreaElement, offset: number) => {
+      pendingCaretRef.current = { el, offset };
+      if (caretRafRef.current !== null) {
+        return;
+      }
+      caretRafRef.current = window.requestAnimationFrame(() => {
+        caretRafRef.current = null;
+        const pending = pendingCaretRef.current;
+        pendingCaretRef.current = null;
+        if (pending) {
+          measureCaretNow(pending.el, pending.offset);
+        }
+      });
+    },
+    [measureCaretNow],
+  );
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    let observer: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        mirrorStylesDirtyRef.current = true;
+      });
+      observer.observe(el);
     }
 
-    const computed = window.getComputedStyle(el);
-    const mirror = document.createElement('div');
-    const styleProps = [
-      'boxSizing',
-      'width',
-      'paddingTop',
-      'paddingRight',
-      'paddingBottom',
-      'paddingLeft',
-      'borderTopWidth',
-      'borderRightWidth',
-      'borderBottomWidth',
-      'borderLeftWidth',
-      'fontStyle',
-      'fontVariant',
-      'fontWeight',
-      'fontStretch',
-      'fontSize',
-      'lineHeight',
-      'fontFamily',
-      'letterSpacing',
-      'wordSpacing',
-      'tabSize',
-    ] as const;
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    const handleFontsLoaded = () => {
+      mirrorStylesDirtyRef.current = true;
+    };
+    fonts?.addEventListener?.('loadingdone', handleFontsLoaded);
 
-    mirror.style.position = 'fixed';
-    mirror.style.top = '-9999px';
-    mirror.style.left = '-9999px';
-    mirror.style.visibility = 'hidden';
-    mirror.style.whiteSpace = 'pre-wrap';
-    mirror.style.overflowWrap = 'break-word';
-    for (const prop of styleProps) {
-      mirror.style[prop] = computed[prop];
-    }
+    return () => {
+      observer?.disconnect();
+      fonts?.removeEventListener?.('loadingdone', handleFontsLoaded);
+    };
+  }, [textareaRef, viewMode]);
 
-    const marker = document.createElement('span');
-    marker.textContent = '\u200b';
-    mirror.textContent = el.value.slice(0, offset);
-    mirror.appendChild(marker);
-    document.body.appendChild(mirror);
-
-    const lineHeight = Number.parseFloat(computed.lineHeight) || 21;
-    const rawTop = marker.offsetTop - el.scrollTop + lineHeight + 4;
-    const rawLeft = marker.offsetLeft - el.scrollLeft;
-    document.body.removeChild(mirror);
-
-    const menuWidth = 320;
-    const maxLeft = Math.max(12, el.clientWidth - Math.min(menuWidth, el.clientWidth - 24) - 12);
-    const left = Math.min(Math.max(12, rawLeft), maxLeft);
-    const openUpward = rawTop + 260 > el.clientHeight && marker.offsetTop - el.scrollTop > 220;
-    const top = openUpward
-      ? Math.max(12, marker.offsetTop - el.scrollTop - 6)
-      : Math.min(Math.max(12, rawTop), Math.max(12, el.clientHeight - 64));
-
-    setMenuPosition({ top, left, openUpward });
+  useEffect(() => {
+    return () => {
+      if (caretRafRef.current !== null) {
+        window.cancelAnimationFrame(caretRafRef.current);
+        caretRafRef.current = null;
+      }
+      if (mirrorRef.current) {
+        mirrorRef.current.remove();
+        mirrorRef.current = null;
+        markerRef.current = null;
+      }
+    };
   }, []);
+
+  const handleTitleChange = useCallback(
+    (title: string) => onPatchDraft({ title }),
+    [onPatchDraft],
+  );
+  const handleFolderChange = useCallback(
+    (folder: string) => onPatchDraft({ folder }),
+    [onPatchDraft],
+  );
+  const handleItemIdChange = useCallback(
+    (itemId: string | null) => onPatchDraft({ itemId }),
+    [onPatchDraft],
+  );
+  const handleInsertHighlightSnippet = useCallback(
+    (snippet: string) => onInsertText(snippet),
+    [onInsertText],
+  );
 
   const syncSelection = useCallback(
     (el: HTMLTextAreaElement) => {
@@ -384,7 +562,7 @@ export const NoteEditorPane = memo(function NoteEditorPane({
           {draft.itemId ? (
             <NoteHighlightInsertPopover
               itemId={draft.itemId}
-              onInsertSnippet={(snippet) => onInsertText(snippet)}
+              onInsertSnippet={handleInsertHighlightSnippet}
             />
           ) : null}
 
@@ -435,9 +613,9 @@ export const NoteEditorPane = memo(function NoteEditorPane({
         tagInput={tagInput}
         uniqueFolders={uniqueFolders}
         bookOptions={bookOptions}
-        onTitleChange={(title) => onPatchDraft({ title })}
-        onFolderChange={(folder) => onPatchDraft({ folder })}
-        onItemIdChange={(itemId) => onPatchDraft({ itemId })}
+        onTitleChange={handleTitleChange}
+        onFolderChange={handleFolderChange}
+        onItemIdChange={handleItemIdChange}
         onTagInputChange={onTagInputChange}
         onAddTag={onAddTag}
         onRemoveTag={onRemoveTag}
@@ -663,7 +841,7 @@ export const NoteEditorPane = memo(function NoteEditorPane({
 
       <NoteBacklinksBar
         noteId={noteId}
-        noteTitle={draft.title}
+        noteTitle={backlinkTitle ?? draft.title}
         onSelectNote={onSelectNote}
       />
     </>

@@ -90,8 +90,53 @@ function embedPdfDeadFallbackStubs(): Plugin {
   };
 }
 
+function geistFontPreload(): Plugin {
+  let basePath = '/';
+  return {
+    name: 'librory-geist-font-preload',
+    apply: 'build',
+    enforce: 'post',
+    configResolved(config) {
+      basePath = config.base || '/';
+      if (!basePath.endsWith('/')) {
+        basePath = `${basePath}/`;
+      }
+    },
+    transformIndexHtml(html, ctx) {
+      const bundle = ctx.bundle;
+      if (!bundle) return html;
+      const fontAsset = Object.keys(bundle).find((fileName) =>
+        /(?:^|\/)geist-latin-wght-normal-[^/]+\.woff2$/i.test(fileName),
+      );
+      if (!fontAsset) return html;
+      const href = `${basePath}${fontAsset.replace(/^\/+/, '')}`;
+      return {
+        html,
+        tags: [
+          {
+            tag: 'link',
+            attrs: {
+              rel: 'preload',
+              as: 'font',
+              type: 'font/woff2',
+              crossorigin: '',
+              href,
+            },
+            injectTo: 'head',
+          },
+        ],
+      };
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), embedPdfDeadFallbackStubs()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    embedPdfDeadFallbackStubs(),
+    geistFontPreload(),
+  ],
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, './src'),
@@ -118,6 +163,11 @@ export default defineConfig({
               name: 'vendor-radix',
               test: /node_modules[\\/](radix-ui|@radix-ui|@floating-ui|react-remove-scroll|aria-hidden)[\\/]/,
               priority: 20,
+            },
+            {
+              name: 'vendor-icons',
+              test: /node_modules[\\/]lucide-react[\\/]/,
+              priority: 18,
             },
             {
               name: 'vendor-query',
