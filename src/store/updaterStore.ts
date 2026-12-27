@@ -56,6 +56,12 @@ let updaterDeps: UpdaterRuntimeDeps = defaultUpdaterDeps;
 export function __setUpdaterDepsForTest(
   overrides: Partial<UpdaterRuntimeDeps> | null,
 ): void {
+  const metaEnv = (
+    import.meta as { env?: { PROD?: boolean; MODE?: string } }
+  ).env;
+  if (metaEnv?.PROD && metaEnv.MODE !== 'test') {
+    return;
+  }
   updaterDeps = overrides ? { ...defaultUpdaterDeps, ...overrides } : defaultUpdaterDeps;
   if (!overrides) {
     pendingUpdate = null;
@@ -125,7 +131,13 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
     if (silent && updaterDeps.isDev()) return;
 
     const currentStatus = get().status;
-    if (currentStatus === 'checking' || currentStatus === 'downloading') return;
+    if (
+      currentStatus === 'checking' ||
+      currentStatus === 'downloading' ||
+      currentStatus === 'ready'
+    ) {
+      return;
+    }
 
     clearResetTimer();
     set({
@@ -190,7 +202,13 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   },
 
   installUpdate: async () => {
-    if (!pendingUpdate || get().status === 'downloading') return;
+    const currentStatus = get().status;
+    if (
+      !pendingUpdate ||
+      (currentStatus !== 'available' && currentStatus !== 'error')
+    ) {
+      return;
+    }
 
     set({
       status: 'downloading',

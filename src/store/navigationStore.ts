@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isSafeHttpUrl } from '@/lib/validation';
 import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import { useSelectionStore } from '@/store/selectionStore';
 import type { ItemStatus, ItemType, NavigationSection } from '@/types/domain';
@@ -44,6 +45,7 @@ export interface NavigationState {
   contentSearchItemId: string | null;
   liveCoverSize: number | null;
   liveListCoverSize: number | null;
+  pendingExternalUrl: string | null;
 
   navigate: (section: NavigationSection) => void;
   setActiveSection: (section: NavigationSection) => void;
@@ -74,6 +76,8 @@ export interface NavigationState {
   openContentSearch: (query?: string, itemId?: string | null) => void;
   setLiveCoverSize: (size: number | null) => void;
   setLiveListCoverSize: (size: number | null) => void;
+  requestOpenExternalUrl: (url: string) => void;
+  clearPendingExternalUrl: () => void;
 }
 
 export const useNavigationStore = create<NavigationState>((set, get) => ({
@@ -92,6 +96,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   contentSearchItemId: null,
   liveCoverSize: null,
   liveListCoverSize: null,
+  pendingExternalUrl: null,
 
   navigate: (section) => {
     const { activeSection, history, historyIndex, readerTarget } = get();
@@ -300,4 +305,12 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   setLiveCoverSize: (liveCoverSize) => set({ liveCoverSize }),
 
   setLiveListCoverSize: (liveListCoverSize) => set({ liveListCoverSize }),
+
+  requestOpenExternalUrl: (rawUrl) => {
+    const trimmed = rawUrl.trim();
+    if (!isSafeHttpUrl(trimmed)) return;
+    set({ pendingExternalUrl: trimmed });
+  },
+
+  clearPendingExternalUrl: () => set({ pendingExternalUrl: null }),
 }));

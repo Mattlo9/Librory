@@ -29,7 +29,7 @@ import { CITATION_FORMAT_LABELS } from '@/lib/citations';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS } from '@/lib/text';
 import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
-import { openExternalUrl } from '@/services/fileService';
+import { useNavigationStore } from '@/store/navigationStore';
 import { cn } from '@/lib/utils';
 import {
   CITATION_FORMATS,
@@ -114,7 +114,9 @@ function BookMenuBody({
         <DropdownMenuItem
           className="text-xs"
           onSelect={() => {
-            void openExternalUrl(item.source_url ?? '');
+            useNavigationStore
+              .getState()
+              .requestOpenExternalUrl(item.source_url ?? '');
           }}
         >
           <Globe className="size-3.5" />

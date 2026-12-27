@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   Clipboard,
+  ClipboardPaste,
   FileText,
   Folder,
   Globe,
@@ -170,6 +171,7 @@ function SaveArticleDialogContent({
   // Step 1 fields
   const [urlInput, setUrlInput] = useState('');
   const [clipboardDetected, setClipboardDetected] = useState(false);
+  const [pasteError, setPasteError] = useState<string | null>(null);
   const [manualTitle, setManualTitle] = useState('');
   const [manualAuthor, setManualAuthor] = useState('');
   const [manualSourceUrl, setManualSourceUrl] = useState('');
@@ -217,37 +219,31 @@ function SaveArticleDialogContent({
     };
   }, [revokeCoverObjectUrl]);
 
-  // Silent clipboard URL detection when opening Step 1.
-  useEffect(() => {
-    let cancelled = false;
-    const readClipboard = async () => {
-      if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+  const handlePasteUrlFromClipboard = useCallback(async () => {
+    setPasteError(null);
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+      setPasteError('El portapapeles no está disponible en este entorno.');
+      return;
+    }
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        setPasteError('El portapapeles está vacío.');
         return;
       }
-      try {
-        const text = (await navigator.clipboard.readText()).trim();
-        if (
-          !cancelled &&
-          text &&
-          !text.includes('\n') &&
-          !text.includes('\r') &&
-          isSafeHttpUrl(text)
-        ) {
-          setUrlInput((prev) => {
-            if (prev.trim()) return prev;
-            setClipboardDetected(true);
-            return text;
-          });
-        }
-      } catch {
-        // Clipboard permission denied or unavailable — silently ignore.
+      if (text.includes('\n') || text.includes('\r') || !isSafeHttpUrl(text)) {
+        setPasteError(
+          'El portapapeles no contiene una URL http:// o https:// válida.',
+        );
+        return;
       }
-    };
-    void readClipboard();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+      setUrlInput(text);
+      setClipboardDetected(true);
+      if (extractError) setExtractError(null);
+    } catch {
+      setPasteError('No se pudo leer el portapapeles.');
+    }
+  }, [extractError]);
 
   const activeUrlToCheck =
     step === 'preview'
@@ -479,6 +475,7 @@ function SaveArticleDialogContent({
               onClick={() => {
                 setInputTab('url');
                 setExtractError(null);
+                setPasteError(null);
               }}
               className={cn(
                 'flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
@@ -497,6 +494,7 @@ function SaveArticleDialogContent({
               onClick={() => {
                 setInputTab('manual');
                 setExtractError(null);
+                setPasteError(null);
               }}
               className={cn(
                 'flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
@@ -533,20 +531,40 @@ function SaveArticleDialogContent({
                     </Badge>
                   ) : null}
                 </div>
-                <Input
-                  id="article-url-input"
-                  autoFocus
-                  type="url"
-                  disabled={isExtracting}
-                  value={urlInput}
-                  onChange={(e) => {
-                    setUrlInput(e.target.value);
-                    setClipboardDetected(false);
-                    if (extractError) setExtractError(null);
-                  }}
-                  placeholder="https://ejemplo.com/articulo"
-                  className="h-9 text-sm"
-                />
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="article-url-input"
+                    autoFocus
+                    type="url"
+                    disabled={isExtracting}
+                    value={urlInput}
+                    onChange={(e) => {
+                      setUrlInput(e.target.value);
+                      setClipboardDetected(false);
+                      if (pasteError) setPasteError(null);
+                      if (extractError) setExtractError(null);
+                    }}
+                    placeholder="https://ejemplo.com/articulo"
+                    className="h-9 flex-1 text-sm"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isExtracting}
+                    aria-label="Pegar URL desde el portapapeles"
+                    onClick={() => void handlePasteUrlFromClipboard()}
+                    className="h-9 shrink-0 gap-1.5"
+                  >
+                    <ClipboardPaste className="size-3.5" />
+                    <span>Pegar</span>
+                  </Button>
+                </div>
+                {pasteError ? (
+                  <p role="status" className="text-[11px] text-amber-700 dark:text-amber-300">
+                    {pasteError}
+                  </p>
+                ) : null}
                 <p className="text-[11px] text-muted-foreground">
                   El artículo se limpia localmente y las imágenes se incrustan en el EPUB para lectura 100% sin conexión.
                 </p>

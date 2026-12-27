@@ -9,19 +9,84 @@ const buildTarget = tauriPlatform === 'windows' ? 'chrome115' : 'safari16.4';
 
 const VIRTUAL_INLINE_TRANSPORT_STUB = '\0embedpdf-stub-inline-transport';
 const VIRTUAL_WORKER_SOURCE_STUB = '\0embedpdf-stub-worker-source';
-const VIRTUAL_QUICKJS_STUB = '\0embedpdf-stub-quickjs';
+const VIRTUAL_QUICKJS_STUB = '\0embedpdf-stub-sandbox';
 
 function isEmbedPdfEngineImporter(importer: string | undefined): boolean {
   return Boolean(importer && /[\\/]@embedpdf[\\/]engine[\\/]/.test(importer));
 }
 
+function isEmbedPdfPackageImporter(
+  importer: string | undefined,
+  pkg: string,
+): boolean {
+  return Boolean(
+    importer && new RegExp(`[\\\\/]@embedpdf[\\\\/]${pkg}[\\\\/]`).test(importer),
+  );
+}
+
+function isBlockedQuickJsImport(source: string): boolean {
+  return (
+    source === '@embedpdf/core-js-sandbox' ||
+    source.startsWith('@embedpdf/core-js-sandbox/') ||
+    source === 'quickjs-emscripten-core' ||
+    source.startsWith('quickjs-emscripten-core/') ||
+    source.startsWith('@jitl/quickjs-')
+  );
+}
+
 /**
- * Strips dead EmbedPDF worker/transport fallback copies and unused QuickJS PDF sandbox:
+ * Blocks the unused QuickJS PDF JavaScript sandbox and strips the dead AcroJS
+ * prelude (`__acrojsBoot` / indirect `eval`) in both dev and production builds.
+ */
+function embedPdfQuickJsStub(): Plugin {
+  return {
+    name: 'librory-embedpdf-quickjs-stub',
+    enforce: 'pre',
+    resolveId(source) {
+      if (isBlockedQuickJsImport(source)) {
+        return VIRTUAL_QUICKJS_STUB;
+      }
+      return null;
+    },
+    transform(code, id) {
+      if (isEmbedPdfPackageImporter(id, 'plugin-actions')) {
+        const nextCode = code.replace(
+          /import\(\s*["']@embedpdf\/core-js-sandbox["']\s*\)\.then\(\s*\(\{\s*createQuickJsSandbox\s*\}\)\s*=>\s*createQuickJsSandbox\(\)\s*\)/g,
+          'Promise.reject(new Error("[embedpdf] PDF JavaScript sandbox is disabled in Librory."))',
+        );
+        if (nextCode !== code) {
+          return { code: nextCode, map: null };
+        }
+      }
+      if (isEmbedPdfPackageImporter(id, 'core-acrojs')) {
+        const nextCode = code.replace(
+          /const\s+PRELUDE_SOURCE\s*=\s*`\(\$\{installAcroJs\.toString\(\)\}\)\(globalThis\);`/g,
+          'const PRELUDE_SOURCE = "";',
+        );
+        if (nextCode !== code) {
+          return { code: nextCode, map: null };
+        }
+      }
+      return null;
+    },
+    load(id) {
+      if (id === VIRTUAL_QUICKJS_STUB) {
+        return [
+          'export async function createQuickJsSandbox() { throw new Error("[embedpdf] PDF JavaScript sandbox is disabled in Librory."); }',
+          'export class QuickJsSandbox {}',
+        ].join('\n');
+      }
+      return null;
+    },
+  };
+}
+
+/**
+ * Strips dead EmbedPDF worker/transport fallback copies:
  * - `#inline-transport`: Node/SSR fallback when `typeof Worker === 'undefined'`.
  * - `embedpdf-worker.source`: stubbed on Windows (`http://tauri.localhost` same-origin).
  * - `embedpdf-worker.js`: stubbed on macOS/Linux (`tauri://localhost` yields
  *   `origin === "null"`, so the blob fallback `embedpdf-worker.source` is always used).
- * - `@embedpdf/core-js-sandbox`: QuickJS VM pulled lazily by `@embedpdf/plugin-actions`.
  */
 function embedPdfDeadFallbackStubs(): Plugin {
   const stubWorkerSource = tauriPlatform === 'windows';
@@ -45,9 +110,6 @@ function embedPdfDeadFallbackStubs(): Plugin {
             /(?:^|[\\/])embedpdf-worker\.source[^\\/]*\.js$/.test(source)))
       ) {
         return VIRTUAL_WORKER_SOURCE_STUB;
-      }
-      if (source === '@embedpdf/core-js-sandbox') {
-        return VIRTUAL_QUICKJS_STUB;
       }
       return null;
     },
@@ -78,12 +140,6 @@ function embedPdfDeadFallbackStubs(): Plugin {
       }
       if (id === VIRTUAL_WORKER_SOURCE_STUB) {
         return 'export default "";';
-      }
-      if (id === VIRTUAL_QUICKJS_STUB) {
-        return [
-          'export async function createQuickJsSandbox() { throw new Error("[embedpdf] PDF JavaScript sandbox (QuickJS) is disabled in Librory."); }',
-          'export class QuickJsSandbox {}',
-        ].join('\n');
       }
       return null;
     },
@@ -134,6 +190,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    embedPdfQuickJsStub(),
     embedPdfDeadFallbackStubs(),
     geistFontPreload(),
   ],
@@ -203,9 +260,11 @@ export default defineConfig({
       deny: [
         '.env',
         '.env.*',
-        '*.{crt,pem}',
+        '.npmrc',
+        '.envrc',
+        '*.{crt,cer,der,pem,p12,pfx,jks,keystore,minisig,gpg}',
         '*.key',
-        '*.db',
+        '*.db*',
         '*.sqlite*',
         '**/.git/**',
         '**/src-tauri/**',

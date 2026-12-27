@@ -18,7 +18,20 @@ export interface LatestJsonManifest {
   platforms: Record<string, LatestJsonPlatformEntry>;
 }
 
+export interface MinisignVerificationResult {
+  valid: true;
+  algorithm: 'ED' | 'Ed';
+  keyIdHex: string;
+  trustedComment: string;
+}
+
 export function extractUpdaterNotesFromMarkdown(markdown: string): string;
+
+export function verifyMinisignSignature(input: {
+  signatureText: string;
+  expectedPubkeyBase64: string;
+  expectedVersion?: string;
+}): MinisignVerificationResult;
 
 export function buildLatestJsonManifest(input: {
   version: string;
@@ -27,4 +40,6 @@ export function buildLatestJsonManifest(input: {
   pubDate?: string;
   assets: LatestJsonAssetInput[];
   signaturesByName: Record<string, string> | Map<string, string>;
+  repo?: string;
+  expectedPubkey?: string;
 }): LatestJsonManifest;

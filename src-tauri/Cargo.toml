@@ -1,6 +1,6 @@
 [package]
 name = "librory"
-version = "0.13.0"
+version = "0.13.1"
 description = "Biblioteca personal local-first para libros, papers, articulos y material de estudio"
 authors = ["Librory"]
 edition = "2021"
@@ -15,7 +15,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
+open = { version = "5", features = ["shellexecute-on-windows"] }
 tauri-plugin-process = "2"
 rusqlite = { version = "0.44", features = ["bundled", "hooks", "backup"] }
 serde = { version = "1", features = ["derive"] }
@@ -27,7 +27,7 @@ uuid = { version = "1", features = ["v4"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
 zstd = "0.14.6"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "deflate", "charset", "http2", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "deflate", "charset", "http2"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio = { version = "1", features = ["net", "sync", "time"] }
 futures-util = "0.3"
@@ -45,3 +45,6 @@ codegen-units = 1
 overflow-checks = true
 panic = "abort"
 opt-level = 3
+
+[lints.rust]
+unsafe_code = "forbid"

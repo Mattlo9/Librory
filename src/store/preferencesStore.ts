@@ -283,7 +283,7 @@ export const usePreferencesStore = create<PreferencesState>()(
 
       removeExpandedShelfId: (id) => {
         const current = get().expandedShelfIds;
-        if (!(id in current)) return;
+        if (!Object.hasOwn(current, id)) return;
         const next = { ...current };
         delete next[id];
         set({ expandedShelfIds: next });

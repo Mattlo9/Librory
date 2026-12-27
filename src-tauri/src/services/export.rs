@@ -9,7 +9,7 @@ use crate::validation::{
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use tauri_plugin_dialog::DialogExt;
 
@@ -17,6 +17,7 @@ const MAX_FILENAME_STEM_CHARS: usize = 120;
 pub const MAX_SINGLE_EXPORT_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
 const MAX_VAULT_ENTRIES: usize = 10_000;
 const MAX_VAULT_TOTAL_BYTES: usize = 200 * 1024 * 1024; // 200 MiB
+const MAX_ANKI_EXPORT_CARDS: usize = 50_000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,7 +135,7 @@ fn escape_yaml_string(raw: &str) -> String {
             '"' => out.push_str("\\\""),
             '\r' => {}
             '\n' => out.push_str("\\n"),
-            '\t' => out.push(' '),
+            '\t' | '\u{0085}' | '\u{2028}' | '\u{2029}' => out.push(' '),
             c if c.is_control() => {}
             c => out.push(c),
         }
@@ -274,17 +275,12 @@ fn allocate_unique_vault_path(
     Err("No se pudo asignar un nombre único para el archivo exportado.".to_string())
 }
 
-fn write_single_checked_with_extensions(
+fn prepare_export_target_path(
     target_path: &Path,
-    content: &str,
     allowed_exts: &[&str],
     fallback_ext: &str,
     default_stem: &str,
-    size_error_msg: &str,
-) -> Result<String, String> {
-    if content.len() > MAX_SINGLE_EXPORT_BYTES {
-        return Err(size_error_msg.to_string());
-    }
+) -> Result<(PathBuf, PathBuf), String> {
     reject_unsafe_os_path(target_path)?;
 
     let resolved = ensure_allowed_extension(target_path, allowed_exts, fallback_ext, default_stem);
@@ -305,6 +301,23 @@ fn write_single_checked_with_extensions(
         return Err("La carpeta destino seleccionada no existe.".to_string());
     }
     ensure_not_symlink(parent)?;
+    let parent_buf = parent.to_path_buf();
+    Ok((resolved, parent_buf))
+}
+
+fn write_single_checked_with_extensions(
+    target_path: &Path,
+    content: &str,
+    allowed_exts: &[&str],
+    fallback_ext: &str,
+    default_stem: &str,
+    size_error_msg: &str,
+) -> Result<String, String> {
+    if content.len() > MAX_SINGLE_EXPORT_BYTES {
+        return Err(size_error_msg.to_string());
+    }
+    let (resolved, parent) =
+        prepare_export_target_path(target_path, allowed_exts, fallback_ext, default_stem)?;
 
     let tmp_path = parent.join(format!(".librory_export_{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| -> Result<(), String> {
@@ -319,6 +332,7 @@ fn write_single_checked_with_extensions(
             .map_err(|_| "No se pudo confirmar la escritura del archivo exportado.".to_string())?;
         drop(tmp);
 
+        ensure_not_symlink(&parent)?;
         ensure_not_symlink(&resolved)?;
         retry_fs_op(|| fs::rename(&tmp_path, &resolved))
             .map_err(|_| "No se pudo guardar el archivo exportado.".to_string())?;
@@ -344,6 +358,7 @@ fn write_single_markdown_checked(target_path: &Path, content: &str) -> Result<St
     )
 }
 
+#[cfg(test)]
 fn write_single_tsv_checked(target_path: &Path, content: &str) -> Result<String, String> {
     write_single_checked_with_extensions(
         target_path,
@@ -448,11 +463,33 @@ pub fn export_obsidian_vault_from_db(
     root: &Path,
 ) -> Result<VaultExportReport, AppError> {
     let notes: Vec<DbNoteExportRow> = pool.with_read_tx(|tx| {
+        let (note_count, raw_total_bytes): (i64, i64) = tx
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(length(CAST(content AS BLOB))), 0) FROM notes",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|err| AppError::from_sqlite("Error verificando volumen de notas", err))?;
+        if note_count <= 0 {
+            return Err(AppError::validation("No hay notas para exportar."));
+        }
+        if note_count as u64 > MAX_VAULT_ENTRIES as u64 {
+            return Err(AppError::validation(
+                "La exportación excede el límite máximo de notas por lote.",
+            ));
+        }
+        if raw_total_bytes < 0 || (raw_total_bytes as u64) > MAX_VAULT_TOTAL_BYTES as u64 {
+            return Err(AppError::validation(
+                "La exportación supera el límite máximo de 200 MB.",
+            ));
+        }
+
         let sql = format!(
             "SELECT {NOTE_WITH_ITEM_COLUMNS}
              FROM notes n
              LEFT JOIN items i ON i.id = n.item_id
-             ORDER BY n.is_pinned DESC, n.updated_at DESC"
+             ORDER BY n.is_pinned DESC, n.updated_at DESC
+             LIMIT 10001"
         );
         let mut stmt = tx
             .prepare_cached(&sql)
@@ -537,16 +574,20 @@ pub fn export_obsidian_vault_from_db(
             ));
         }
 
+        if let Some(parent) = target_path.parent() {
+            ensure_not_symlink(parent).map_err(AppError::validation)?;
+        }
         ensure_not_symlink(&target_path).map_err(AppError::validation)?;
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&target_path)
             .map_err(|_| {
                 AppError::io("No se pudo crear el archivo Markdown en la bóveda destino.")
             })?;
-        if file.write_all(md.as_bytes()).is_err() {
-            drop(file);
+        let mut writer = BufWriter::new(file);
+        if writer.write_all(md.as_bytes()).is_err() || writer.flush().is_err() {
+            drop(writer);
             let _ = retry_fs_op(|| fs::remove_file(&target_path));
             return Err(AppError::io(
                 "No se pudo escribir el archivo Markdown exportado.",
@@ -997,6 +1038,89 @@ struct DbAnkiCardRow {
     item_file_format: Option<String>,
 }
 
+fn sanitize_anki_card_type(raw: &str) -> &'static str {
+    match raw {
+        "cloze" => "cloze",
+        "recall" => "recall",
+        _ => "qa",
+    }
+}
+
+fn format_anki_tsv_line(card: &DbAnkiCardRow) -> String {
+    let safe_card_type = sanitize_anki_card_type(&card.card_type);
+    let notetype = if safe_card_type == "cloze" {
+        "Cloze"
+    } else {
+        "Basic"
+    };
+    let raw_front = if safe_card_type == "cloze" {
+        normalize_cloze_for_anki_rust(card.front_markdown.trim())
+    } else {
+        card.front_markdown.trim().to_string()
+    };
+    let front_html = render_markdown_to_anki_html(&raw_front);
+
+    let mut back_parts = Vec::new();
+    let trimmed_back = card.back_markdown.trim();
+    if !trimmed_back.is_empty() {
+        back_parts.push(render_markdown_to_anki_html(trimmed_back));
+    }
+
+    let trimmed_quote = card.source_quote.trim();
+    if !trimmed_quote.is_empty()
+        && trimmed_quote != card.front_markdown.trim()
+        && trimmed_quote != trimmed_back
+    {
+        back_parts.push(format!(
+            "<blockquote>{}</blockquote>",
+            render_markdown_to_anki_html(trimmed_quote)
+        ));
+    }
+
+    let has_page = card.page_number.is_some_and(|p| p > 0);
+    if card.item_title.is_some() || has_page {
+        let unit_label = if card.item_file_format.as_deref() == Some("epub") {
+            "cap."
+        } else {
+            "pág."
+        };
+        let title_part = card
+            .item_title
+            .as_deref()
+            .map(escape_html_and_breaks)
+            .unwrap_or_default();
+        let author_part = card
+            .item_author
+            .as_deref()
+            .filter(|a| !a.trim().is_empty())
+            .map(|a| format!(" ({})", escape_html_and_breaks(a)))
+            .unwrap_or_default();
+        let page_part = match card.page_number {
+            Some(p) if p > 0 => {
+                let prefix = if title_part.is_empty() { "" } else { ", " };
+                format!("{prefix}{unit_label} {p}")
+            }
+            _ => String::new(),
+        };
+        back_parts.push(format!("<em>{title_part}{author_part}{page_part}</em>"));
+    }
+
+    let back_html = back_parts
+        .join("<br><br>")
+        .replace(['\r', '\n'], "<br>")
+        .replace('\t', "    ");
+
+    let mut tags = vec!["librory".to_string(), format!("librory::{safe_card_type}")];
+    if let Some(ref title) = card.item_title {
+        let slug = sanitize_anki_tag_slug(title);
+        if !slug.is_empty() {
+            tags.push(format!("book::{slug}"));
+        }
+    }
+    format!("{notetype}\t{front_html}\t{back_html}\t{}", tags.join(" "))
+}
+
+#[cfg(test)]
 fn build_anki_tsv_from_rows(rows: &[DbAnkiCardRow]) -> String {
     let mut lines = vec![
         "#separator:tab".to_string(),
@@ -1004,90 +1128,14 @@ fn build_anki_tsv_from_rows(rows: &[DbAnkiCardRow]) -> String {
         "#notetype column:1".to_string(),
         "#tags column:4".to_string(),
     ];
-
     for card in rows {
-        let notetype = if card.card_type == "cloze" {
-            "Cloze"
-        } else {
-            "Basic"
-        };
-        let raw_front = if card.card_type == "cloze" {
-            normalize_cloze_for_anki_rust(card.front_markdown.trim())
-        } else {
-            card.front_markdown.trim().to_string()
-        };
-        let front_html = render_markdown_to_anki_html(&raw_front);
-
-        let mut back_parts = Vec::new();
-        let trimmed_back = card.back_markdown.trim();
-        if !trimmed_back.is_empty() {
-            back_parts.push(render_markdown_to_anki_html(trimmed_back));
-        }
-
-        let trimmed_quote = card.source_quote.trim();
-        if !trimmed_quote.is_empty()
-            && trimmed_quote != card.front_markdown.trim()
-            && trimmed_quote != trimmed_back
-        {
-            back_parts.push(format!(
-                "<blockquote>{}</blockquote>",
-                render_markdown_to_anki_html(trimmed_quote)
-            ));
-        }
-
-        let has_page = card.page_number.is_some_and(|p| p > 0);
-        if card.item_title.is_some() || has_page {
-            let unit_label = if card.item_file_format.as_deref() == Some("epub") {
-                "cap."
-            } else {
-                "pág."
-            };
-            let title_part = card
-                .item_title
-                .as_deref()
-                .map(escape_html_and_breaks)
-                .unwrap_or_default();
-            let author_part = card
-                .item_author
-                .as_deref()
-                .filter(|a| !a.trim().is_empty())
-                .map(|a| format!(" ({})", escape_html_and_breaks(a)))
-                .unwrap_or_default();
-            let page_part = match card.page_number {
-                Some(p) if p > 0 => {
-                    let prefix = if title_part.is_empty() { "" } else { ", " };
-                    format!("{prefix}{unit_label} {p}")
-                }
-                _ => String::new(),
-            };
-            back_parts.push(format!("<em>{title_part}{author_part}{page_part}</em>"));
-        }
-
-        let back_html = back_parts
-            .join("<br><br>")
-            .replace(['\r', '\n'], "<br>")
-            .replace('\t', "    ");
-
-        let mut tags = vec![
-            "librory".to_string(),
-            format!("librory::{}", card.card_type),
-        ];
-        if let Some(ref title) = card.item_title {
-            let slug = sanitize_anki_tag_slug(title);
-            if !slug.is_empty() {
-                tags.push(format!("book::{slug}"));
-            }
-        }
-        lines.push(format!(
-            "{notetype}\t{front_html}\t{back_html}\t{}",
-            tags.join(" ")
-        ));
+        lines.push(format_anki_tsv_line(card));
     }
-
     format!("{}\n", lines.join("\n"))
 }
 
-/// Streams active flashcards directly from SQLite into an Anki-ready `.tsv` file on disk.
+/// Streams active flashcards directly from SQLite into an Anki-ready `.tsv` file on disk
+/// without buffering the entire export in memory.
 pub fn export_anki_tsv_from_db(
     pool: &DbState,
     item_id: Option<&str>,
@@ -1101,48 +1149,164 @@ pub fn export_anki_tsv_from_db(
         None => None,
     };
 
-    let rows: Vec<DbAnkiCardRow> = pool.with_read(|conn| {
-        let mut stmt = conn
-            .prepare_cached(
-                "SELECT f.card_type, f.front_markdown, f.back_markdown, f.source_quote,
-                        f.page_number, i.title, i.author, i.file_format
+    // Pre-check volume before validating/touching destination or allocating rows.
+    pool.with_read(|conn| {
+        let (card_count, raw_total_bytes): (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*),
+                        COALESCE(SUM(
+                            length(CAST(f.front_markdown AS BLOB))
+                            + length(CAST(f.back_markdown AS BLOB))
+                            + length(CAST(f.source_quote AS BLOB))
+                        ), 0)
                  FROM flashcards f
-                 LEFT JOIN items i ON i.id = f.item_id
                  WHERE f.is_suspended = 0
-                   AND (?1 IS NULL OR f.item_id = ?1)
-                 ORDER BY f.due_date ASC, f.updated_at DESC",
+                   AND (?1 IS NULL OR f.item_id = ?1)",
+                rusqlite::params![filter_item_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .map_err(|err| AppError::from_sqlite("Error preparando exportación Anki", err))?;
-        let collected = stmt
-            .query_map(rusqlite::params![filter_item_id], |r| {
-                Ok(DbAnkiCardRow {
-                    card_type: r.get(0)?,
-                    front_markdown: r.get(1)?,
-                    back_markdown: r.get(2)?,
-                    source_quote: r.get(3)?,
-                    page_number: r.get(4)?,
-                    item_title: r.get(5)?,
-                    item_author: r.get(6)?,
-                    item_file_format: r.get(7)?,
-                })
-            })
-            .map_err(|err| AppError::from_sqlite("Error leyendo flashcards para Anki", err))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| AppError::from_sqlite("Error procesando flashcards para Anki", err))?;
-        Ok(collected)
+            .map_err(|err| AppError::from_sqlite("Error verificando volumen de flashcards", err))?;
+        if card_count <= 0 {
+            return Err(AppError::validation(
+                "No hay flashcards activas para exportar.",
+            ));
+        }
+        if card_count as u64 > MAX_ANKI_EXPORT_CARDS as u64 {
+            return Err(AppError::validation(
+                "La exportación excede el límite máximo de flashcards por archivo.",
+            ));
+        }
+        if raw_total_bytes < 0 || (raw_total_bytes as u64) > MAX_SINGLE_EXPORT_BYTES as u64 {
+            return Err(AppError::validation(
+                "El archivo TSV excede el tamaño máximo permitido para exportación (16 MB).",
+            ));
+        }
+        Ok(())
     })?;
 
-    if rows.is_empty() {
-        return Err(AppError::validation(
-            "No hay flashcards activas para exportar.",
-        ));
-    }
+    let (resolved, parent) =
+        prepare_export_target_path(target_path, &["tsv", "txt"], "tsv", "librory-flashcards")
+            .map_err(AppError::validation)?;
 
-    let tsv = build_anki_tsv_from_rows(&rows);
-    let written_path = write_single_tsv_checked(target_path, &tsv).map_err(AppError::validation)?;
+    let tmp_path = parent.join(format!(".librory_export_{}.tmp", uuid::Uuid::new_v4()));
+    let stream_res = (|| -> Result<usize, AppError> {
+        let tmp_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(|_| AppError::io("No se pudo crear el archivo temporal de exportación."))?;
+        let mut writer = BufWriter::new(tmp_file);
+        let header = "#separator:tab\n#html:true\n#notetype column:1\n#tags column:4\n";
+        let mut total_bytes = header.len();
+        writer
+            .write_all(header.as_bytes())
+            .map_err(|_| AppError::io("No se pudo escribir el encabezado TSV."))?;
+
+        let exported_count = pool.with_read(|conn| {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT f.card_type, f.front_markdown, f.back_markdown, f.source_quote,
+                            f.page_number, i.title, i.author, i.file_format
+                     FROM flashcards f
+                     LEFT JOIN items i ON i.id = f.item_id
+                     WHERE f.is_suspended = 0
+                       AND (?1 IS NULL OR f.item_id = ?1)
+                     ORDER BY f.due_date ASC, f.updated_at DESC
+                     LIMIT 50001",
+                )
+                .map_err(|err| AppError::from_sqlite("Error preparando exportación Anki", err))?;
+            let mut rows = stmt
+                .query(rusqlite::params![filter_item_id])
+                .map_err(|err| AppError::from_sqlite("Error leyendo flashcards para Anki", err))?;
+
+            let mut count = 0usize;
+            while let Some(r) = rows
+                .next()
+                .map_err(|err| AppError::from_sqlite("Error procesando flashcards para Anki", err))?
+            {
+                count = count.saturating_add(1);
+                if count > MAX_ANKI_EXPORT_CARDS {
+                    return Err(AppError::validation(
+                        "La exportación excede el límite máximo de flashcards por archivo.",
+                    ));
+                }
+                let card = DbAnkiCardRow {
+                    card_type: r
+                        .get(0)
+                        .map_err(|err| AppError::from_sqlite("Error leyendo tipo de flashcard", err))?,
+                    front_markdown: r
+                        .get(1)
+                        .map_err(|err| AppError::from_sqlite("Error leyendo anverso de flashcard", err))?,
+                    back_markdown: r
+                        .get(2)
+                        .map_err(|err| AppError::from_sqlite("Error leyendo reverso de flashcard", err))?,
+                    source_quote: r
+                        .get(3)
+                        .map_err(|err| AppError::from_sqlite("Error leyendo cita de flashcard", err))?,
+                    page_number: r
+                        .get(4)
+                        .map_err(|err| AppError::from_sqlite("Error leyendo página de flashcard", err))?,
+                    item_title: r
+                        .get(5)
+                        .map_err(|err| AppError::from_sqlite("Error leyendo título de libro", err))?,
+                    item_author: r
+                        .get(6)
+                        .map_err(|err| AppError::from_sqlite("Error leyendo autor de libro", err))?,
+                    item_file_format: r
+                        .get(7)
+                        .map_err(|err| AppError::from_sqlite("Error leyendo formato de libro", err))?,
+                };
+                let line = format_anki_tsv_line(&card);
+                let line_bytes = line
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| AppError::validation("El archivo TSV excede el tamaño máximo."))?;
+                total_bytes = total_bytes
+                    .checked_add(line_bytes)
+                    .ok_or_else(|| AppError::validation("El archivo TSV excede el tamaño máximo."))?;
+                if total_bytes > MAX_SINGLE_EXPORT_BYTES {
+                    return Err(AppError::validation(
+                        "El archivo TSV excede el tamaño máximo permitido para exportación (16 MB).",
+                    ));
+                }
+                writer
+                    .write_all(line.as_bytes())
+                    .and_then(|_| writer.write_all(b"\n"))
+                    .map_err(|_| AppError::io("No se pudo escribir el archivo TSV exportado."))?;
+            }
+            Ok(count)
+        })?;
+
+        if exported_count == 0 {
+            return Err(AppError::validation(
+                "No hay flashcards activas para exportar.",
+            ));
+        }
+
+        let tmp_file = writer
+            .into_inner()
+            .map_err(|_| AppError::io("No se pudo vaciar el búfer del archivo TSV."))?;
+        tmp_file
+            .sync_all()
+            .map_err(|_| AppError::io("No se pudo confirmar la escritura del archivo TSV."))?;
+        drop(tmp_file);
+
+        ensure_not_symlink(&parent).map_err(AppError::validation)?;
+        ensure_not_symlink(&resolved).map_err(AppError::validation)?;
+        retry_fs_op(|| fs::rename(&tmp_path, &resolved))
+            .map_err(|_| AppError::io("No se pudo guardar el archivo TSV exportado."))?;
+
+        Ok(exported_count)
+    })();
+
+    if stream_res.is_err() {
+        let _ = retry_fs_op(|| fs::remove_file(&tmp_path));
+    }
+    let exported_count = stream_res?;
+
     Ok(AnkiExportReport {
-        path: written_path,
-        exported_count: rows.len(),
+        path: strip_windows_verbatim_prefix(&resolved),
+        exported_count,
     })
 }
 
@@ -1392,6 +1556,30 @@ mod tests {
         assert!(write_single_markdown_checked(Path::new(r"C:\tmp\file.exe:.md"), "hi").is_err());
         assert!(write_single_tsv_checked(Path::new(r"\\attacker\share\x.tsv"), "hi").is_err());
         assert!(write_single_tsv_checked(Path::new(r"C:\tmp\file.exe:.tsv"), "hi").is_err());
+    }
+
+    #[test]
+    fn escapes_unicode_line_separators_in_yaml_and_sanitizes_anki_card_type() {
+        let escaped = escape_yaml_string("a\u{0085}b\u{2028}c\u{2029}d\r\ne\tf\"\\g\x07");
+        assert_eq!(escaped, "\"a b c d\\ne f\\\"\\\\g\"");
+
+        let rows = vec![DbAnkiCardRow {
+            card_type: "evil\tinjected\n#tag".to_string(),
+            front_markdown: "Pregunta".to_string(),
+            back_markdown: "Respuesta".to_string(),
+            source_quote: String::new(),
+            page_number: None,
+            item_title: Some("Libro".to_string()),
+            item_author: None,
+            item_file_format: Some("pdf".to_string()),
+        }];
+        let tsv = build_anki_tsv_from_rows(&rows);
+        let lines: Vec<&str> = tsv.lines().collect();
+        assert_eq!(lines.len(), 5);
+        let cols: Vec<&str> = lines[4].split('\t').collect();
+        assert_eq!(cols.len(), 4);
+        assert_eq!(cols[0], "Basic");
+        assert_eq!(cols[3], "librory librory::qa book::libro");
     }
 
     #[test]

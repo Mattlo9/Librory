@@ -7,18 +7,22 @@ use crate::validation::{
     validate_web_fetch_url,
 };
 use futures_util::stream::{self, StreamExt};
+use quick_xml::escape::resolve_predefined_entity;
+use quick_xml::events::Event;
+use quick_xml::reader::Reader;
+use quick_xml::XmlVersion;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION};
 use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Manager;
 use url::Url;
 use zip::write::SimpleFileOptions;
@@ -32,6 +36,13 @@ pub const MAX_TOTAL_IMAGES_BYTES: usize = 25 * 1024 * 1024; // 25 MiB
 pub const MAX_TOC_ENTRIES: usize = 200;
 const MAX_REDIRECTS: usize = 6;
 const IMAGE_FETCH_CONCURRENCY: usize = 4;
+const MAX_HTML_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_IMAGE_FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_SANITIZE_BODY_DEPTH: usize = 64;
+const MAX_SANITIZE_BODY_EVENTS: usize = 100_000;
+const MAX_SANITIZE_OUTPUT_BYTES: usize = MAX_BODY_XHTML_BYTES * 2;
+const MAX_SITE_NAME_CHARS: usize = 128;
+const MAX_PUBLISHED_AT_CHARS: usize = 64;
 const USER_AGENT: &str =
     "Mozilla/5.0 (compatible; Librory/0.13; +https://github.com/Mattlo9/Librory)";
 
@@ -91,6 +102,7 @@ fn get_ssrf_safe_client() -> Result<&'static Client, AppError> {
     }
     ensure_rustls_provider();
     let built = Client::builder()
+        .no_proxy()
         .dns_resolver(Arc::new(SsrfSafeDnsResolver))
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(10))
@@ -245,15 +257,51 @@ fn map_reqwest_error(err: &reqwest::Error) -> String {
     }
 }
 
+fn ensure_standard_web_port(url: &Url) -> Result<(), AppError> {
+    if !matches!(url.port(), None | Some(80) | Some(443)) {
+        return Err(AppError::validation(
+            "Por seguridad, solo se permiten los puertos HTTP/HTTPS estándar (80 y 443).",
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_no_scheme_downgrade(from: &Url, to: &Url) -> Result<(), AppError> {
+    if from.scheme() == "https" && to.scheme() == "http" {
+        return Err(AppError::validation(
+            "Redirección insegura bloqueada: no se permite degradar HTTPS a HTTP.",
+        ));
+    }
+    Ok(())
+}
+
+fn content_type_essence(content_type: &str) -> String {
+    content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn is_allowed_html_media_type(media_type: &str) -> bool {
+    matches!(
+        media_type,
+        "" | "text/html" | "application/xhtml+xml" | "application/xml"
+    )
+}
+
 async fn fetch_bytes_with_redirects(
     client: &Client,
     initial_url: &str,
     max_bytes: usize,
-    timeout: Duration,
+    total_timeout: Duration,
     accept_header: &str,
     expect_html: bool,
 ) -> Result<FetchedBytes, AppError> {
+    let deadline = Instant::now() + total_timeout;
     let mut current_url = validate_web_fetch_url(initial_url).map_err(AppError::validation)?;
+    ensure_standard_web_port(&current_url)?;
 
     if expect_html {
         if url_path_has_extension(&current_url, ".pdf") {
@@ -269,9 +317,16 @@ async fn fetch_bytes_with_redirects(
     }
 
     for hop in 0..=MAX_REDIRECTS {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(AppError::io(
+                "Tiempo de espera agotado al conectar con el sitio web.",
+            ));
+        }
+
         let response = client
             .get(current_url.clone())
-            .timeout(timeout)
+            .timeout(remaining)
             .header(ACCEPT, accept_header)
             .send()
             .await
@@ -305,8 +360,11 @@ async fn fetch_bytes_with_redirects(
             let next_url = current_url
                 .join(loc_raw)
                 .map_err(|_| AppError::validation("Redirección hacia una URL inválida."))?;
-            current_url =
+            ensure_no_scheme_downgrade(&current_url, &next_url)?;
+            let validated_next =
                 validate_web_fetch_url(next_url.as_str()).map_err(AppError::validation)?;
+            ensure_standard_web_port(&validated_next)?;
+            current_url = validated_next;
             continue;
         }
 
@@ -317,17 +375,15 @@ async fn fetch_bytes_with_redirects(
             .unwrap_or("")
             .trim()
             .to_string();
-        let ct_lower = content_type.to_ascii_lowercase();
+        let media_type = content_type_essence(&content_type);
 
         if expect_html {
-            if ct_lower.contains("application/pdf") || url_path_has_extension(&current_url, ".pdf")
-            {
+            if media_type == "application/pdf" || url_path_has_extension(&current_url, ".pdf") {
                 return Err(AppError::validation(
                     "Esta URL apunta a un archivo PDF directo. Descárgalo en tu equipo e impórtalo con «Importar PDF / EPUB».",
                 ));
             }
-            if ct_lower.contains("application/epub+zip")
-                || url_path_has_extension(&current_url, ".epub")
+            if media_type == "application/epub+zip" || url_path_has_extension(&current_url, ".epub")
             {
                 return Err(AppError::validation(
                     "Esta URL apunta a un archivo EPUB directo. Descárgalo en tu equipo e impórtalo con «Importar PDF / EPUB».",
@@ -336,11 +392,7 @@ async fn fetch_bytes_with_redirects(
             if !status.is_success() {
                 return Err(AppError::validation(status_error_message(status)));
             }
-            if !ct_lower.is_empty()
-                && !ct_lower.contains("text/html")
-                && !ct_lower.contains("application/xhtml+xml")
-                && !ct_lower.contains("text/plain")
-            {
+            if !is_allowed_html_media_type(&media_type) {
                 return Err(AppError::validation(format!(
                     "El tipo de contenido no corresponde a una página web legible ({content_type})."
                 )));
@@ -367,11 +419,20 @@ async fn fetch_bytes_with_redirects(
                 .unwrap_or(16 * 1024),
         );
         let mut resp = response;
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|err| AppError::io(map_reqwest_error(&err)))?
-        {
+        loop {
+            let chunk_remaining = deadline.saturating_duration_since(Instant::now());
+            if chunk_remaining.is_zero() {
+                return Err(AppError::io(
+                    "Tiempo de espera agotado al descargar el recurso.",
+                ));
+            }
+            let next_chunk = tokio::time::timeout(chunk_remaining, resp.chunk())
+                .await
+                .map_err(|_| AppError::io("Tiempo de espera agotado al descargar el recurso."))?
+                .map_err(|err| AppError::io(map_reqwest_error(&err)))?;
+            let Some(chunk) = next_chunk else {
+                break;
+            };
             if bytes.len().saturating_add(chunk.len()) > max_bytes {
                 return Err(AppError::validation(
                     "El recurso excede el tamaño máximo permitido para lectura offline.",
@@ -447,12 +508,612 @@ fn xml_escape(raw: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
-            '\0' => {}
+            '\0' | '\u{FFFE}' | '\u{FFFF}' => {}
             c if c.is_control() && c != '\n' && c != '\r' && c != '\t' => {}
             c => out.push(c),
         }
     }
     out
+}
+
+fn truncate_clean_text(raw: &str, max_chars: usize) -> String {
+    raw.trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max_chars)
+        .collect()
+}
+
+fn canonical_allowed_article_tag(tag: &str) -> Option<&'static str> {
+    match tag {
+        "h1" => Some("h1"),
+        "h2" => Some("h2"),
+        "h3" => Some("h3"),
+        "h4" => Some("h4"),
+        "h5" => Some("h5"),
+        "h6" => Some("h6"),
+        "p" => Some("p"),
+        "blockquote" => Some("blockquote"),
+        "pre" => Some("pre"),
+        "code" => Some("code"),
+        "ul" => Some("ul"),
+        "ol" => Some("ol"),
+        "li" => Some("li"),
+        "dl" => Some("dl"),
+        "dt" => Some("dt"),
+        "dd" => Some("dd"),
+        "figure" => Some("figure"),
+        "figcaption" => Some("figcaption"),
+        "table" => Some("table"),
+        "thead" => Some("thead"),
+        "tbody" => Some("tbody"),
+        "tfoot" => Some("tfoot"),
+        "tr" => Some("tr"),
+        "th" => Some("th"),
+        "td" => Some("td"),
+        "hr" => Some("hr"),
+        "br" => Some("br"),
+        "a" => Some("a"),
+        "em" => Some("em"),
+        "strong" => Some("strong"),
+        "b" => Some("b"),
+        "i" => Some("i"),
+        "u" => Some("u"),
+        "s" => Some("s"),
+        "del" => Some("del"),
+        "ins" => Some("ins"),
+        "sub" => Some("sub"),
+        "sup" => Some("sup"),
+        "small" => Some("small"),
+        "mark" => Some("mark"),
+        "abbr" => Some("abbr"),
+        "cite" => Some("cite"),
+        "q" => Some("q"),
+        "time" => Some("time"),
+        "kbd" => Some("kbd"),
+        "samp" => Some("samp"),
+        "var" => Some("var"),
+        "span" => Some("span"),
+        "div" => Some("div"),
+        "section" => Some("section"),
+        "article" => Some("article"),
+        "aside" => Some("aside"),
+        "header" => Some("header"),
+        "footer" => Some("footer"),
+        "img" => Some("img"),
+        "caption" => Some("caption"),
+        "colgroup" => Some("colgroup"),
+        "col" => Some("col"),
+        _ => None,
+    }
+}
+
+fn is_drop_subtree_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "script"
+            | "style"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "applet"
+            | "svg"
+            | "math"
+            | "annotation-xml"
+            | "form"
+            | "input"
+            | "button"
+            | "textarea"
+            | "select"
+            | "option"
+            | "optgroup"
+            | "fieldset"
+            | "noscript"
+            | "template"
+            | "base"
+            | "meta"
+            | "link"
+            | "head"
+            | "title"
+            | "audio"
+            | "video"
+            | "source"
+            | "track"
+            | "canvas"
+            | "xmp"
+            | "noembed"
+            | "noframes"
+            | "plaintext"
+            | "frame"
+            | "frameset"
+            | "dialog"
+            | "marquee"
+            | "portal"
+    )
+}
+
+fn is_void_article_tag(tag: &str) -> bool {
+    matches!(tag, "br" | "hr" | "img" | "col")
+}
+
+fn is_safe_article_id(val: &str) -> bool {
+    let bytes = val.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+}
+
+fn is_safe_lang_attr(val: &str) -> bool {
+    let bytes = val.as_bytes();
+    (2..=20).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+}
+
+fn is_safe_datetime_attr(val: &str) -> bool {
+    !val.is_empty()
+        && val.len() <= 64
+        && val.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b':' | b'+' | b'.' | b'T' | b'Z' | b' ')
+        })
+}
+
+fn is_valid_image_placeholder(src: &str) -> bool {
+    src.strip_prefix("__LIBRORY_IMG_")
+        .and_then(|rest| rest.strip_suffix("__"))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_safe_epub_image_rel_path(path: &str) -> bool {
+    let Some(filename) = path.strip_prefix("../images/") else {
+        return false;
+    };
+    !filename.is_empty()
+        && filename.len() <= 64
+        && !filename.contains("..")
+        && filename
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn parse_bounded_positive_int(raw: &str, max: i32) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let val: i32 = trimmed.parse().ok()?;
+    if (1..=max).contains(&val) {
+        Some(val.to_string())
+    } else {
+        None
+    }
+}
+
+fn parse_bounded_signed_int(raw: &str, min: i32, max: i32) -> Option<String> {
+    let trimmed = raw.trim();
+    let rest = trimmed.strip_prefix('-').unwrap_or(trimmed);
+    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let val: i32 = trimmed.parse().ok()?;
+    if (min..=max).contains(&val) {
+        Some(val.to_string())
+    } else {
+        None
+    }
+}
+
+fn decode_safe_article_entity(name: &str) -> Option<&'static str> {
+    if let Some(pre) = resolve_predefined_entity(name) {
+        return Some(pre);
+    }
+    match name {
+        "nbsp" | "ensp" | "emsp" | "thinsp" => Some(" "),
+        "ndash" => Some("\u{2013}"),
+        "mdash" => Some("\u{2014}"),
+        "lsquo" => Some("\u{2018}"),
+        "rsquo" => Some("\u{2019}"),
+        "ldquo" => Some("\u{201C}"),
+        "rdquo" => Some("\u{201D}"),
+        "hellip" => Some("\u{2026}"),
+        "laquo" => Some("\u{00AB}"),
+        "raquo" => Some("\u{00BB}"),
+        "copy" => Some("\u{00A9}"),
+        "reg" => Some("\u{00AE}"),
+        "trade" => Some("\u{2122}"),
+        "bull" => Some("\u{2022}"),
+        "middot" => Some("\u{00B7}"),
+        _ => None,
+    }
+}
+
+fn push_escaped_general_ref(out: &mut String, r: &quick_xml::events::BytesRef<'_>) {
+    if let Ok(Some(ch)) = r.resolve_char_ref() {
+        let mut buf = [0u8; 4];
+        out.push_str(&xml_escape(ch.encode_utf8(&mut buf)));
+        return;
+    }
+    if let Some(decoded) = decode_safe_article_entity(r.as_ref()) {
+        out.push_str(&xml_escape(decoded));
+    }
+}
+
+/// Sanitizes attributes for an allowlisted article tag.
+/// Returns `Ok(Some(formatted_attrs))` to emit, or `Ok(None)` when a required
+/// attribute (`img src` or `a href`) is missing, duplicated, or unsafe.
+fn sanitize_element_attributes(
+    tag: &'static str,
+    elem: &quick_xml::events::BytesStart<'_>,
+    valid_image_map: &HashMap<String, String>,
+) -> Result<Option<String>, AppError> {
+    let mut attrs_out = String::new();
+    let mut seen_attrs: HashSet<String> = HashSet::new();
+    let mut has_valid_href = false;
+    let mut has_valid_src = false;
+
+    for attr_res in elem.attributes() {
+        let attr = attr_res
+            .map_err(|_| AppError::validation("Atributo XHTML malformado en el artículo."))?;
+        let key = attr.key.as_ref();
+        // Reject namespace-prefixed attributes (e.g., xlink:href, xml:base).
+        if key.contains(':') {
+            continue;
+        }
+        let key = key.to_ascii_lowercase();
+        let val = attr
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(|_| AppError::validation("Valor de atributo XHTML inválido."))?;
+        let trimmed = val.trim();
+
+        // Reject duplicate critical link/image attributes to prevent parser differentials.
+        if !seen_attrs.insert(key.clone()) {
+            if (tag == "a" && key == "href") || (tag == "img" && key == "src") {
+                return Ok(None);
+            }
+            continue;
+        }
+
+        match (tag, key.as_str()) {
+            (_, "id") => {
+                if is_safe_article_id(trimmed) {
+                    attrs_out.push_str(" id=\"");
+                    attrs_out.push_str(trimmed);
+                    attrs_out.push('"');
+                }
+            }
+            (_, "lang") => {
+                if is_safe_lang_attr(trimmed) {
+                    attrs_out.push_str(" lang=\"");
+                    attrs_out.push_str(trimmed);
+                    attrs_out.push('"');
+                }
+            }
+            (_, "dir") => {
+                let lower = trimmed.to_ascii_lowercase();
+                if matches!(lower.as_str(), "ltr" | "rtl" | "auto") {
+                    attrs_out.push_str(" dir=\"");
+                    attrs_out.push_str(&lower);
+                    attrs_out.push('"');
+                }
+            }
+            ("a", "href") => {
+                if let Some(frag) = trimmed.strip_prefix('#') {
+                    if is_safe_article_id(frag) {
+                        attrs_out.push_str(" href=\"#");
+                        attrs_out.push_str(frag);
+                        attrs_out.push('"');
+                        has_valid_href = true;
+                    } else {
+                        return Ok(None);
+                    }
+                } else if let Ok(validated) = crate::validation::validate_external_http_url(trimmed)
+                {
+                    attrs_out.push_str(" href=\"");
+                    attrs_out.push_str(&xml_escape(validated.as_str()));
+                    attrs_out.push('"');
+                    has_valid_href = true;
+                } else {
+                    return Ok(None);
+                }
+            }
+            ("a", "title") | ("img", "title") => {
+                let clean = truncate_clean_text(trimmed, 300);
+                if !clean.is_empty() {
+                    attrs_out.push_str(" title=\"");
+                    attrs_out.push_str(&xml_escape(&clean));
+                    attrs_out.push('"');
+                }
+            }
+            ("img", "src") => {
+                if !is_valid_image_placeholder(trimmed) {
+                    return Ok(None);
+                }
+                let Some(mapped) = valid_image_map.get(trimmed) else {
+                    return Ok(None);
+                };
+                if !is_safe_epub_image_rel_path(mapped) {
+                    return Ok(None);
+                }
+                attrs_out.push_str(" src=\"");
+                attrs_out.push_str(&xml_escape(mapped));
+                attrs_out.push('"');
+                has_valid_src = true;
+            }
+            ("img", "alt") => {
+                let clean = truncate_clean_text(trimmed, 400);
+                if !clean.is_empty() {
+                    attrs_out.push_str(" alt=\"");
+                    attrs_out.push_str(&xml_escape(&clean));
+                    attrs_out.push('"');
+                }
+            }
+            ("img", "width") | ("img", "height") => {
+                if let Some(num) = parse_bounded_positive_int(trimmed, 10_000) {
+                    attrs_out.push(' ');
+                    attrs_out.push_str(&key);
+                    attrs_out.push_str("=\"");
+                    attrs_out.push_str(&num);
+                    attrs_out.push('"');
+                }
+            }
+            ("td", "colspan") | ("td", "rowspan") | ("th", "colspan") | ("th", "rowspan") => {
+                if let Some(num) = parse_bounded_positive_int(trimmed, 64) {
+                    attrs_out.push(' ');
+                    attrs_out.push_str(&key);
+                    attrs_out.push_str("=\"");
+                    attrs_out.push_str(&num);
+                    attrs_out.push('"');
+                }
+            }
+            ("ol", "start") => {
+                if let Some(num) = parse_bounded_signed_int(trimmed, -10_000, 10_000) {
+                    attrs_out.push_str(" start=\"");
+                    attrs_out.push_str(&num);
+                    attrs_out.push('"');
+                }
+            }
+            ("time", "datetime") if is_safe_datetime_attr(trimmed) => {
+                attrs_out.push_str(" datetime=\"");
+                attrs_out.push_str(&xml_escape(trimmed));
+                attrs_out.push('"');
+            }
+            _ => {}
+        }
+    }
+
+    if tag == "a" && !has_valid_href {
+        return Ok(None);
+    }
+    if tag == "img" && !has_valid_src {
+        return Ok(None);
+    }
+
+    Ok(Some(attrs_out))
+}
+
+enum OpenFrameAction {
+    Emit(&'static str),
+    Unwrap,
+    Drop,
+    Void,
+}
+
+struct OpenFrame {
+    raw_local: String,
+    action: OpenFrameAction,
+}
+
+/// Strict Rust-side XHTML allowlist sanitizer and re-serializer backed by `quick-xml`.
+/// Drops dangerous subtrees, strips DTDs/PIs/comments/prefixed elements, validates
+/// every attribute, rewrites valid `__LIBRORY_IMG_N__` placeholders to `../images/...`,
+/// drops failed or unknown `<img>` tags at token level, and emits guaranteed well-formed XHTML.
+pub(crate) fn sanitize_article_body_xhtml(
+    raw_xhtml: &str,
+    valid_image_map: &HashMap<String, String>,
+) -> Result<String, AppError> {
+    if raw_xhtml.len() > MAX_BODY_XHTML_BYTES {
+        return Err(AppError::validation(
+            "El contenido del artículo supera el límite máximo permitido (4 MB).",
+        ));
+    }
+
+    let mut reader = Reader::from_str(raw_xhtml);
+    reader.config_mut().check_end_names = true;
+    reader.config_mut().allow_unmatched_ends = false;
+    reader.config_mut().allow_dangling_amp = false;
+
+    let mut out = String::with_capacity(raw_xhtml.len().min(65_536));
+    let mut open_stack: Vec<OpenFrame> = Vec::new();
+    let mut drop_depth: usize = 0;
+    let mut void_depth: usize = 0;
+    let mut event_count: usize = 0;
+
+    loop {
+        if out.len() > MAX_SANITIZE_OUTPUT_BYTES {
+            return Err(AppError::validation(
+                "El contenido sanitizado del artículo excede el tamaño máximo permitido.",
+            ));
+        }
+
+        let event = reader
+            .read_event()
+            .map_err(|_| AppError::validation("El contenido XHTML del artículo no es válido."))?;
+
+        event_count += 1;
+        if event_count > MAX_SANITIZE_BODY_EVENTS {
+            return Err(AppError::validation(
+                "El artículo contiene demasiados nodos HTML para procesarse de forma segura.",
+            ));
+        }
+
+        match event {
+            Event::Start(e) => {
+                if open_stack.len() >= MAX_SANITIZE_BODY_DEPTH {
+                    return Err(AppError::validation(
+                        "El artículo excede la profundidad máxima de anidamiento permitida.",
+                    ));
+                }
+                let local_lower = e.local_name().as_ref().to_ascii_lowercase();
+                let is_prefixed = e.name().as_ref().contains(':');
+
+                if drop_depth > 0 || void_depth > 0 {
+                    drop_depth += 1;
+                    open_stack.push(OpenFrame {
+                        raw_local: local_lower,
+                        action: OpenFrameAction::Drop,
+                    });
+                    continue;
+                }
+
+                if is_prefixed {
+                    if is_drop_subtree_tag(&local_lower) {
+                        drop_depth += 1;
+                        open_stack.push(OpenFrame {
+                            raw_local: local_lower,
+                            action: OpenFrameAction::Drop,
+                        });
+                    } else {
+                        open_stack.push(OpenFrame {
+                            raw_local: local_lower,
+                            action: OpenFrameAction::Unwrap,
+                        });
+                    }
+                    continue;
+                }
+
+                if is_drop_subtree_tag(&local_lower) {
+                    drop_depth += 1;
+                    open_stack.push(OpenFrame {
+                        raw_local: local_lower,
+                        action: OpenFrameAction::Drop,
+                    });
+                    continue;
+                }
+
+                let Some(canonical_tag) = canonical_allowed_article_tag(&local_lower) else {
+                    open_stack.push(OpenFrame {
+                        raw_local: local_lower,
+                        action: OpenFrameAction::Unwrap,
+                    });
+                    continue;
+                };
+
+                let Some(attrs) = sanitize_element_attributes(canonical_tag, &e, valid_image_map)?
+                else {
+                    if canonical_tag == "a" {
+                        open_stack.push(OpenFrame {
+                            raw_local: local_lower,
+                            action: OpenFrameAction::Unwrap,
+                        });
+                    } else {
+                        drop_depth += 1;
+                        open_stack.push(OpenFrame {
+                            raw_local: local_lower,
+                            action: OpenFrameAction::Drop,
+                        });
+                    }
+                    continue;
+                };
+
+                if is_void_article_tag(canonical_tag) {
+                    out.push('<');
+                    out.push_str(canonical_tag);
+                    out.push_str(&attrs);
+                    out.push_str("/>");
+                    void_depth += 1;
+                    open_stack.push(OpenFrame {
+                        raw_local: local_lower,
+                        action: OpenFrameAction::Void,
+                    });
+                } else {
+                    out.push('<');
+                    out.push_str(canonical_tag);
+                    out.push_str(&attrs);
+                    out.push('>');
+                    open_stack.push(OpenFrame {
+                        raw_local: local_lower,
+                        action: OpenFrameAction::Emit(canonical_tag),
+                    });
+                }
+            }
+            Event::Empty(e) => {
+                if drop_depth > 0 || void_depth > 0 {
+                    continue;
+                }
+                if e.name().as_ref().contains(':') {
+                    continue;
+                }
+                let local_lower = e.local_name().as_ref().to_ascii_lowercase();
+                if is_drop_subtree_tag(&local_lower) {
+                    continue;
+                }
+                let Some(canonical_tag) = canonical_allowed_article_tag(&local_lower) else {
+                    continue;
+                };
+                let Some(attrs) = sanitize_element_attributes(canonical_tag, &e, valid_image_map)?
+                else {
+                    continue;
+                };
+                out.push('<');
+                out.push_str(canonical_tag);
+                out.push_str(&attrs);
+                out.push_str("/>");
+            }
+            Event::End(e) => {
+                let end_local = e.local_name().as_ref().to_ascii_lowercase();
+                let Some(frame) = open_stack.pop() else {
+                    return Err(AppError::validation(
+                        "El contenido XHTML del artículo contiene una etiqueta de cierre sin abrir.",
+                    ));
+                };
+                if frame.raw_local != end_local {
+                    return Err(AppError::validation(
+                        "El contenido XHTML del artículo contiene etiquetas desbalanceadas.",
+                    ));
+                }
+                match frame.action {
+                    OpenFrameAction::Emit(tag) => {
+                        out.push_str("</");
+                        out.push_str(tag);
+                        out.push('>');
+                    }
+                    OpenFrameAction::Unwrap => {}
+                    OpenFrameAction::Drop => {
+                        drop_depth = drop_depth.saturating_sub(1);
+                    }
+                    OpenFrameAction::Void => {
+                        void_depth = void_depth.saturating_sub(1);
+                    }
+                }
+            }
+            Event::Text(t) if drop_depth == 0 && void_depth == 0 => {
+                out.push_str(&xml_escape(&t.xml10_content()));
+            }
+            Event::CData(c) if drop_depth == 0 && void_depth == 0 => {
+                out.push_str(&xml_escape(&c));
+            }
+            Event::GeneralRef(r) if drop_depth == 0 && void_depth == 0 => {
+                push_escaped_general_ref(&mut out, &r);
+            }
+            Event::DocType(_) | Event::PI(_) | Event::Comment(_) | Event::Decl(_) => {}
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+
+    while let Some(frame) = open_stack.pop() {
+        if let OpenFrameAction::Emit(tag) = frame.action {
+            out.push_str("</");
+            out.push_str(tag);
+            out.push('>');
+        }
+    }
+
+    Ok(out.trim().to_string())
 }
 
 fn sanitize_toc_anchor_id(raw: &str) -> Option<String> {
@@ -493,21 +1154,60 @@ fn format_epub_modified_utc() -> String {
     }
 }
 
-/// Removes an `<img ...>` tag containing the given placeholder token in linear O(N) time.
+/// Removes an `<img ...>` tag containing the given placeholder token in linear O(N) time,
+/// respecting quoted attribute values so `alt="a > b"` does not terminate the tag early.
+#[cfg(test)]
 fn strip_failed_image_placeholder(xhtml: &str, placeholder: &str) -> String {
     let mut out = String::with_capacity(xhtml.len());
     let mut rest = xhtml;
+
+    let find_tag_end = |s: &str| -> Option<usize> {
+        let mut quote: Option<char> = None;
+        for (idx, ch) in s.char_indices() {
+            match quote {
+                Some(q) if ch == q => quote = None,
+                Some(_) => {}
+                None if ch == '"' || ch == '\'' => quote = Some(ch),
+                None if ch == '>' => return Some(idx),
+                None => {}
+            }
+        }
+        None
+    };
 
     while let Some(pos) = rest.find(placeholder) {
         let before = &rest[..pos];
         let after = &rest[pos + placeholder.len()..];
         let img_start = before.rfind("<img").or_else(|| before.rfind("<IMG"));
         if let Some(start) = img_start {
-            // Ensure no tag boundary `>` appeared between `<img` and the placeholder.
-            if !before[start..].contains('>') {
-                if let Some(rel_end) = after.find('>') {
+            // Ensure no unquoted tag boundary `>` appeared between `<img` and the placeholder.
+            if find_tag_end(&before[start..]).is_none() {
+                let mut quote: Option<char> = None;
+                for ch in before[start..].chars() {
+                    match quote {
+                        Some(q) if ch == q => quote = None,
+                        Some(_) => {}
+                        None if ch == '"' || ch == '\'' => quote = Some(ch),
+                        None => {}
+                    }
+                }
+                let end_scan = after;
+                let mut rel_end = None;
+                for (idx, ch) in end_scan.char_indices() {
+                    match quote {
+                        Some(q) if ch == q => quote = None,
+                        Some(_) => {}
+                        None if ch == '"' || ch == '\'' => quote = Some(ch),
+                        None if ch == '>' => {
+                            rel_end = Some(idx);
+                            break;
+                        }
+                        None => {}
+                    }
+                }
+                if let Some(end_idx) = rel_end {
                     out.push_str(&before[..start]);
-                    rest = &after[rel_end + 1..];
+                    rest = &after[end_idx + 1..];
                     continue;
                 }
             }
@@ -850,7 +1550,7 @@ pub async fn fetch_web_article_html_service(raw_url: String) -> Result<FetchedWe
         client,
         &requested_url,
         MAX_HTML_BYTES,
-        Duration::from_secs(20),
+        MAX_HTML_FETCH_TIMEOUT,
         "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
         true,
     )
@@ -874,7 +1574,7 @@ pub async fn fetch_web_image_preview_service(raw_url: String) -> Result<Vec<u8>,
         client,
         &raw_url,
         MAX_SINGLE_IMAGE_BYTES,
-        Duration::from_secs(12),
+        MAX_IMAGE_FETCH_TIMEOUT,
         "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.8",
         false,
     )
@@ -894,7 +1594,7 @@ async fn download_single_image(client: &Client, raw_url: &str) -> Option<(Vec<u8
         client,
         raw_url,
         MAX_SINGLE_IMAGE_BYTES,
-        Duration::from_secs(12),
+        MAX_IMAGE_FETCH_TIMEOUT,
         "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.8",
         false,
     )
@@ -909,13 +1609,21 @@ pub async fn save_web_article_epub_service(
     input: SaveWebArticleEpubInput,
 ) -> Result<SavedWebArticleEpubReport, AppError> {
     validate_item_id(&input.item_id).map_err(AppError::validation)?;
-    let title: String = input.title.trim().chars().take(512).collect();
+    let title = truncate_clean_text(&input.title, 512);
     if title.is_empty() {
         return Err(AppError::validation(
             "El título del artículo no puede estar vacío.",
         ));
     }
-    let author: String = input.author.trim().chars().take(256).collect();
+    let author = truncate_clean_text(&input.author, 256);
+    let site_name = input
+        .site_name
+        .map(|s| truncate_clean_text(&s, MAX_SITE_NAME_CHARS))
+        .filter(|s| !s.is_empty());
+    let published_at = input
+        .published_at
+        .map(|s| truncate_clean_text(&s, MAX_PUBLISHED_AT_CHARS))
+        .filter(|s| !s.is_empty());
     if input.body_xhtml.trim().is_empty() {
         return Err(AppError::validation(
             "El contenido del artículo está vacío.",
@@ -962,22 +1670,26 @@ pub async fn save_web_article_epub_service(
 
     if !unique_urls.is_empty() {
         if let Ok(client) = get_ssrf_safe_client() {
-            type DownloadedImageEntry = (String, Option<(Vec<u8>, &'static str)>);
-            let results: Vec<DownloadedImageEntry> =
-                stream::iter(unique_urls.into_iter().map(|url| async move {
-                    let res = download_single_image(client, &url).await;
-                    (url, res)
-                }))
-                .buffer_unordered(IMAGE_FETCH_CONCURRENCY)
-                .collect()
-                .await;
+            let total_unique = unique_urls.len();
+            let mut fetch_stream = stream::iter(unique_urls.into_iter().map(|url| async move {
+                let res = download_single_image(client, &url).await;
+                (url, res)
+            }))
+            .buffer_unordered(IMAGE_FETCH_CONCURRENCY);
 
             let mut total_bytes: usize = 0;
-            for (url, res) in results {
+            let mut processed: usize = 0;
+            while let Some((url, res)) = fetch_stream.next().await {
+                processed += 1;
                 if let Some((bytes, mime)) = res {
                     if total_bytes.saturating_add(bytes.len()) <= MAX_TOTAL_IMAGES_BYTES {
                         total_bytes += bytes.len();
                         downloaded.insert(url, (bytes, mime));
+                        if total_bytes >= MAX_TOTAL_IMAGES_BYTES {
+                            failed_images = failed_images
+                                .saturating_add(total_unique.saturating_sub(processed) as u32);
+                            break;
+                        }
                     } else {
                         failed_images += 1;
                     }
@@ -991,24 +1703,20 @@ pub async fn save_web_article_epub_service(
     }
 
     let mut embedded: Vec<EmbeddedRasterImage> = Vec::new();
-    let mut final_body_xhtml = input.body_xhtml;
     let mut embedded_images_count: u32 = 0;
     let mut body_zip_by_url: HashMap<String, String> = HashMap::new();
+    let mut valid_image_map: HashMap<String, String> = HashMap::new();
 
     for (idx, url) in body_image_urls.iter().enumerate() {
         let placeholder = format!("__LIBRORY_IMG_{idx}__");
         if let Some(existing_zip) = body_zip_by_url.get(url) {
-            let from = format!("src=\"{placeholder}\"");
-            let to = format!("src=\"../{existing_zip}\"");
-            final_body_xhtml = final_body_xhtml.replace(&from, &to);
+            valid_image_map.insert(placeholder, format!("../{existing_zip}"));
             continue;
         }
         if let Some((bytes, mime)) = downloaded.remove(url) {
             if let Some(ext) = raster_extension_for_mime(mime) {
                 let rel_path = format!("images/img_{idx:03}.{ext}");
-                let from = format!("src=\"{placeholder}\"");
-                let to = format!("src=\"../{rel_path}\"");
-                final_body_xhtml = final_body_xhtml.replace(&from, &to);
+                valid_image_map.insert(placeholder, format!("../{rel_path}"));
                 body_zip_by_url.insert(url.clone(), rel_path.clone());
                 embedded.push(EmbeddedRasterImage {
                     zip_rel_path: rel_path,
@@ -1018,10 +1726,15 @@ pub async fn save_web_article_epub_service(
                     bytes,
                 });
                 embedded_images_count += 1;
-                continue;
             }
         }
-        final_body_xhtml = strip_failed_image_placeholder(&final_body_xhtml, &placeholder);
+    }
+
+    let final_body_xhtml = sanitize_article_body_xhtml(&input.body_xhtml, &valid_image_map)?;
+    if final_body_xhtml.is_empty() {
+        return Err(AppError::validation(
+            "El contenido del artículo quedó vacío tras la sanitización.",
+        ));
     }
 
     // Mark cover image (if available) with `properties="cover-image"`.
@@ -1049,8 +1762,6 @@ pub async fn save_web_article_epub_service(
     }
 
     let item_id = input.item_id;
-    let site_name = input.site_name;
-    let published_at = input.published_at;
     let reading_minutes = input.reading_minutes;
     let toc_entries = input.toc_entries;
 
@@ -1316,5 +2027,168 @@ mod tests {
         assert!(FetchedWebPage::decl(&cfg).contains("finalUrl"));
         assert!(SaveWebArticleEpubInput::decl(&cfg).contains("bodyXhtml"));
         assert!(SavedWebArticleEpubReport::decl(&cfg).contains("embeddedImages"));
+    }
+
+    #[test]
+    fn fetch_hardening_helpers_block_downgrades_nonstandard_ports_and_bad_content_types() {
+        let https_url = Url::parse("https://example.org/a").unwrap();
+        let http_url = Url::parse("http://example.org/b").unwrap();
+        let https_next = Url::parse("https://cdn.example.org/b").unwrap();
+        assert!(ensure_no_scheme_downgrade(&https_url, &http_url).is_err());
+        assert!(ensure_no_scheme_downgrade(&https_url, &https_next).is_ok());
+        assert!(ensure_no_scheme_downgrade(&http_url, &https_next).is_ok());
+
+        assert!(ensure_standard_web_port(&Url::parse("https://example.org/").unwrap()).is_ok());
+        assert!(ensure_standard_web_port(&Url::parse("http://example.org:80/").unwrap()).is_ok());
+        assert!(ensure_standard_web_port(&Url::parse("https://example.org:443/").unwrap()).is_ok());
+        assert!(
+            ensure_standard_web_port(&Url::parse("http://example.org:8080/").unwrap()).is_err()
+        );
+        assert!(ensure_standard_web_port(&Url::parse("https://example.org:22/").unwrap()).is_err());
+
+        assert!(is_allowed_html_media_type(&content_type_essence("")));
+        assert!(is_allowed_html_media_type(&content_type_essence(
+            "TEXT/HTML; charset=utf-8"
+        )));
+        assert!(is_allowed_html_media_type(&content_type_essence(
+            "application/xhtml+xml; charset=UTF-8"
+        )));
+        assert!(is_allowed_html_media_type(&content_type_essence(
+            "application/xml"
+        )));
+        assert!(!is_allowed_html_media_type(&content_type_essence(
+            "application/json; profile=\"text/html\""
+        )));
+        assert!(!is_allowed_html_media_type(&content_type_essence(
+            "text/plain"
+        )));
+        assert!(!is_allowed_html_media_type(&content_type_essence(
+            "image/svg+xml"
+        )));
+    }
+
+    #[test]
+    fn xml_escape_strips_noncharacters_and_control_bytes() {
+        let raw = "A\0B\x07C\u{FFFE}D\u{FFFF}E\n\t\r<>&\"'";
+        assert_eq!(xml_escape(raw), "ABCDE\n\t\r&lt;&gt;&amp;&quot;&#39;");
+    }
+
+    #[test]
+    fn strip_failed_image_placeholder_handles_gt_inside_quoted_alt() {
+        let input = r#"<p>Inicio</p><img alt="a > b" src="__LIBRORY_IMG_1__" /><p>Fin</p>"#;
+        let out = strip_failed_image_placeholder(input, "__LIBRORY_IMG_1__");
+        assert_eq!(out, "<p>Inicio</p><p>Fin</p>");
+    }
+
+    #[test]
+    fn rust_xhtml_sanitizer_drops_dangerous_subtrees_attrs_dtd_and_failed_images() {
+        let mut image_map = HashMap::new();
+        image_map.insert(
+            "__LIBRORY_IMG_0__".to_string(),
+            "../images/img_000.png".to_string(),
+        );
+
+        let raw = concat!(
+            r#"<?xml version="1.0"?>"#,
+            r#"<!DOCTYPE html [<!ENTITY xxe "boom">]>"#,
+            r#"<!-- secret comment -->"#,
+            r#"<div onclick="evil()" style="color:red" data-x="1" id="sec-1">"#,
+            r#"<script>alert(1)</script>"#,
+            r#"<style>body{display:none}</style>"#,
+            r#"<svg><circle cx="10"/></svg>"#,
+            r#"<math><mi>x</mi></math>"#,
+            r#"<iframe src="https://evil.example">fallback</iframe>"#,
+            r#"<form><input name="p"/><button>Go</button></form>"#,
+            r#"<p lang="es" dir="ltr">Hola <![CDATA[<seguro>]]> &amp; &#233;.</p>"#,
+            r#"<p><a href="https://example.org/ok" onclick="x()" title="Ref">Ok</a> "#,
+            r#"<a href="javascript:alert(1)">JS</a> "#,
+            r#"<a href="&#106;avascript:alert(2)">EntityJS</a> "#,
+            r#"<a href="http://127.0.0.1/secret">Local</a> "#,
+            r##"<a href="#sec-1">Frag</a></p>"##,
+            r#"<img src="__LIBRORY_IMG_0__" alt="Diag" width="320" height="240" onerror="x()"/>"#,
+            r#"<img alt="a > b" src="__LIBRORY_IMG_1__" />"#,
+            r#"<img src="https://evil.example/track.png" alt="remote"/>"#,
+            r#"<table><tr><th colspan="2" rowspan="999">H</th></tr><tr><td><![CDATA[v]]></td></tr></table>"#,
+            r#"<ol start="3"><li><time datetime="2026-12-27">hoy</time></li></ol>"#,
+            r#"<customtag>Conservado</customtag>"#,
+            r#"<p id="1bad">mal id</p>"#,
+            r#"</div>"#,
+        );
+
+        let clean = sanitize_article_body_xhtml(raw, &image_map).unwrap();
+        assert!(!clean.contains("DOCTYPE"));
+        assert!(!clean.contains("ENTITY"));
+        assert!(!clean.contains("secret comment"));
+        assert!(!clean.contains("<?xml"));
+        assert!(!clean.contains("<script"));
+        assert!(!clean.contains("alert(1)"));
+        assert!(!clean.contains("<style"));
+        assert!(!clean.contains("<svg"));
+        assert!(!clean.contains("<math"));
+        assert!(!clean.contains("<iframe"));
+        assert!(!clean.contains("fallback"));
+        assert!(!clean.contains("<form"));
+        assert!(!clean.contains("onclick"));
+        assert!(!clean.contains("onerror"));
+        assert!(!clean.contains("style="));
+        assert!(!clean.contains("data-x"));
+        assert!(!clean.contains("javascript:"));
+        assert!(!clean.contains("127.0.0.1"));
+        assert!(!clean.contains("evil.example"));
+        assert!(!clean.contains("__LIBRORY_IMG_1__"));
+        assert!(!clean.contains("a &gt; b"));
+        assert!(!clean.contains("rowspan=\"999\""));
+        assert!(!clean.contains("customtag"));
+        assert!(!clean.contains("id=\"1bad\""));
+        assert!(!clean.contains("<![CDATA["));
+
+        assert!(clean.contains(r#"<div id="sec-1">"#));
+        assert!(clean.contains(r#"<p lang="es" dir="ltr">Hola &lt;seguro&gt; &amp; é.</p>"#));
+        assert!(clean.contains(r#"<a href="https://example.org/ok" title="Ref">Ok</a>"#));
+        assert!(clean.contains("Ok</a> JS EntityJS Local <a href=\"#sec-1\">Frag</a>"));
+        assert!(clean.contains(r##"<a href="#sec-1">Frag</a>"##));
+        assert!(clean
+            .contains(r#"<img src="../images/img_000.png" alt="Diag" width="320" height="240"/>"#));
+        assert!(clean.contains(r#"<th colspan="2">H</th>"#));
+        assert!(
+            clean.contains(r#"<ol start="3"><li><time datetime="2026-12-27">hoy</time></li></ol>"#)
+        );
+        assert!(clean.contains("Conservado"));
+        assert!(clean.contains("<p>mal id</p>"));
+
+        // Duplicate href/src must either fail strict XML parsing or be unwrapped/dropped.
+        let dup_href =
+            r#"<p><a href="https://example.org/a" href="javascript:alert(3)">Dup</a></p>"#;
+        if let Ok(dup_clean) = sanitize_article_body_xhtml(dup_href, &image_map) {
+            assert!(!dup_clean.contains("javascript:"));
+            assert!(!dup_clean.contains("<a"));
+        }
+        let dup_src = r#"<img src="__LIBRORY_IMG_0__" src="__LIBRORY_IMG_1__" alt="dup"/>"#;
+        if let Ok(dup_img_clean) = sanitize_article_body_xhtml(dup_src, &image_map) {
+            assert!(!dup_img_clean.contains("<img"));
+        }
+
+        // Verify sanitized output re-parses cleanly with strict quick-xml check_end_names=true.
+        let mut check = Reader::from_str(&clean);
+        check.config_mut().check_end_names = true;
+        while !matches!(check.read_event().unwrap(), Event::Eof) {}
+    }
+
+    #[test]
+    fn rust_xhtml_sanitizer_rejects_malformed_xml_and_excessive_nesting() {
+        let image_map = HashMap::new();
+        assert!(sanitize_article_body_xhtml("<p><div></p></div>", &image_map).is_err());
+
+        let deep = format!("{}{}", "<div>".repeat(70), "</div>".repeat(70));
+        assert!(sanitize_article_body_xhtml(&deep, &image_map).is_err());
+
+        // Namespace-prefixed elements must never be emitted.
+        let prefixed =
+            r#"<p><evil:script>bad()</evil:script><x:a href="https://example.org">ok</x:a></p>"#;
+        let clean = sanitize_article_body_xhtml(prefixed, &image_map).unwrap();
+        assert!(!clean.contains("bad()"));
+        assert!(!clean.contains("evil:"));
+        assert!(!clean.contains("x:a"));
+        assert!(clean.contains("ok"));
     }
 }

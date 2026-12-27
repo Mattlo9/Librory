@@ -30,7 +30,6 @@ import { useItemIndexStatus } from '@/features/search/hooks/useBookContentSearch
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
 import { getDisplayDomain, isSafeHttpUrl } from '@/lib/validation';
-import { openExternalUrl } from '@/services/fileService';
 import { useIndexingStore } from '@/store/indexingStore';
 import { useNavigationStore } from '@/store/navigationStore';
 import type { LibraryItemWithRelations } from '@/types/domain';
@@ -120,7 +119,11 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
           {hasSourceUrl && item.source_url ? (
             <button
               type="button"
-              onClick={() => void openExternalUrl(item.source_url ?? '')}
+              onClick={() =>
+                useNavigationStore
+                  .getState()
+                  .requestOpenExternalUrl(item.source_url ?? '')
+              }
               title={item.source_url}
               className="inline-flex max-w-full items-center gap-1 rounded text-[11px] font-medium text-accent-brand hover:underline outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >

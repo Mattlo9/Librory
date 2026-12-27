@@ -1,8 +1,28 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useState } from 'react';
+import { AlertTriangle, ExternalLink } from 'lucide-react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useImportTrigger } from '@/app/ImportHost';
+import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { useDeleteItem } from '@/features/library/hooks/useLibraryMutations';
 import { useHasSampleItems } from '@/features/library/hooks/useSampleLibrary';
+import { isSafeHttpUrl } from '@/lib/validation';
+import { openExternalUrl } from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
 import type {
   LibraryItemWithRelations,
@@ -181,6 +201,154 @@ const SaveArticleDialogHost = memo(function SaveArticleDialogHost({
   );
 });
 
+const ExternalLinkConfirmDialogHost = memo(
+  function ExternalLinkConfirmDialogHost() {
+    const pendingExternalUrl = useNavigationStore((s) => s.pendingExternalUrl);
+    const clearPendingExternalUrl = useNavigationStore(
+      (s) => s.clearPendingExternalUrl,
+    );
+
+    const parsed = useMemo(() => {
+      if (!pendingExternalUrl || !isSafeHttpUrl(pendingExternalUrl)) {
+        return null;
+      }
+      try {
+        const url = new URL(pendingExternalUrl);
+        const isInsecureHttp = url.protocol === 'http:';
+        const isCustomPort =
+          url.port !== '' &&
+          !(
+            (url.protocol === 'https:' && url.port === '443') ||
+            (url.protocol === 'http:' && url.port === '80')
+          );
+        const isPunycode = url.hostname.toLowerCase().includes('xn--');
+        return {
+          raw: pendingExternalUrl,
+          protocol: url.protocol,
+          hostname: url.hostname,
+          port: url.port,
+          isInsecureHttp,
+          isCustomPort,
+          isPunycode,
+        };
+      } catch {
+        return null;
+      }
+    }, [pendingExternalUrl]);
+
+    const handleConfirm = useCallback(() => {
+      if (!parsed) {
+        clearPendingExternalUrl();
+        return;
+      }
+      const targetUrl = parsed.raw;
+      clearPendingExternalUrl();
+      if (isSafeHttpUrl(targetUrl)) {
+        void openExternalUrl(targetUrl).catch(() => {});
+      }
+    }, [clearPendingExternalUrl, parsed]);
+
+    if (!parsed) return null;
+
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) clearPendingExternalUrl();
+        }}
+      >
+        <DialogContent className="border-border bg-card sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+              <ExternalLink className="size-4 text-accent-brand" />
+              <span>Abrir enlace externo</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Este enlace se abrirá fuera de Librory en tu navegador
+              predeterminado. Verifica el destino antes de continuar.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-md border border-border/80 bg-secondary/25 px-3 py-2 text-xs">
+              <dt className="text-muted-foreground">Protocolo</dt>
+              <dd className="flex flex-wrap items-center gap-1.5 font-mono text-foreground">
+                <span>{parsed.protocol}</span>
+                {parsed.isInsecureHttp ? (
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                    conexión sin cifrar
+                  </span>
+                ) : null}
+              </dd>
+
+              <dt className="text-muted-foreground">Dominio</dt>
+              <dd className="break-all font-mono text-foreground">
+                {parsed.hostname}
+              </dd>
+
+              {parsed.isCustomPort ? (
+                <>
+                  <dt className="text-muted-foreground">Puerto</dt>
+                  <dd className="font-mono text-amber-700 dark:text-amber-300">
+                    {parsed.port} (no estándar)
+                  </dd>
+                </>
+              ) : null}
+            </dl>
+
+            {parsed.isInsecureHttp || parsed.isCustomPort || parsed.isPunycode ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-200"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                <div className="space-y-0.5">
+                  {parsed.isInsecureHttp ? (
+                    <p>Este enlace usa HTTP sin cifrar.</p>
+                  ) : null}
+                  {parsed.isCustomPort ? (
+                    <p>El enlace apunta al puerto no estándar {parsed.port}.</p>
+                  ) : null}
+                  {parsed.isPunycode ? (
+                    <p>
+                      El dominio utiliza codificación punycode (caracteres
+                      internacionales).
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium text-muted-foreground">
+                URL completa
+              </p>
+              <div className="max-h-28 overflow-y-auto rounded-md border border-border bg-secondary/40 px-3 py-2 font-mono text-xs break-all text-foreground">
+                {parsed.raw}
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={clearPendingExternalUrl}
+            >
+              Cancelar
+            </Button>
+            <Button type="button" size="sm" onClick={handleConfirm}>
+              <ExternalLink className="size-3.5" />
+              Abrir enlace externo
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  },
+);
+
 export interface ShelfDialogState {
   open: boolean;
   editingShelf: ShelfWithCount | null;
@@ -314,6 +482,8 @@ export function GlobalModalsHost({
           }}
         />
       ) : null}
+
+      <ExternalLinkConfirmDialogHost />
     </>
   );
 }

@@ -29,8 +29,13 @@ pub const MAX_EPUB_ASSET_BYTES: usize = 15 * 1024 * 1024; // 15 MiB
 pub const MAX_EPUB_SPINE_CHAPTERS: usize = 2_000;
 pub const MAX_EPUB_TOC_DEPTH: usize = 16;
 pub const MAX_EPUB_TOC_ENTRIES: usize = 5_000;
+const MAX_EPUB_INDEX_DECOMPRESSED_BYTES: usize = 128 * 1024 * 1024; // 128 MiB
+const MAX_EPUB_HEADING_SCAN_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
+const EPUB_HEADING_PREFIX_BYTES: usize = 8192;
+const MAX_HTML_XML_EVENTS: usize = 250_000;
 const MAX_EPUB_DECOMPRESSION_RATIO: u64 = 120;
 const RATIO_EXEMPT_BYTES: u64 = 64 * 1024;
+const BOMB_CHECK_MIN_UNCOMPRESSED_BYTES: u64 = 1024 * 1024; // 1 MiB
 const EPUB_SESSION_CACHE_CAPACITY: usize = 6;
 const MAX_EPUB_ASSET_CACHE_BYTES: usize = 24 * 1024 * 1024; // 24 MiB
 const COVER_MIME_PROBE_BYTES: usize = 16;
@@ -877,45 +882,158 @@ fn get_or_open_cached_session_in_books_dir(
     get_or_open_cached_session_canonical(&canonical)
 }
 
-fn find_opf_path(
+fn find_container_opf_path(
     archive: &mut ZipArchive<File>,
     lookup: &HashMap<String, String>,
-) -> Result<String, AppError> {
-    if let Some(container_bytes) = read_zip_entry_bounded(
+) -> Result<Option<String>, AppError> {
+    let Some(container_bytes) = read_zip_entry_bounded(
         archive,
         lookup,
         "META-INF/container.xml",
         MAX_EPUB_XML_BYTES,
-    )? {
-        let container_xml = String::from_utf8_lossy(&container_bytes);
-        let mut reader = Reader::from_str(&container_xml);
-        reader.config_mut().check_end_names = false;
-        loop {
-            match reader.read_event() {
-                Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                    if e.local_name().as_ref().eq_ignore_ascii_case("rootfile") {
-                        for attr in e.attributes().flatten() {
-                            if attr
-                                .key
-                                .local_name()
-                                .as_ref()
-                                .eq_ignore_ascii_case("full-path")
-                            {
-                                if let Ok(val) = attr.normalized_value(XmlVersion::Implicit1_0) {
-                                    let p = val.trim();
-                                    if !p.is_empty() {
-                                        return Ok(p.to_string());
-                                    }
+    )?
+    else {
+        return Ok(None);
+    };
+    let container_xml = String::from_utf8_lossy(&container_bytes);
+    let mut reader = Reader::from_str(&container_xml);
+    reader.config_mut().check_end_names = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                if e.local_name().as_ref().eq_ignore_ascii_case("rootfile") {
+                    for attr in e.attributes().flatten() {
+                        if attr
+                            .key
+                            .local_name()
+                            .as_ref()
+                            .eq_ignore_ascii_case("full-path")
+                        {
+                            if let Ok(val) = attr.normalized_value(XmlVersion::Implicit1_0) {
+                                let p = val.trim();
+                                if !p.is_empty() {
+                                    return Ok(Some(p.to_string()));
                                 }
                             }
                         }
                     }
                 }
-                Ok(Event::Eof) => break,
-                Err(_) => break,
-                _ => {}
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => {
+                return Err(AppError::validation(
+                    "El archivo META-INF/container.xml del EPUB tiene XML inválido.",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Strictly validates an EPUB archive structure before publishing it into `books/`.
+/// Verifies ZIP magic/integrity, entry count, central-directory compression ratios,
+/// presence of `META-INF/container.xml`, and readability of its referenced OPF package.
+pub(crate) fn validate_epub_archive_structure(path: &Path) -> Result<(), AppError> {
+    let mut file =
+        File::open(path).map_err(|_| AppError::validation("No se pudo abrir el archivo EPUB."))?;
+    let meta = file
+        .metadata()
+        .map_err(|_| AppError::validation("No se pudo inspeccionar el archivo EPUB."))?;
+    if !meta.is_file() {
+        return Err(AppError::validation(
+            "El archivo EPUB no es un archivo regular válido.",
+        ));
+    }
+
+    let mut header = [0u8; 4];
+    file.read_exact(&mut header)
+        .map_err(|_| AppError::validation("El archivo EPUB está dañado o incompleto."))?;
+    if !validate_epub_magic(&header) {
+        return Err(AppError::validation(
+            "El archivo EPUB no tiene una firma ZIP válida.",
+        ));
+    }
+    file.rewind()
+        .map_err(|_| AppError::io("No se pudo reiniciar lectura del archivo EPUB."))?;
+
+    let mut archive = ZipArchive::new(file)
+        .map_err(|_| AppError::validation("El archivo EPUB no es un contenedor ZIP válido."))?;
+    let lookup = build_zip_lookup(&mut archive)?;
+
+    for idx in 0..archive.len() {
+        let entry = archive.by_index(idx).map_err(|_| {
+            AppError::validation("El archivo EPUB contiene una entrada ZIP inválida.")
+        })?;
+        let uncompressed = entry.size();
+        let compressed = entry.compressed_size();
+        if uncompressed > BOMB_CHECK_MIN_UNCOMPRESSED_BYTES {
+            let denom = compressed.max(1);
+            if uncompressed / denom > MAX_EPUB_DECOMPRESSION_RATIO {
+                return Err(AppError::validation(
+                    "Relación de compresión sospechosa detectada en el archivo EPUB.",
+                ));
             }
         }
+    }
+
+    let raw_opf_path = find_container_opf_path(&mut archive, &lookup)?.ok_or_else(|| {
+        AppError::validation(
+            "El archivo EPUB no contiene un META-INF/container.xml válido con ruta OPF.",
+        )
+    })?;
+    if raw_opf_path.contains('\\') || raw_opf_path.contains('\0') {
+        return Err(AppError::validation(
+            "La ruta OPF declarada en container.xml es inválida.",
+        ));
+    }
+    let opf_path = resolve_zip_relative_path("", &raw_opf_path)?;
+    if opf_path.is_empty() || opf_path.contains('\\') || opf_path.contains('\0') {
+        return Err(AppError::validation(
+            "La ruta OPF declarada en container.xml es inválida.",
+        ));
+    }
+
+    let opf_bytes = read_zip_entry_bounded(&mut archive, &lookup, &opf_path, MAX_EPUB_XML_BYTES)?
+        .ok_or_else(|| {
+        AppError::validation("El archivo OPF referenciado por container.xml no existe.")
+    })?;
+    let opf_xml = String::from_utf8_lossy(&opf_bytes);
+    let mut reader = Reader::from_str(&opf_xml);
+    reader.config_mut().check_end_names = false;
+    reader.config_mut().allow_dangling_amp = true;
+    let mut saw_package = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                if e.local_name().as_ref().eq_ignore_ascii_case("package") {
+                    saw_package = true;
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => {
+                return Err(AppError::validation(
+                    "El manifiesto OPF del EPUB tiene formato XML inválido.",
+                ));
+            }
+            _ => {}
+        }
+    }
+    if !saw_package {
+        return Err(AppError::validation(
+            "El manifiesto OPF del EPUB no contiene un elemento package válido.",
+        ));
+    }
+
+    Ok(())
+}
+
+fn find_opf_path(
+    archive: &mut ZipArchive<File>,
+    lookup: &HashMap<String, String>,
+) -> Result<String, AppError> {
+    if let Ok(Some(opf_path)) = find_container_opf_path(archive, lookup) {
+        return Ok(opf_path);
     }
 
     // Fallback scan for single-OPF packages whose container.xml is absent/malformed
@@ -1637,6 +1755,7 @@ fn parse_epub_package(
 
         if options.scan_chapter_headings {
             let mut head_cache: HashMap<String, String> = HashMap::new();
+            let mut heading_scan_bytes: usize = 0;
             for ch in &mut chapters {
                 if ch.has_toc_title || !ch.is_html {
                     continue;
@@ -1648,13 +1767,18 @@ fn parse_epub_package(
                     }
                     continue;
                 }
-                let extracted = match read_zip_entry_bounded(
+                if heading_scan_bytes >= MAX_EPUB_HEADING_SCAN_BYTES {
+                    break;
+                }
+                let extracted = match read_zip_entry_prefix_bounded(
                     archive,
                     lookup,
                     &ch.zip_path,
                     MAX_EPUB_CHAPTER_BYTES,
+                    EPUB_HEADING_PREFIX_BYTES,
                 ) {
                     Ok(Some(bytes)) => {
+                        heading_scan_bytes = heading_scan_bytes.saturating_add(bytes.len());
                         let s = String::from_utf8_lossy(&bytes);
                         extract_heading_title_from_html(&s, &ch.title)
                     }
@@ -1938,20 +2062,20 @@ pub fn read_epub_raster_asset(
     read_raster_asset_from_session(&session, &clean_zip_path)
 }
 
-fn is_skip_text_tag(tag: &str) -> bool {
-    matches!(
-        tag,
-        "script"
-            | "style"
-            | "head"
-            | "title"
-            | "svg"
-            | "noscript"
-            | "template"
-            | "iframe"
-            | "object"
-            | "embed"
-    )
+fn skip_text_tag_index(tag: &str) -> Option<usize> {
+    match tag {
+        "script" => Some(0),
+        "style" => Some(1),
+        "head" => Some(2),
+        "title" => Some(3),
+        "svg" => Some(4),
+        "noscript" => Some(5),
+        "template" => Some(6),
+        "iframe" => Some(7),
+        "object" => Some(8),
+        "embed" => Some(9),
+        _ => None,
+    }
 }
 
 fn is_block_tag(tag: &str) -> bool {
@@ -1983,7 +2107,8 @@ fn is_block_tag(tag: &str) -> bool {
     )
 }
 
-/// Fast O(N) HTML/XHTML to normalized plain text extractor without heap-heavy DOM or ReDoS risks.
+/// Fast O(N) HTML/XHTML to normalized plain text extractor with O(1) skip counters
+/// and a strict XML event budget (no heap-heavy DOM, quadratic stack scans, or ReDoS risks).
 pub fn extract_html_plain_text(markup: &str, max_chars: usize) -> String {
     let mut reader = Reader::from_str(markup);
     reader.config_mut().check_end_names = false;
@@ -1991,24 +2116,28 @@ pub fn extract_html_plain_text(markup: &str, max_chars: usize) -> String {
     reader.config_mut().allow_dangling_amp = true;
 
     let mut raw_text = String::with_capacity(markup.len().min(max_chars).min(32_768));
-    let mut skip_stack: Vec<String> = Vec::new();
+    let mut skip_counts = [0usize; 10];
+    let mut skip_total_depth: usize = 0;
+    let mut event_count: usize = 0;
     let soft_limit = max_chars.saturating_mul(2).saturating_add(512);
 
     loop {
-        if raw_text.len() > soft_limit {
+        if raw_text.len() > soft_limit || event_count >= MAX_HTML_XML_EVENTS {
             break;
         }
+        event_count += 1;
         match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let tag = e.local_name().as_ref().to_ascii_lowercase();
-                if is_skip_text_tag(&tag) {
-                    skip_stack.push(tag);
-                } else if skip_stack.is_empty() && is_block_tag(&tag) {
+                if let Some(idx) = skip_text_tag_index(&tag) {
+                    skip_counts[idx] = skip_counts[idx].saturating_add(1);
+                    skip_total_depth = skip_total_depth.saturating_add(1);
+                } else if skip_total_depth == 0 && is_block_tag(&tag) {
                     raw_text.push(' ');
                 }
             }
             Ok(Event::Empty(e)) => {
-                if skip_stack.is_empty() {
+                if skip_total_depth == 0 {
                     let tag = e.local_name().as_ref().to_ascii_lowercase();
                     if is_block_tag(&tag) {
                         raw_text.push(' ');
@@ -2017,19 +2146,22 @@ pub fn extract_html_plain_text(markup: &str, max_chars: usize) -> String {
             }
             Ok(Event::End(e)) => {
                 let tag = e.local_name().as_ref().to_ascii_lowercase();
-                if let Some(pos) = skip_stack.iter().rposition(|t| *t == tag) {
-                    skip_stack.truncate(pos);
-                } else if skip_stack.is_empty() && is_block_tag(&tag) {
+                if let Some(idx) = skip_text_tag_index(&tag) {
+                    if skip_counts[idx] > 0 {
+                        skip_counts[idx] -= 1;
+                        skip_total_depth = skip_total_depth.saturating_sub(1);
+                    }
+                } else if skip_total_depth == 0 && is_block_tag(&tag) {
                     raw_text.push(' ');
                 }
             }
-            Ok(Event::Text(t)) if skip_stack.is_empty() => {
+            Ok(Event::Text(t)) if skip_total_depth == 0 => {
                 raw_text.push_str(&t.xml10_content());
             }
-            Ok(Event::CData(c)) if skip_stack.is_empty() => {
+            Ok(Event::CData(c)) if skip_total_depth == 0 => {
                 raw_text.push_str(&c);
             }
-            Ok(Event::GeneralRef(r)) if skip_stack.is_empty() => {
+            Ok(Event::GeneralRef(r)) if skip_total_depth == 0 => {
                 push_ref_text(&mut raw_text, &r);
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -2040,12 +2172,10 @@ pub fn extract_html_plain_text(markup: &str, max_chars: usize) -> String {
     clean_book_content_text(&collapse_whitespace(&raw_text, max_chars), max_chars)
 }
 
-/// Extracts search sections directly from the EPUB using the EXACT same 0-based spine order
-/// as `open_epub_book`: `page_number = chapter.index + 1` eliminates any off-by-one mismatch.
-/// Parses OPF/spine/TOC once without probing the cover and decompresses each chapter exactly once.
-pub fn extract_epub_index_sections(
+fn extract_epub_index_sections_with_cap(
     books_dir: &Path,
     relative_path: &str,
+    max_decompressed_bytes: usize,
 ) -> Result<Vec<BookContentSectionInput>, AppError> {
     let (mut archive, lookup) = open_validated_epub_archive(books_dir, relative_path)?;
     let pkg = parse_epub_package(
@@ -2060,7 +2190,8 @@ pub fn extract_epub_index_sections(
 
     let mut sections = Vec::new();
     let mut seen_pages = HashSet::new();
-    let mut heading_cache: HashMap<String, String> = HashMap::new();
+    let mut parsed_chapters_cache: HashMap<String, (String, String)> = HashMap::new();
+    let mut total_decompressed_bytes: usize = 0;
     let mut total_bytes: usize = 0;
 
     for ch in &pkg.chapters {
@@ -2072,25 +2203,56 @@ pub fn extract_epub_index_sections(
             continue;
         }
 
-        let Some(bytes) =
-            read_zip_entry_bounded(&mut archive, &lookup, &ch.zip_path, MAX_EPUB_CHAPTER_BYTES)?
-        else {
+        let key = normalize_zip_key(&ch.zip_path);
+        if !parsed_chapters_cache.contains_key(&key) {
+            let Some(actual_name) = lookup.get(&key) else {
+                continue;
+            };
+            let entry_declared = archive
+                .by_name(actual_name)
+                .map_err(|_| AppError::io("Error abriendo entrada interna del EPUB."))?
+                .size();
+            if total_decompressed_bytes >= max_decompressed_bytes
+                || (total_decompressed_bytes as u64).saturating_add(entry_declared)
+                    > max_decompressed_bytes as u64
+            {
+                break;
+            }
+            let Some(bytes) = read_zip_entry_bounded(
+                &mut archive,
+                &lookup,
+                &ch.zip_path,
+                MAX_EPUB_CHAPTER_BYTES,
+            )?
+            else {
+                continue;
+            };
+            total_decompressed_bytes = total_decompressed_bytes.saturating_add(bytes.len());
+            if total_decompressed_bytes > max_decompressed_bytes {
+                break;
+            }
+            let markup = String::from_utf8_lossy(&bytes);
+            let plain = extract_html_plain_text(&markup, MAX_BOOK_CONTENT_SECTION_CHARS);
+            let heading = if plain.trim().is_empty() {
+                String::new()
+            } else {
+                extract_heading_title_from_html(&markup, "")
+            };
+            parsed_chapters_cache.insert(key.clone(), (plain, heading));
+        }
+
+        let Some((plain_text, cached_heading)) = parsed_chapters_cache.get(&key) else {
             continue;
         };
-        let markup = String::from_utf8_lossy(&bytes);
-        let plain = extract_html_plain_text(&markup, MAX_BOOK_CONTENT_SECTION_CHARS);
-        let trimmed = plain.trim();
+
+        let trimmed = plain_text.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let resolved_title = if ch.has_toc_title {
+        let resolved_title = if ch.has_toc_title || cached_heading.is_empty() {
             ch.title.as_str()
         } else {
-            let key = normalize_zip_key(&ch.zip_path);
-            heading_cache
-                .entry(key)
-                .or_insert_with(|| extract_heading_title_from_html(&markup, &ch.title))
-                .as_str()
+            cached_heading.as_str()
         };
         let section_title = clean_book_content_text(resolved_title.trim(), 256);
         let bytes_needed = section_title.len() + trimmed.len();
@@ -2107,6 +2269,20 @@ pub fn extract_epub_index_sections(
     }
 
     Ok(sections)
+}
+
+/// Extracts search sections directly from the EPUB using the EXACT same 0-based spine order
+/// as `open_epub_book`: `page_number = chapter.index + 1` eliminates any off-by-one mismatch.
+/// Parses OPF/spine/TOC once without probing the cover and decompresses each unique chapter at most once.
+pub fn extract_epub_index_sections(
+    books_dir: &Path,
+    relative_path: &str,
+) -> Result<Vec<BookContentSectionInput>, AppError> {
+    extract_epub_index_sections_with_cap(
+        books_dir,
+        relative_path,
+        MAX_EPUB_INDEX_DECOMPRESSED_BYTES,
+    )
 }
 
 #[cfg(test)]
@@ -2458,5 +2634,144 @@ mod tests {
         cache.purge_session("b");
         assert_eq!(cache.total_bytes, 0);
         assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn extract_html_plain_text_stays_linear_on_adversarial_unmatched_tags() {
+        let mut markup = String::with_capacity(40_000);
+        markup.push_str("<p>Inicio</p>");
+        markup.push_str(&"<svg>".repeat(5_000));
+        markup.push_str("hidden-payload");
+        markup.push_str(&"</a>".repeat(5_000));
+        let extracted = extract_html_plain_text(&markup, 1024);
+        assert_eq!(extracted, "Inicio");
+
+        let balanced = "<p>A</p><svg><script>bad</script></svg><p>B</p>";
+        assert_eq!(extract_html_plain_text(balanced, 1024), "A B");
+
+        // Unmatched closing skip tags must not underflow counters.
+        let unmatched = "</svg></script><p>Visible</p>";
+        assert_eq!(extract_html_plain_text(unmatched, 1024), "Visible");
+    }
+
+    #[test]
+    fn index_deduplicates_spine_entries_and_enforces_aggregate_decompressed_cap() {
+        let dir = TempDirGuard::new("spine_cap");
+        let books_dir = dir.0.join("books");
+        fs::create_dir_all(&books_dir).unwrap();
+        let epub_path = books_dir.join("dup-spine.epub");
+
+        let container = br#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="content.opf"/></rootfiles>
+</container>"#;
+        let opf = br#"<package>
+  <metadata><dc:title>Dup Spine</dc:title></metadata>
+  <manifest>
+    <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="c1"/>
+    <itemref idref="c1"/>
+    <itemref idref="c1"/>
+    <itemref idref="c2"/>
+  </spine>
+</package>"#;
+        let ch1 = format!("<h1>Uno</h1><p>{}</p>", "a".repeat(200));
+        let ch2 = format!("<h1>Dos</h1><p>{}</p>", "b".repeat(400));
+        write_test_epub(
+            &epub_path,
+            &[
+                ("META-INF/container.xml", container),
+                ("content.opf", opf),
+                ("c1.xhtml", ch1.as_bytes()),
+                ("c2.xhtml", ch2.as_bytes()),
+            ],
+        );
+
+        // Cap permits decompressing c1.xhtml once (220 bytes) across all 3 duplicate spine
+        // entries, while halting before c2.xhtml (420 bytes) pushes aggregate past 300 bytes.
+        let sections =
+            extract_epub_index_sections_with_cap(&books_dir, "books/dup-spine.epub", 300).unwrap();
+        assert_eq!(sections.len(), 3);
+        assert_eq!(sections[0].page_number, 1);
+        assert_eq!(sections[1].page_number, 2);
+        assert_eq!(sections[2].page_number, 3);
+        assert_eq!(sections[0].section_title.as_deref(), Some("Uno"));
+        assert!(sections[0].content.contains(&"a".repeat(200)));
+        evict_cached_book(&epub_path);
+    }
+
+    #[test]
+    fn validate_epub_archive_structure_accepts_valid_and_rejects_invalid_or_bombs() {
+        let dir = TempDirGuard::new("validate_struct");
+        let valid_epub = dir.0.join("valid.epub");
+        let container = br#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles>
+</container>"#;
+        let opf = br#"<package><metadata><dc:title>Ok</dc:title></metadata><manifest/><spine/></package>"#;
+        write_test_epub(
+            &valid_epub,
+            &[
+                ("META-INF/container.xml", container),
+                ("OEBPS/content.opf", opf),
+            ],
+        );
+        assert!(validate_epub_archive_structure(&valid_epub).is_ok());
+
+        // Fake ZIP bytes.
+        let fake = dir.0.join("fake.epub");
+        fs::write(&fake, b"PK\x03\x04not-a-real-zip").unwrap();
+        assert!(validate_epub_archive_structure(&fake).is_err());
+
+        // Valid ZIP missing META-INF/container.xml (even if an .opf file is present).
+        let no_container = dir.0.join("no_container.epub");
+        write_test_epub(&no_container, &[("OEBPS/content.opf", opf)]);
+        assert!(validate_epub_archive_structure(&no_container).is_err());
+
+        // container.xml escaping archive root.
+        let traversal = dir.0.join("traversal.epub");
+        let bad_container = br#"<container><rootfiles><rootfile full-path="../secret.opf"/></rootfiles></container>"#;
+        write_test_epub(
+            &traversal,
+            &[
+                ("META-INF/container.xml", bad_container),
+                ("OEBPS/content.opf", opf),
+            ],
+        );
+        assert!(validate_epub_archive_structure(&traversal).is_err());
+
+        // Excessive ZIP entry count (> MAX_EPUB_ZIP_ENTRIES).
+        let too_many = dir.0.join("too_many.epub");
+        {
+            let f = File::create(&too_many).unwrap();
+            let mut w = ZipWriter::new(f);
+            let opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            w.start_file("META-INF/container.xml", opts).unwrap();
+            w.write_all(container).unwrap();
+            w.start_file("OEBPS/content.opf", opts).unwrap();
+            w.write_all(opf).unwrap();
+            for i in 0..MAX_EPUB_ZIP_ENTRIES {
+                w.start_file(format!("e/{i}"), opts).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        assert!(validate_epub_archive_structure(&too_many).is_err());
+
+        // High-ratio decompression bomb (> 120:1 with uncompressed > 1 MiB).
+        let bomb = dir.0.join("bomb.epub");
+        let zeros = vec![0u8; 2 * 1024 * 1024];
+        write_test_epub(
+            &bomb,
+            &[
+                ("META-INF/container.xml", container),
+                ("OEBPS/content.opf", opf),
+                ("OEBPS/text/bomb.xhtml", &zeros),
+            ],
+        );
+        assert!(validate_epub_archive_structure(&bomb).is_err());
     }
 }

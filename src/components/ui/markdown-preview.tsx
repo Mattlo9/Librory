@@ -1,7 +1,7 @@
 import { memo, type ReactNode, useMemo } from 'react';
 import { isSafeHttpUrl } from '@/lib/validation';
 import { cn } from '@/lib/utils';
-import { openExternalUrl } from '@/services/fileService';
+import { useNavigationStore } from '@/store/navigationStore';
 
 interface MarkdownPreviewProps {
   content: string;
@@ -149,7 +149,13 @@ function renderInline(
                 rel="noreferrer noopener"
                 onClick={(event) => {
                   event.preventDefault();
-                  void openExternalUrl(url).catch(() => {});
+                  useNavigationStore.getState().requestOpenExternalUrl(url);
+                }}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                    useNavigationStore.getState().requestOpenExternalUrl(url);
+                  }
                 }}
                 className="text-accent-brand underline underline-offset-2 hover:text-accent-brand/80"
               >

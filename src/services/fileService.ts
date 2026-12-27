@@ -274,19 +274,54 @@ export async function openExternalUrl(rawUrl: string): Promise<void> {
   window.open(rawUrl.trim(), '_blank', 'noopener,noreferrer');
 }
 
+function isValidZipAssetPath(path: string): boolean {
+  if (!path || path.includes('\0') || path.includes('\\')) {
+    return false;
+  }
+  const parts = path.split('/');
+  if (parts.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    return false;
+  }
+  const lower = path.trim().toLowerCase();
+  if (lower.endsWith('.svg') || lower.endsWith('.svgz')) {
+    return false;
+  }
+  return true;
+}
+
 function sanitizeProtocolZipPath(rawZipPath: string): string | null {
   const normalized = rawZipPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!normalized || normalized.includes('\0')) {
+  if (!isValidZipAssetPath(normalized)) {
     return null;
   }
-  const parts = normalized.split('/');
-  if (parts.some((seg) => seg === '' || seg === '.' || seg === '..')) {
-    return null;
+
+  let decoded = normalized;
+  for (let i = 0; i < 4; i += 1) {
+    let next: string;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      return null;
+    }
+    if (next === decoded) {
+      break;
+    }
+    if (!isValidZipAssetPath(next)) {
+      return null;
+    }
+    decoded = next;
   }
-  const lower = normalized.toLowerCase();
-  if (lower.endsWith('.svg') || lower.endsWith('.svgz')) {
-    return null;
+
+  if (decoded.includes('%')) {
+    try {
+      if (decodeURIComponent(decoded) !== decoded) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
   }
+
   return normalized;
 }
 

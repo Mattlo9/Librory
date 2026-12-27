@@ -320,12 +320,19 @@ export async function importLocalFiles(
             );
           }
         } catch (metaError) {
-          // Reject structural archive bombs cleanly; allow benign cover-thumbnail failures to fall back.
+          // Reject structural archive bombs and malformed EPUBs cleanly; allow benign cover-thumbnail failures to fall back.
           const msg = metaError instanceof Error ? metaError.message : '';
           if (
             msg.includes('límite') ||
+            msg.includes('máximo') ||
+            msg.includes('compresión') ||
             msg.includes('descompresión') ||
-            msg.includes('ZIP')
+            msg.includes('descomprimido') ||
+            msg.includes('ZIP') ||
+            msg.includes('OPF') ||
+            msg.includes('container.xml') ||
+            msg.includes('inválid') ||
+            msg.includes('archivo EPUB')
           ) {
             throw metaError;
           }
@@ -456,15 +463,16 @@ export async function regenerateItemCover(
 
   const extracted = await extractDocumentMetadata(item.file_path, item.file_format);
   let nextCoverPath: string | null = item.cover_path;
+  let staleCoverPath: string | null = null;
 
   if (extracted.coverWebpBytes) {
     nextCoverPath = await writeCoverWebp(item.id, extracted.coverWebpBytes);
   } else if (item.cover_path) {
-    await removeStoredFile(item.cover_path);
+    staleCoverPath = item.cover_path;
     nextCoverPath = null;
   }
 
-  return updateItem(item.id, {
+  const updated = await updateItem(item.id, {
     cover_path: nextCoverPath,
     cover_preset: nextCoverPath ? null : undefined,
     page_count:
@@ -472,6 +480,12 @@ export async function regenerateItemCover(
         ? extracted.pageCount
         : undefined,
   });
+
+  if (staleCoverPath) {
+    await removeStoredFile(staleCoverPath);
+  }
+
+  return updated;
 }
 
 export async function saveCustomItemCover(
@@ -489,22 +503,26 @@ export async function applyItemCoverPreset(
   item: LibraryItem,
   coverPreset: string | null,
 ): Promise<LibraryItem | null> {
-  if (item.cover_path) {
-    await removeStoredFile(item.cover_path);
-  }
-  return updateItem(item.id, {
+  const previousCoverPath = item.cover_path;
+  const updated = await updateItem(item.id, {
     cover_path: null,
     cover_preset: coverPreset,
   });
+  if (previousCoverPath) {
+    await removeStoredFile(previousCoverPath);
+  }
+  return updated;
 }
 
 export async function clearItemCover(
   item: LibraryItem,
 ): Promise<LibraryItem | null> {
-  if (item.cover_path) {
-    await removeStoredFile(item.cover_path);
+  const previousCoverPath = item.cover_path;
+  const updated = await updateItem(item.id, { cover_path: null });
+  if (previousCoverPath) {
+    await removeStoredFile(previousCoverPath);
   }
-  return updateItem(item.id, { cover_path: null });
+  return updated;
 }
 
 export async function deleteItemAndFiles(id: string): Promise<void> {

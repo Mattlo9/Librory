@@ -227,8 +227,16 @@ function sanitizeAnkiTagSegment(raw: string): string {
   return out.endsWith('_') ? out.slice(0, -1) : out;
 }
 
+function sanitizeCardType(raw: string): 'qa' | 'cloze' | 'recall' {
+  if (raw === 'cloze' || raw === 'recall' || raw === 'qa') {
+    return raw;
+  }
+  return 'qa';
+}
+
 function buildCardTags(card: FlashcardWithItem): string {
-  const tags = ['librory', `librory::${card.card_type}`];
+  const safeCardType = sanitizeCardType(card.card_type);
+  const tags = ['librory', `librory::${safeCardType}`];
   if (card.item_title) {
     const slug = sanitizeAnkiTagSegment(card.item_title);
     if (slug) {
@@ -247,9 +255,10 @@ export function buildAnkiTsv(cards: FlashcardWithItem[]): string {
   const lines = [...ANKI_HEADERS];
 
   for (const card of cards) {
-    const noteType = card.card_type === 'cloze' ? 'Cloze' : 'Basic';
+    const safeCardType = sanitizeCardType(card.card_type);
+    const noteType = safeCardType === 'cloze' ? 'Cloze' : 'Basic';
     const rawFront =
-      card.card_type === 'cloze'
+      safeCardType === 'cloze'
         ? normalizeClozeForAnki(card.front_markdown.trim())
         : card.front_markdown.trim();
     const frontHtml = renderMarkdownToAnkiHtml(rawFront);

@@ -13,6 +13,9 @@ interface ViewErrorBoundaryState {
   failedSectionKey: string;
 }
 
+const GENERIC_VIEW_ERROR_MESSAGE =
+  'Ocurrió un error al renderizar esta vista.';
+
 /**
  * Isolates rendering failures inside an individual view (Stats, Notes, Review, Library)
  * so the navigation sidebar and other sections remain usable.
@@ -30,8 +33,9 @@ export class ViewErrorBoundary extends Component<
   static getDerivedStateFromError(error: Error): Partial<ViewErrorBoundaryState> {
     return {
       hasError: true,
-      errorMessage:
-        error.message || 'Ocurrió un error al renderizar esta vista.',
+      errorMessage: import.meta.env.DEV
+        ? error.message || GENERIC_VIEW_ERROR_MESSAGE
+        : GENERIC_VIEW_ERROR_MESSAGE,
     };
   }
 

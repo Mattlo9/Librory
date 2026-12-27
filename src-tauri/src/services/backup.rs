@@ -11,15 +11,15 @@ use crate::validation::{
     strip_windows_verbatim_prefix, validate_book_relative_path, validate_cover_relative_path,
     validate_epub_magic, validate_pdf_magic, validate_webp_magic,
 };
-use rusqlite::{backup::Backup, Connection, OpenFlags};
+use rusqlite::{backup::Backup, config::DbConfig, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use zip::write::SimpleFileOptions;
@@ -38,6 +38,11 @@ const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024; // 32 MiB
 const MAX_DB_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
 const MAX_TOTAL_RESTORE_BYTES: u64 = 16 * 1024 * 1024 * 1024; // 16 GiB
 const MAX_SAFETY_BACKUPS: usize = 5;
+const RESTORE_TOKEN_TTL: Duration = Duration::from_secs(900); // 15 minutes
+const RATIO_CHECK_MIN_BYTES: u64 = 1024 * 1024; // 1 MiB
+const MAX_DB_COMPRESSION_RATIO: u64 = 200;
+const MAX_MEDIA_COMPRESSION_RATIO: u64 = 120;
+const MAX_MANIFEST_COMPRESSION_RATIO: u64 = 100;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -149,8 +154,11 @@ struct BackupManifest {
 pub struct PendingRestoreEntry {
     pub token: String,
     pub path: PathBuf,
+    pub canonical_path: PathBuf,
     pub kind: BackupArchiveKind,
     pub file_size: u64,
+    pub sha256: String,
+    pub created_at: Instant,
 }
 
 /// Holds a single-use approval token for a user-picked backup file verified via
@@ -161,7 +169,14 @@ pub struct PendingRestoreState {
 }
 
 impl PendingRestoreState {
-    pub fn register(&self, path: PathBuf, kind: BackupArchiveKind, file_size: u64) -> String {
+    pub fn register(
+        &self,
+        path: PathBuf,
+        canonical_path: PathBuf,
+        kind: BackupArchiveKind,
+        file_size: u64,
+        sha256: String,
+    ) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         let mut guard = self
             .inner
@@ -170,8 +185,11 @@ impl PendingRestoreState {
         *guard = Some(PendingRestoreEntry {
             token: token.clone(),
             path,
+            canonical_path,
             kind,
             file_size,
+            sha256,
+            created_at: Instant::now(),
         });
         token
     }
@@ -187,10 +205,43 @@ impl PendingRestoreState {
                 "La autorización de restauración ha caducado o no es válida. Vuelve a seleccionar el respaldo.",
             ));
         }
-        guard.take().ok_or_else(|| {
+        let entry = guard.take().ok_or_else(|| {
             AppError::validation("No hay ningún respaldo pendiente de restauración.")
-        })
+        })?;
+        if entry.created_at.elapsed() > RESTORE_TOKEN_TTL {
+            return Err(AppError::validation(
+                "La autorización de restauración ha caducado. Vuelve a seleccionar el respaldo.",
+            ));
+        }
+        Ok(entry)
     }
+}
+
+fn create_private_file_new(path: &Path) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+fn create_private_staging_dir(base: &Path, label: &str) -> Result<PathBuf, AppError> {
+    fs::create_dir_all(base).map_err(|_| {
+        AppError::io("No se pudo crear el directorio temporal privado de respaldo.")
+    })?;
+    ensure_not_symlink(base).map_err(AppError::validation)?;
+    restrict_dir_permissions(base);
+
+    let dir = base.join(format!("{label}_{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).map_err(|_| {
+        AppError::io("No se pudo crear el subdirectorio temporal privado de respaldo.")
+    })?;
+    ensure_not_symlink(&dir).map_err(AppError::validation)?;
+    restrict_dir_permissions(&dir);
+    Ok(dir)
 }
 
 fn resolve_backup_extension(path: &Path) -> PathBuf {
@@ -262,6 +313,14 @@ fn open_readonly_sqlite(db_path: &Path) -> Result<Connection, AppError> {
     let mut conn = Connection::open_with_flags(db_path, flags)
         .map_err(|err| AppError::from_sqlite("Error abriendo base de datos de respaldo", err))?;
     migrations::configure_readonly_connection(&mut conn)?;
+    Ok(conn)
+}
+
+fn open_untrusted_inspection_sqlite(db_path: &Path) -> Result<Connection, AppError> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let mut conn = Connection::open_with_flags(db_path, flags)
+        .map_err(|err| AppError::from_sqlite("Error abriendo base de datos de respaldo", err))?;
+    migrations::configure_untrusted_inspection_connection(&mut conn)?;
     Ok(conn)
 }
 
@@ -364,6 +423,52 @@ fn hash_and_copy<R: Read, W: Write>(
     Ok((hex::encode(hasher.finalize()), total, header))
 }
 
+fn hash_reader_sha256<R: Read>(
+    reader: &mut R,
+    max_bytes: u64,
+) -> Result<(String, u64, [u8; 16], usize), AppError> {
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; IO_BUFFER_SIZE];
+    let mut total = 0u64;
+    let mut header = [0u8; 16];
+    let mut header_len = 0usize;
+
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(read_bytes) => read_bytes,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(AppError::io("Error leyendo el archivo de respaldo.")),
+        };
+        total = total.saturating_add(n as u64);
+        if total > max_bytes {
+            return Err(AppError::validation(
+                "El archivo de respaldo supera el tamaño máximo permitido.",
+            ));
+        }
+        if header_len < header.len() {
+            let take = (header.len() - header_len).min(n);
+            header[header_len..header_len + take].copy_from_slice(&buf[..take]);
+            header_len += take;
+        }
+        hasher.update(&buf[..n]);
+    }
+
+    Ok((hex::encode(hasher.finalize()), total, header, header_len))
+}
+
+fn detect_backup_kind_from_header(header: &[u8]) -> Result<BackupArchiveKind, AppError> {
+    if header.len() >= 16 && &header[..16] == SQLITE_MAGIC {
+        return Ok(BackupArchiveKind::SqliteOnly);
+    }
+    if header.len() >= 4 && &header[..4] == ZIP_MAGIC {
+        return Ok(BackupArchiveKind::FullZip);
+    }
+    Err(AppError::validation(
+        "El archivo seleccionado no es un respaldo válido (.zip o SQLite .db) de Librory.",
+    ))
+}
+
 fn detect_backup_kind(path: &Path) -> Result<BackupArchiveKind, AppError> {
     let mut file = File::open(path)
         .map_err(|_| AppError::io("No se pudo abrir el archivo de respaldo seleccionado."))?;
@@ -381,15 +486,7 @@ fn detect_backup_kind(path: &Path) -> Result<BackupArchiveKind, AppError> {
             }
         }
     }
-    if n >= 16 && &header[..16] == SQLITE_MAGIC {
-        return Ok(BackupArchiveKind::SqliteOnly);
-    }
-    if n >= 4 && &header[..4] == ZIP_MAGIC {
-        return Ok(BackupArchiveKind::FullZip);
-    }
-    Err(AppError::validation(
-        "El archivo seleccionado no es un respaldo válido (.zip o SQLite .db) de Librory.",
-    ))
+    detect_backup_kind_from_header(&header[..n])
 }
 
 enum BackupEntryKind {
@@ -436,10 +533,33 @@ fn is_zip_entry_symlink(entry: &zip::read::ZipFile<'_, File>) -> bool {
         .is_some_and(|mode| (mode & 0o170000) == 0o120000)
 }
 
+fn check_zip_compression_ratio(
+    entry_kind: &BackupEntryKind,
+    uncompressed: u64,
+    compressed: u64,
+) -> Result<(), AppError> {
+    if uncompressed <= RATIO_CHECK_MIN_BYTES {
+        return Ok(());
+    }
+    let max_ratio = match entry_kind {
+        BackupEntryKind::Database => MAX_DB_COMPRESSION_RATIO,
+        BackupEntryKind::Book | BackupEntryKind::Cover => MAX_MEDIA_COMPRESSION_RATIO,
+        BackupEntryKind::Manifest => MAX_MANIFEST_COMPRESSION_RATIO,
+    };
+    if compressed == 0 || uncompressed > compressed.saturating_mul(max_ratio) {
+        return Err(AppError::validation(
+            "El archivo .zip presenta una relación de compresión sospechosa o excesiva.",
+        ));
+    }
+    Ok(())
+}
+
 struct ValidatedZipIndex {
     manifest: BackupManifest,
     files_by_path: HashMap<String, BackupManifestFile>,
     ordered_paths: Vec<String>,
+    book_files: u64,
+    cover_files: u64,
 }
 
 fn validate_and_index_zip(archive: &mut ZipArchive<File>) -> Result<ValidatedZipIndex, AppError> {
@@ -450,11 +570,14 @@ fn validate_and_index_zip(archive: &mut ZipArchive<File>) -> Result<ValidatedZip
         ));
     }
 
-    let mut seen_names = HashSet::with_capacity(entry_count);
+    let mut seen_names_lower = HashSet::with_capacity(entry_count);
     let mut storage_entries = HashSet::new();
+    let mut entry_sizes: HashMap<String, u64> = HashMap::new();
+    let mut db_entry_size: Option<u64> = None;
     let mut has_manifest = false;
-    let mut has_db = false;
     let mut manifest_bytes: Option<Vec<u8>> = None;
+    let mut actual_book_files = 0u64;
+    let mut actual_cover_files = 0u64;
 
     for idx in 0..entry_count {
         let entry = archive
@@ -481,14 +604,24 @@ fn validate_and_index_zip(archive: &mut ZipArchive<File>) -> Result<ValidatedZip
             continue;
         }
 
-        if !seen_names.insert(name.clone()) {
+        if !seen_names_lower.insert(name.to_ascii_lowercase()) {
             return Err(AppError::validation(
-                "El archivo .zip contiene entradas duplicadas.",
+                "El archivo .zip contiene entradas duplicadas o con colisión de nombres.",
             ));
         }
 
-        match classify_backup_entry(&name)? {
+        let entry_kind = classify_backup_entry(&name)?;
+        let declared_uncompressed = entry.size();
+        let declared_compressed = entry.compressed_size();
+        check_zip_compression_ratio(&entry_kind, declared_uncompressed, declared_compressed)?;
+
+        match entry_kind {
             BackupEntryKind::Manifest => {
+                if declared_uncompressed > MAX_MANIFEST_BYTES {
+                    return Err(AppError::validation(
+                        "El manifiesto del respaldo supera el tamaño máximo permitido.",
+                    ));
+                }
                 has_manifest = true;
                 let mut data = Vec::new();
                 entry
@@ -505,15 +638,42 @@ fn validate_and_index_zip(archive: &mut ZipArchive<File>) -> Result<ValidatedZip
                 manifest_bytes = Some(data);
             }
             BackupEntryKind::Database => {
-                has_db = true;
+                if declared_uncompressed > MAX_DB_BYTES {
+                    return Err(AppError::validation(
+                        "La base de datos dentro del respaldo supera el tamaño máximo permitido.",
+                    ));
+                }
+                db_entry_size = Some(declared_uncompressed);
             }
-            BackupEntryKind::Book | BackupEntryKind::Cover => {
+            BackupEntryKind::Book => {
+                if declared_uncompressed > MAX_BOOK_READ_BYTES {
+                    return Err(AppError::validation(
+                        "Un libro dentro del respaldo supera el tamaño máximo permitido.",
+                    ));
+                }
+                actual_book_files = actual_book_files.saturating_add(1);
+                entry_sizes.insert(name.clone(), declared_uncompressed);
+                storage_entries.insert(name);
+            }
+            BackupEntryKind::Cover => {
+                if declared_uncompressed > MAX_COVER_WRITE_BYTES as u64 {
+                    return Err(AppError::validation(
+                        "Una portada dentro del respaldo supera el tamaño máximo permitido.",
+                    ));
+                }
+                actual_cover_files = actual_cover_files.saturating_add(1);
+                entry_sizes.insert(name.clone(), declared_uncompressed);
                 storage_entries.insert(name);
             }
         }
     }
 
-    if !has_manifest || !has_db {
+    let Some(actual_db_entry_size) = db_entry_size else {
+        return Err(AppError::validation(
+            "El archivo .zip no contiene manifest.json o library.db.",
+        ));
+    };
+    if !has_manifest {
         return Err(AppError::validation(
             "El archivo .zip no contiene manifest.json o library.db.",
         ));
@@ -528,11 +688,17 @@ fn validate_and_index_zip(archive: &mut ZipArchive<File>) -> Result<ValidatedZip
         ));
     }
 
+    if manifest.files.len() > MAX_BACKUP_ZIP_ENTRIES {
+        return Err(AppError::validation(
+            "El manifiesto declara más archivos de los permitidos.",
+        ));
+    }
+
     let mut manifest_map = HashMap::with_capacity(manifest.files.len());
     let mut total_declared = manifest.db_size_bytes;
-    if manifest.db_size_bytes > MAX_DB_BYTES {
+    if manifest.db_size_bytes > MAX_DB_BYTES || manifest.db_size_bytes != actual_db_entry_size {
         return Err(AppError::validation(
-            "La base de datos declarada en el respaldo excede el tamaño máximo permitido.",
+            "El tamaño de library.db declarado en el manifiesto no coincide con el archivo .zip.",
         ));
     }
 
@@ -550,6 +716,11 @@ fn validate_and_index_zip(archive: &mut ZipArchive<File>) -> Result<ValidatedZip
         if entry.size_bytes > max_file {
             return Err(AppError::validation(
                 "El manifiesto declara un archivo que excede el tamaño máximo permitido.",
+            ));
+        }
+        if entry_sizes.get(&entry.path) != Some(&entry.size_bytes) {
+            return Err(AppError::validation(
+                "El tamaño declarado en manifest.json no coincide con la entrada del archivo .zip.",
             ));
         }
         if entry.sha256.len() != 64 || !entry.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -591,6 +762,8 @@ fn validate_and_index_zip(archive: &mut ZipArchive<File>) -> Result<ValidatedZip
         manifest,
         files_by_path: manifest_map,
         ordered_paths,
+        book_files: actual_book_files,
+        cover_files: actual_cover_files,
     })
 }
 
@@ -646,8 +819,20 @@ pub fn backup_database_to_path(
     let tmp_path = parent.join(format!(".librory_backup_{}.tmp", uuid::Uuid::new_v4()));
 
     let backup_result = (|| -> Result<(), AppError> {
+        drop(
+            create_private_file_new(&tmp_path)
+                .map_err(|_| AppError::io("No se pudo crear el archivo temporal de respaldo."))?,
+        );
         let mut dst_conn = Connection::open(&tmp_path)
             .map_err(|err| AppError::from_sqlite("Error creando archivo de respaldo", err))?;
+        dst_conn
+            .execute_batch("PRAGMA trusted_schema = OFF;")
+            .map_err(|err| AppError::from_sqlite("Error endureciendo archivo de respaldo", err))?;
+        dst_conn
+            .set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+            .map_err(|err| {
+                AppError::from_sqlite("Error activando modo defensivo en respaldo", err)
+            })?;
 
         pool.with_read(|src_conn| {
             let backup = Backup::new(src_conn, &mut dst_conn)
@@ -660,6 +845,7 @@ pub fn backup_database_to_path(
 
         verify_sqlite_quick_check(&dst_conn)?;
         drop(dst_conn);
+        let _ = remove_wal_sidecars(&tmp_path);
         restrict_file_permissions(&tmp_path);
 
         ensure_not_symlink(&resolved).map_err(AppError::validation)?;
@@ -669,6 +855,7 @@ pub fn backup_database_to_path(
     })();
 
     if backup_result.is_err() {
+        let _ = remove_wal_sidecars(&tmp_path);
         let _ = retry_fs_op(|| fs::remove_file(&tmp_path));
     }
     backup_result?;
@@ -682,16 +869,19 @@ pub fn backup_database_to_path(
 }
 
 /// Builds a portable full `.zip` backup containing `manifest.json`, a WAL-consistent `library.db`
-/// snapshot, and all referenced `books/` and `covers/` files verified with SHA-256 checksums.
-pub fn backup_full_library_to_path(
+/// snapshot staged in a private `0700` directory under `staging_root`, and all referenced
+/// `books/` and `covers/` files verified with SHA-256 checksums.
+pub fn backup_full_library_to_path_with_staging(
     pool: &DbState,
     app_data: &Path,
+    staging_root: &Path,
     target_path: &Path,
     app_version: &str,
 ) -> Result<FullBackupReport, AppError> {
     let (resolved, parent) = validate_target_save_path(target_path, resolve_zip_extension)?;
     let tmp_zip_path = parent.join(format!(".librory_full_backup_{}.tmp", uuid::Uuid::new_v4()));
-    let tmp_db_path = parent.join(format!(".librory_snapshot_{}.db", uuid::Uuid::new_v4()));
+    let run_staging_dir = create_private_staging_dir(staging_root, "backup_snapshot")?;
+    let tmp_db_path = run_staging_dir.join("library_snapshot.db");
 
     let result = (|| -> Result<FullBackupReport, AppError> {
         backup_database_to_path(pool, &tmp_db_path)?;
@@ -708,10 +898,7 @@ pub fn backup_full_library_to_path(
         let mut sorted_paths: Vec<String> = referenced_paths.into_iter().collect();
         sorted_paths.sort();
 
-        let zip_file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_zip_path)
+        let zip_file = create_private_file_new(&tmp_zip_path)
             .map_err(|_| AppError::io("No se pudo crear el archivo .zip temporal de respaldo."))?;
         let mut zip = ZipWriter::new(BufWriter::with_capacity(IO_BUFFER_SIZE, zip_file));
 
@@ -870,18 +1057,41 @@ pub fn backup_full_library_to_path(
         })
     })();
 
-    let _ = retry_fs_op(|| fs::remove_file(&tmp_db_path));
+    let _ = remove_wal_sidecars(&tmp_db_path);
+    let _ = retry_fs_op(|| fs::remove_dir_all(&run_staging_dir));
     if result.is_err() {
         let _ = retry_fs_op(|| fs::remove_file(&tmp_zip_path));
     }
     result
 }
 
+/// Builds a portable full `.zip` backup containing `manifest.json`, a WAL-consistent `library.db`
+/// snapshot staged privately under `app_data/.tmp_backup`, and all referenced `books/` and
+/// `covers/` files verified with SHA-256 checksums.
+#[cfg(test)]
+pub fn backup_full_library_to_path(
+    pool: &DbState,
+    app_data: &Path,
+    target_path: &Path,
+    app_version: &str,
+) -> Result<FullBackupReport, AppError> {
+    let staging_root = app_data.join(".tmp_backup");
+    backup_full_library_to_path_with_staging(
+        pool,
+        app_data,
+        &staging_root,
+        target_path,
+        app_version,
+    )
+}
+
 /// Validates a user-selected backup file (`.zip` or `.db`/`.sqlite`) read-only without mutating
-/// the live library, returning metadata and issuing a single-use `restore_token`.
-pub fn inspect_backup_file(
+/// the live library, staging temporary DB copies inside a private `0700` directory under
+/// `staging_root`, and issuing a single-use SHA-256-bound `restore_token`.
+pub fn inspect_backup_file_in_dir(
     path: &Path,
     pending: &PendingRestoreState,
+    staging_root: &Path,
 ) -> Result<BackupInspectReport, AppError> {
     reject_unsafe_os_path(path).map_err(AppError::validation)?;
     ensure_not_symlink(path).map_err(AppError::validation)?;
@@ -892,36 +1102,72 @@ pub fn inspect_backup_file(
             "La ruta seleccionada no es un archivo regular válido.",
         ));
     }
+    let canonical_path = fs::canonicalize(path)
+        .map_err(|_| AppError::io("No se pudo resolver la ruta del archivo de respaldo."))?;
+    ensure_not_symlink(&canonical_path).map_err(AppError::validation)?;
 
     let file_size = meta.len();
-    let kind = detect_backup_kind(path)?;
+    let kind = detect_backup_kind(&canonical_path)?;
     let source_filename = path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("respaldo")
         .to_string();
 
-    match kind {
-        BackupArchiveKind::FullZip => {
-            let zip_file = File::open(path)
-                .map_err(|_| AppError::io("No se pudo abrir el archivo .zip de respaldo."))?;
-            let mut archive = ZipArchive::new(zip_file)
-                .map_err(|_| AppError::validation("El archivo .zip de respaldo no es válido."))?;
-            let ValidatedZipIndex { manifest, .. } = validate_and_index_zip(&mut archive)?;
+    let run_dir = create_private_staging_dir(staging_root, "inspect")?;
+    let tmp_db_path = run_dir.join("inspect.db");
 
-            let tmp_db_path =
-                std::env::temp_dir().join(format!(".librory_inspect_{}.db", uuid::Uuid::new_v4()));
-            let inspect_res = (|| -> Result<(i64, BackupCounts), AppError> {
+    let inspect_outcome = (|| -> Result<BackupInspectReport, AppError> {
+        match kind {
+            BackupArchiveKind::FullZip => {
+                if file_size > MAX_TOTAL_RESTORE_BYTES {
+                    return Err(AppError::validation(
+                        "El archivo .zip supera el tamaño máximo permitido (16 GB).",
+                    ));
+                }
+                let mut zip_file = File::open(&canonical_path)
+                    .map_err(|_| AppError::io("No se pudo abrir el archivo .zip de respaldo."))?;
+                let zip_meta = zip_file.metadata().map_err(|_| {
+                    AppError::io("No se pudo inspeccionar el archivo .zip de respaldo.")
+                })?;
+                if !zip_meta.is_file() || zip_meta.len() != file_size {
+                    return Err(AppError::validation(
+                        "El archivo de respaldo cambió durante la inspección.",
+                    ));
+                }
+                let (backup_sha256, hashed_size, header, header_len) =
+                    hash_reader_sha256(&mut zip_file, MAX_TOTAL_RESTORE_BYTES)?;
+                if hashed_size != file_size
+                    || detect_backup_kind_from_header(&header[..header_len])? != kind
+                {
+                    return Err(AppError::validation(
+                        "El archivo de respaldo cambió durante la inspección.",
+                    ));
+                }
+                zip_file
+                    .seek(SeekFrom::Start(0))
+                    .map_err(|_| AppError::io("Error reposicionando lectura del archivo .zip."))?;
+
+                let mut archive = ZipArchive::new(zip_file).map_err(|_| {
+                    AppError::validation("El archivo .zip de respaldo no es válido.")
+                })?;
+                let ValidatedZipIndex {
+                    manifest,
+                    book_files,
+                    cover_files,
+                    ..
+                } = validate_and_index_zip(&mut archive)?;
+
                 let mut db_entry = archive
                     .by_name(DB_ENTRY_NAME)
                     .map_err(|_| AppError::validation("Falta library.db dentro del respaldo."))?;
-                let mut out_db = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&tmp_db_path)
+                let mut out_db = create_private_file_new(&tmp_db_path)
                     .map_err(|_| AppError::io("No se pudo extraer library.db temporalmente."))?;
-                let (actual_sha, actual_size, header) =
+                let (actual_sha, actual_size, db_header) =
                     hash_and_copy(&mut db_entry, &mut out_db, MAX_DB_BYTES, true)?;
+                out_db
+                    .sync_all()
+                    .map_err(|_| AppError::io("No se pudo sincronizar library.db temporal."))?;
                 drop(out_db);
                 drop(db_entry);
 
@@ -932,81 +1178,140 @@ pub fn inspect_backup_file(
                         "La verificación SHA-256 de library.db no coincide con manifest.json.",
                     ));
                 }
-                if header.len() < 16 || &header[..16] != SQLITE_MAGIC {
+                if db_header.len() < 16 || &db_header[..16] != SQLITE_MAGIC {
                     return Err(AppError::validation(
                         "library.db dentro del respaldo no tiene una firma SQLite válida.",
                     ));
                 }
 
-                let conn = open_readonly_sqlite(&tmp_db_path)?;
+                let conn = open_untrusted_inspection_sqlite(&tmp_db_path)?;
                 verify_sqlite_quick_check(&conn)?;
                 let schema_version = migrations::verify_migration_compatibility(&conn)?;
-                let counts = query_db_counts(
-                    &conn,
-                    manifest.counts.book_files,
-                    manifest.counts.cover_files,
-                )?;
-                Ok((schema_version, counts))
-            })();
-            let _ = retry_fs_op(|| fs::remove_file(&tmp_db_path));
-            let (schema_version, counts) = inspect_res?;
+                let counts = query_db_counts(&conn, book_files, cover_files)?;
+                drop(conn);
 
-            let mut warnings = Vec::new();
-            if schema_version < migrations::latest_schema_version() {
-                warnings.push(format!(
-                    "Este respaldo usa el esquema v{schema_version} y se migrará automáticamente a v{} al restaurarse.",
-                    migrations::latest_schema_version()
-                ));
+                let mut warnings = Vec::new();
+                if schema_version < migrations::latest_schema_version() {
+                    warnings.push(format!(
+                        "Este respaldo usa el esquema v{schema_version} y se migrará automáticamente a v{} al restaurarse.",
+                        migrations::latest_schema_version()
+                    ));
+                }
+
+                let restore_token = pending.register(
+                    path.to_path_buf(),
+                    canonical_path.clone(),
+                    kind,
+                    hashed_size,
+                    backup_sha256,
+                );
+                Ok(BackupInspectReport {
+                    restore_token,
+                    source_filename,
+                    kind,
+                    size_bytes: hashed_size,
+                    created_at: Some(manifest.created_at),
+                    app_version: Some(manifest.app_version),
+                    schema_version,
+                    counts,
+                    warnings,
+                })
             }
+            BackupArchiveKind::SqliteOnly => {
+                if file_size > MAX_DB_BYTES {
+                    return Err(AppError::validation(
+                        "La base de datos seleccionada supera el tamaño máximo permitido (2 GB).",
+                    ));
+                }
+                // Copy the `.db` into a private `0600` staging file before opening so external
+                // `-wal`/`-shm` sidecars in the user's folder cannot contaminate inspection.
+                let mut src_file = File::open(&canonical_path)
+                    .map_err(|_| AppError::io("No se pudo abrir la base de datos seleccionada."))?;
+                let src_meta = src_file.metadata().map_err(|_| {
+                    AppError::io("No se pudo inspeccionar la base de datos seleccionada.")
+                })?;
+                if !src_meta.is_file() || src_meta.len() != file_size {
+                    return Err(AppError::validation(
+                        "El archivo de respaldo cambió durante la inspección.",
+                    ));
+                }
+                let mut out_db = create_private_file_new(&tmp_db_path).map_err(|_| {
+                    AppError::io("No se pudo preparar copia temporal para inspección.")
+                })?;
+                let (backup_sha256, actual_size, db_header) =
+                    hash_and_copy(&mut src_file, &mut out_db, MAX_DB_BYTES, true)?;
+                out_db.sync_all().map_err(|_| {
+                    AppError::io("No se pudo sincronizar copia temporal para inspección.")
+                })?;
+                drop(out_db);
+                drop(src_file);
 
-            let restore_token = pending.register(path.to_path_buf(), kind, file_size);
-            Ok(BackupInspectReport {
-                restore_token,
-                source_filename,
-                kind,
-                size_bytes: file_size,
-                created_at: Some(manifest.created_at),
-                app_version: Some(manifest.app_version),
-                schema_version,
-                counts,
-                warnings,
-            })
+                if actual_size != file_size {
+                    return Err(AppError::validation(
+                        "El archivo de respaldo cambió durante la inspección.",
+                    ));
+                }
+                if db_header.len() < 16 || &db_header[..16] != SQLITE_MAGIC {
+                    return Err(AppError::validation(
+                        "El archivo seleccionado no es una base de datos SQLite válida.",
+                    ));
+                }
+
+                let conn = open_untrusted_inspection_sqlite(&tmp_db_path)?;
+                verify_sqlite_quick_check(&conn)?;
+                let schema_version = migrations::verify_migration_compatibility(&conn)?;
+                let counts = query_db_counts(&conn, 0, 0)?;
+                drop(conn);
+
+                let mut warnings = vec![
+                    "Este archivo solo contiene la base de datos SQLite. Los archivos PDF/EPUB y portadas actuales en disco se conservarán sin cambios.".to_string(),
+                ];
+                if schema_version < migrations::latest_schema_version() {
+                    warnings.push(format!(
+                        "Este respaldo usa el esquema v{schema_version} y se migrará automáticamente a v{} al restaurarse.",
+                        migrations::latest_schema_version()
+                    ));
+                }
+
+                let restore_token = pending.register(
+                    path.to_path_buf(),
+                    canonical_path.clone(),
+                    kind,
+                    actual_size,
+                    backup_sha256,
+                );
+                Ok(BackupInspectReport {
+                    restore_token,
+                    source_filename,
+                    kind,
+                    size_bytes: actual_size,
+                    created_at: None,
+                    app_version: None,
+                    schema_version,
+                    counts,
+                    warnings,
+                })
+            }
         }
-        BackupArchiveKind::SqliteOnly => {
-            if file_size > MAX_DB_BYTES {
-                return Err(AppError::validation(
-                    "La base de datos seleccionada supera el tamaño máximo permitido (2 GB).",
-                ));
-            }
-            let conn = open_readonly_sqlite(path)?;
-            verify_sqlite_quick_check(&conn)?;
-            let schema_version = migrations::verify_migration_compatibility(&conn)?;
-            let counts = query_db_counts(&conn, 0, 0)?;
+    })();
 
-            let mut warnings = vec![
-                "Este archivo solo contiene la base de datos SQLite. Los archivos PDF/EPUB y portadas actuales en disco se conservarán sin cambios.".to_string(),
-            ];
-            if schema_version < migrations::latest_schema_version() {
-                warnings.push(format!(
-                    "Este respaldo usa el esquema v{schema_version} y se migrará automáticamente a v{} al restaurarse.",
-                    migrations::latest_schema_version()
-                ));
-            }
+    let _ = remove_wal_sidecars(&tmp_db_path);
+    let _ = retry_fs_op(|| fs::remove_dir_all(&run_dir));
+    inspect_outcome
+}
 
-            let restore_token = pending.register(path.to_path_buf(), kind, file_size);
-            Ok(BackupInspectReport {
-                restore_token,
-                source_filename,
-                kind,
-                size_bytes: file_size,
-                created_at: None,
-                app_version: None,
-                schema_version,
-                counts,
-                warnings,
-            })
-        }
-    }
+/// Validates a user-selected backup file (`.zip` or `.db`/`.sqlite`) read-only without mutating
+/// the live library, returning metadata and issuing a single-use `restore_token`.
+#[cfg(test)]
+pub fn inspect_backup_file(
+    path: &Path,
+    pending: &PendingRestoreState,
+) -> Result<BackupInspectReport, AppError> {
+    let staging_root =
+        std::env::temp_dir().join(format!("librory_inspect_{}", uuid::Uuid::new_v4()));
+    let res = inspect_backup_file_in_dir(path, pending, &staging_root);
+    let _ = retry_fs_op(|| fs::remove_dir_all(&staging_root));
+    res
 }
 
 fn validate_restored_magic(rel_path: &str, header: &[u8]) -> Result<(), AppError> {
@@ -1047,9 +1352,23 @@ pub fn restore_backup_from_entry(
     app_config: &Path,
     entry: &PendingRestoreEntry,
 ) -> Result<RestoreReport, AppError> {
+    if entry.created_at.elapsed() > RESTORE_TOKEN_TTL {
+        return Err(AppError::validation(
+            "La autorización de restauración ha caducado. Vuelve a seleccionar el respaldo.",
+        ));
+    }
+
     reject_unsafe_os_path(&entry.path).map_err(AppError::validation)?;
     ensure_not_symlink(&entry.path).map_err(AppError::validation)?;
-    let meta = fs::symlink_metadata(&entry.path)
+    let current_canonical = fs::canonicalize(&entry.path)
+        .map_err(|_| AppError::io("No se pudo acceder al archivo de respaldo seleccionado."))?;
+    if current_canonical != entry.canonical_path {
+        return Err(AppError::validation(
+            "La ruta real del archivo de respaldo cambió después de ser inspeccionada. Vuelve a seleccionarlo.",
+        ));
+    }
+    ensure_not_symlink(&current_canonical).map_err(AppError::validation)?;
+    let meta = fs::symlink_metadata(&current_canonical)
         .map_err(|_| AppError::io("No se pudo acceder al archivo de respaldo seleccionado."))?;
     if !meta.is_file() || meta.file_type().is_symlink() || meta.len() != entry.file_size {
         return Err(AppError::validation(
@@ -1057,12 +1376,43 @@ pub fn restore_backup_from_entry(
         ));
     }
 
-    let current_kind = detect_backup_kind(&entry.path)?;
+    let max_backup_bytes = match entry.kind {
+        BackupArchiveKind::SqliteOnly => MAX_DB_BYTES,
+        BackupArchiveKind::FullZip => MAX_TOTAL_RESTORE_BYTES,
+    };
+    if entry.file_size > max_backup_bytes {
+        return Err(AppError::validation(
+            "El archivo de respaldo supera el tamaño máximo permitido.",
+        ));
+    }
+
+    // Open, verify SHA-256 + magic bytes, and rewind on the SAME file handle (no TOCTOU swap window).
+    let mut backup_file = File::open(&current_canonical)
+        .map_err(|_| AppError::io("No se pudo abrir el archivo de respaldo seleccionado."))?;
+    let opened_meta = backup_file
+        .metadata()
+        .map_err(|_| AppError::io("No se pudo inspeccionar el archivo de respaldo."))?;
+    if !opened_meta.is_file() || opened_meta.len() != entry.file_size {
+        return Err(AppError::validation(
+            "El archivo de respaldo cambió después de ser inspeccionado. Vuelve a seleccionarlo.",
+        ));
+    }
+    let (actual_backup_sha256, hashed_size, header, header_len) =
+        hash_reader_sha256(&mut backup_file, max_backup_bytes)?;
+    if hashed_size != entry.file_size || !actual_backup_sha256.eq_ignore_ascii_case(&entry.sha256) {
+        return Err(AppError::validation(
+            "La huella SHA-256 del archivo de respaldo cambió desde la inspección. Vuelve a seleccionarlo.",
+        ));
+    }
+    let current_kind = detect_backup_kind_from_header(&header[..header_len])?;
     if current_kind != entry.kind {
         return Err(AppError::validation(
             "El formato del archivo de respaldo cambió desde la inspección.",
         ));
     }
+    backup_file
+        .seek(SeekFrom::Start(0))
+        .map_err(|_| AppError::io("Error reposicionando lectura del archivo de respaldo."))?;
 
     fs::create_dir_all(app_config)
         .map_err(|_| AppError::io("No se pudo acceder al directorio de configuración."))?;
@@ -1079,7 +1429,7 @@ pub fn restore_backup_from_entry(
     let staged_covers = stage_root.join("covers");
 
     let cleanup_stage = || {
-        remove_wal_sidecars(&staged_db_path);
+        let _ = remove_wal_sidecars(&staged_db_path);
         let _ = retry_fs_op(|| fs::remove_file(&staged_db_path));
         if stage_root.exists() {
             let _ = retry_fs_op(|| fs::remove_dir_all(&stage_root));
@@ -1101,24 +1451,20 @@ pub fn restore_backup_from_entry(
                 restrict_dir_permissions(&staged_books);
                 restrict_dir_permissions(&staged_covers);
 
-                let zip_file = File::open(&entry.path)
-                    .map_err(|_| AppError::io("No se pudo abrir el respaldo .zip."))?;
-                let mut archive = ZipArchive::new(zip_file)
+                let mut archive = ZipArchive::new(backup_file)
                     .map_err(|_| AppError::validation("El respaldo .zip está dañado."))?;
                 let ValidatedZipIndex {
                     manifest,
                     files_by_path: manifest_map,
                     ordered_paths,
+                    ..
                 } = validate_and_index_zip(&mut archive)?;
 
                 {
                     let mut db_entry = archive.by_name(DB_ENTRY_NAME).map_err(|_| {
                         AppError::validation("Falta library.db dentro del respaldo .zip.")
                     })?;
-                    let mut out_db = OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&staged_db_path)
+                    let mut out_db = create_private_file_new(&staged_db_path)
                         .map_err(|_| AppError::io("No se pudo preparar library.db temporal."))?;
                     let (sha, size, header) =
                         hash_and_copy(&mut db_entry, &mut out_db, MAX_DB_BYTES, true)?;
@@ -1165,10 +1511,7 @@ pub fn restore_backup_from_entry(
                     let mut zip_entry = archive.by_name(&rel_path).map_err(|_| {
                         AppError::validation("No se pudo extraer un archivo del respaldo .zip.")
                     })?;
-                    let mut out_file = OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&dest_path)
+                    let mut out_file = create_private_file_new(&dest_path)
                         .map_err(|_| AppError::io("No se pudo escribir un archivo restaurado."))?;
                     let (sha, size, header) =
                         hash_and_copy(&mut zip_entry, &mut out_file, max_bytes, true)?;
@@ -1196,22 +1539,18 @@ pub fn restore_backup_from_entry(
                 }
             }
             BackupArchiveKind::SqliteOnly => {
-                if entry.file_size > MAX_DB_BYTES {
-                    return Err(AppError::validation(
-                        "La base de datos supera el tamaño máximo permitido (2 GB).",
-                    ));
-                }
-                let mut src_file = File::open(&entry.path)
-                    .map_err(|_| AppError::io("No se pudo abrir la base de datos de respaldo."))?;
-                let mut out_db = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&staged_db_path)
+                let mut out_db = create_private_file_new(&staged_db_path)
                     .map_err(|_| AppError::io("No se pudo preparar library.db temporal."))?;
-                let (_, _, header) = hash_and_copy(&mut src_file, &mut out_db, MAX_DB_BYTES, true)?;
+                let (sha, size, header) =
+                    hash_and_copy(&mut backup_file, &mut out_db, MAX_DB_BYTES, true)?;
                 out_db
                     .sync_all()
                     .map_err(|_| AppError::io("No se pudo sincronizar library.db temporal."))?;
+                if size != entry.file_size || !sha.eq_ignore_ascii_case(&entry.sha256) {
+                    return Err(AppError::validation(
+                        "La huella SHA-256 del archivo de respaldo no coincide con la inspección.",
+                    ));
+                }
                 if header.len() < 16 || &header[..16] != SQLITE_MAGIC {
                     return Err(AppError::validation(
                         "El archivo seleccionado no es una base de datos SQLite válida.",
@@ -1221,23 +1560,35 @@ pub fn restore_backup_from_entry(
             }
         }
 
-        // Verify staged DB read-only BEFORE running migrations on it.
+        // Verify staged DB read-only with untrusted hardening BEFORE running migrations on it.
         {
-            let ro_conn = open_readonly_sqlite(&staged_db_path)?;
+            let ro_conn = open_untrusted_inspection_sqlite(&staged_db_path)?;
             verify_sqlite_quick_check(&ro_conn)?;
             let _ = migrations::verify_migration_compatibility(&ro_conn)?;
         }
 
-        // Run migrations & checkpoint staged DB before swapping live pool.
+        // Run migrations, verify full schema/FK/FTS/row integrity, & checkpoint staged DB before swapping.
         let counts = {
             let mut rw_conn = Connection::open(&staged_db_path)
                 .map_err(|err| AppError::from_sqlite("Error preparando respaldo SQLite", err))?;
             migrations::configure_and_migrate_connection(&mut rw_conn)?;
+            migrations::verify_restored_database_integrity(&rw_conn)?;
             let counts = query_db_counts(&rw_conn, book_files, cover_files)?;
-            let _ = rw_conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            let (busy, _, _): (i64, i64, i64) = rw_conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .map_err(|err| {
+                    AppError::from_sqlite("Error verificando checkpoint WAL del respaldo", err)
+                })?;
+            if busy != 0 {
+                return Err(AppError::database(
+                    "No se pudo completar el checkpoint WAL de la base de datos restaurada.",
+                ));
+            }
             counts
         };
-        remove_wal_sidecars(&staged_db_path);
+        remove_wal_sidecars(&staged_db_path)?;
 
         if entry.kind == BackupArchiveKind::FullZip {
             let live_books = app_data.join("books");
@@ -1254,6 +1605,8 @@ pub fn restore_backup_from_entry(
                 || {
                     epub::evict_all_cached_books();
                     book_protocol::evict_all_cached_books();
+                    ensure_not_symlink(&live_books).map_err(AppError::validation)?;
+                    ensure_not_symlink(&live_covers).map_err(AppError::validation)?;
                     fs::create_dir_all(&prev_root).map_err(|_| {
                         AppError::io("No se pudo preparar respaldo temporal local.")
                     })?;
@@ -1401,8 +1754,18 @@ pub async fn backup_full_library_service(
             .path()
             .app_data_dir()
             .map_err(|_| AppError::io("No se pudo resolver el directorio local de datos."))?;
+        let app_config = app.path().app_config_dir().map_err(|_| {
+            AppError::io("No se pudo resolver el directorio local de configuración.")
+        })?;
+        let staging_root = app_config.join(".tmp_backup");
 
-        let report = backup_full_library_to_path(&pool, &app_data, &target_path, &app_version)?;
+        let report = backup_full_library_to_path_with_staging(
+            &pool,
+            &app_data,
+            &staging_root,
+            &target_path,
+            &app_version,
+        )?;
         Ok(Some(report))
     })
     .await
@@ -1427,8 +1790,12 @@ pub async fn pick_and_inspect_backup_service(
         let source_path = file_path.into_path().map_err(|_| {
             AppError::validation("La ruta seleccionada no es una ruta local válida.")
         })?;
+        let app_config = app.path().app_config_dir().map_err(|_| {
+            AppError::io("No se pudo resolver el directorio local de configuración.")
+        })?;
+        let staging_root = app_config.join(".tmp_backup");
 
-        let report = inspect_backup_file(&source_path, &pending)?;
+        let report = inspect_backup_file_in_dir(&source_path, &pending, &staging_root)?;
         Ok(Some(report))
     })
     .await
@@ -1832,6 +2199,169 @@ mod tests {
 
         // 7. Invalid token rejected
         assert!(pending.consume("non-existent-token").is_err());
+
+        pool.shutdown_maintenance();
+    }
+
+    #[test]
+    fn rejects_tampered_schema_poisoned_rows_sparse_migrations_toctou_and_case_collisions() {
+        let dir = TempDir::new("sec_hardening");
+        let app_data = dir.0.join("data");
+        let app_config = dir.0.join("config");
+        let (_books_dir, _covers_dir) = ensure_local_storage_dirs(&app_data, &app_config).unwrap();
+        let pool = DbPool::open_file(&app_config.join("library.db"), 2).unwrap();
+        let pending = PendingRestoreState::default();
+
+        let make_clean_snap = |label: &str| -> PathBuf {
+            let p = dir.0.join(format!("{label}.db"));
+            PathBuf::from(backup_database_to_path(&pool, &p).unwrap().path)
+        };
+        let inspect_and_restore = |path: &Path| -> Result<RestoreReport, AppError> {
+            let inspect = inspect_backup_file(path, &pending)?;
+            let entry = pending.consume(&inspect.restore_token)?;
+            restore_backup_from_entry(&pool, &app_data, &app_config, &entry)
+        };
+
+        // 1. Rogue TRIGGER in DB -> rejected during restore integrity check
+        let rogue_trigger_db = make_clean_snap("rogue_trigger");
+        {
+            let conn = Connection::open(&rogue_trigger_db).unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER evil_trigger AFTER INSERT ON items BEGIN SELECT 1; END;",
+            )
+            .unwrap();
+        }
+        assert!(inspect_and_restore(&rogue_trigger_db).is_err());
+
+        // 2. Rogue VIEW in DB -> rejected
+        let rogue_view_db = make_clean_snap("rogue_view");
+        {
+            let conn = Connection::open(&rogue_view_db).unwrap();
+            conn.execute_batch("CREATE VIEW evil_view AS SELECT id FROM items;")
+                .unwrap();
+        }
+        assert!(inspect_and_restore(&rogue_view_db).is_err());
+
+        // 3. Dropped security trigger -> rejected
+        let dropped_trg_db = make_clean_snap("dropped_trg");
+        {
+            let conn = Connection::open(&dropped_trg_db).unwrap();
+            conn.execute_batch("DROP TRIGGER items_security_validate_insert;")
+                .unwrap();
+        }
+        assert!(inspect_and_restore(&dropped_trg_db).is_err());
+
+        // 4. Poisoned items.file_path (bypassed trigger via drop+insert) -> rejected
+        let poisoned_path_db = make_clean_snap("poisoned_path");
+        {
+            let conn = Connection::open(&poisoned_path_db).unwrap();
+            conn.execute_batch(
+                "DROP TRIGGER items_security_validate_insert;
+                 INSERT INTO items (id, title, file_path, file_format)
+                 VALUES ('evil-path', 'Evil', '../../etc/passwd', 'pdf');",
+            )
+            .unwrap();
+        }
+        assert!(inspect_and_restore(&poisoned_path_db).is_err());
+
+        // 5. Poisoned javascript: source_url -> rejected
+        let poisoned_url_db = make_clean_snap("poisoned_url");
+        {
+            let conn = Connection::open(&poisoned_url_db).unwrap();
+            conn.execute_batch(
+                "DROP TRIGGER items_source_url_validate_insert;
+                 INSERT INTO items (id, title, file_path, file_format, source_url)
+                 VALUES ('evil-url', 'Evil', 'books/evil-url.pdf', 'pdf', 'javascript:alert(1)');",
+            )
+            .unwrap();
+        }
+        assert!(inspect_and_restore(&poisoned_url_db).is_err());
+
+        // 6. Sparse _sqlx_migrations (only version 16) -> rejected at inspect
+        let sparse_db = make_clean_snap("sparse_mig");
+        {
+            let conn = Connection::open(&sparse_db).unwrap();
+            conn.execute("DELETE FROM _sqlx_migrations WHERE version < 16", [])
+                .unwrap();
+        }
+        assert!(inspect_backup_file(&sparse_db, &pending).is_err());
+
+        // 7. Same-size file swap after inspect (TOCTOU SHA-256 mismatch) -> rejected
+        let toctou_db = make_clean_snap("toctou");
+        let inspect = inspect_backup_file(&toctou_db, &pending).unwrap();
+        let entry = pending.consume(&inspect.restore_token).unwrap();
+        {
+            let mut bytes = fs::read(&toctou_db).unwrap();
+            let last = bytes.len() - 1;
+            bytes[last] ^= 0xFF;
+            assert_eq!(bytes.len() as u64, entry.file_size);
+            fs::write(&toctou_db, &bytes).unwrap();
+        }
+        let toctou_err =
+            restore_backup_from_entry(&pool, &app_data, &app_config, &entry).unwrap_err();
+        assert!(toctou_err.message.contains("SHA-256"));
+
+        // 8. Expired restore token -> rejected
+        let expired_db = make_clean_snap("expired");
+        let inspect = inspect_backup_file(&expired_db, &pending).unwrap();
+        let mut entry = pending.consume(&inspect.restore_token).unwrap();
+        if let Some(past) = Instant::now().checked_sub(RESTORE_TOKEN_TTL + Duration::from_secs(1)) {
+            entry.created_at = past;
+            assert!(restore_backup_from_entry(&pool, &app_data, &app_config, &entry).is_err());
+        }
+
+        // 9. Case-colliding ZIP entries (books/ItemA.pdf + books/itema.pdf) -> rejected
+        let collision_zip = dir.0.join("collision.zip");
+        {
+            let clean_db_bytes = fs::read(make_clean_snap("coll_src")).unwrap();
+            let mut z = ZipWriter::new(File::create(&collision_zip).unwrap());
+            z.start_file(DB_ENTRY_NAME, SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(&clean_db_bytes).unwrap();
+            z.start_file("books/ItemA.pdf", SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(b"%PDF-1.7\nA").unwrap();
+            z.start_file("books/itema.pdf", SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(b"%PDF-1.7\na").unwrap();
+            z.finish().unwrap();
+        }
+        let collision_err = inspect_backup_file(&collision_zip, &pending).unwrap_err();
+        assert!(collision_err.message.contains("colisión"));
+
+        // 10. Manifest declaring > MAX_BACKUP_ZIP_ENTRIES -> rejected cleanly
+        let huge_manifest_zip = dir.0.join("huge_manifest.zip");
+        {
+            let clean_db_bytes = fs::read(make_clean_snap("huge_src")).unwrap();
+            let fake_files: Vec<BackupManifestFile> = (0..=MAX_BACKUP_ZIP_ENTRIES)
+                .map(|i| BackupManifestFile {
+                    path: format!("books/f{i}.pdf"),
+                    sha256: "0".repeat(64),
+                    size_bytes: 10,
+                })
+                .collect();
+            let manifest = BackupManifest {
+                format: BACKUP_FORMAT_NAME.to_string(),
+                format_version: BACKUP_FORMAT_VERSION,
+                app_version: "0.13.0".to_string(),
+                created_at: time::utc_now_iso(),
+                schema_version: migrations::latest_schema_version(),
+                counts: BackupCounts::default(),
+                db_sha256: hex::encode(Sha256::digest(&clean_db_bytes)),
+                db_size_bytes: clean_db_bytes.len() as u64,
+                files: fake_files,
+            };
+            let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+            let mut z = ZipWriter::new(File::create(&huge_manifest_zip).unwrap());
+            z.start_file(DB_ENTRY_NAME, SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(&clean_db_bytes).unwrap();
+            z.start_file(MANIFEST_ENTRY_NAME, SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(&manifest_bytes).unwrap();
+            z.finish().unwrap();
+        }
+        assert!(inspect_backup_file(&huge_manifest_zip, &pending).is_err());
 
         pool.shutdown_maintenance();
     }
