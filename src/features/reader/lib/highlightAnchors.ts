@@ -245,10 +245,19 @@ interface TextSegmentEntry {
   end: number;
 }
 
-function collectTextSegments(container: HTMLElement): {
+export interface EpubTextIndex {
   segments: TextSegmentEntry[];
   fullText: string;
-} {
+}
+
+interface CachedEpubTextIndex {
+  version: string | number;
+  index: EpubTextIndex;
+}
+
+const epubTextIndexCache = new WeakMap<HTMLElement, CachedEpubTextIndex>();
+
+function collectTextSegments(container: HTMLElement): EpubTextIndex {
   const doc = container.ownerDocument;
   const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   const segments: TextSegmentEntry[] = [];
@@ -267,6 +276,26 @@ function collectTextSegments(container: HTMLElement): {
   }
 
   return { segments, fullText: chunks.join('') };
+}
+
+/**
+ * Returns a cached `{ segments, fullText }` index for `(container, chapterVersion)`.
+ * When `chapterVersion` is omitted, walks the DOM once without reading/writing cache.
+ */
+export function getOrBuildEpubTextIndex(
+  container: HTMLElement,
+  chapterVersion?: string | number,
+): EpubTextIndex {
+  if (chapterVersion !== undefined) {
+    const cached = epubTextIndexCache.get(container);
+    if (cached && cached.version === chapterVersion) {
+      return cached.index;
+    }
+    const index = collectTextSegments(container);
+    epubTextIndexCache.set(container, { version: chapterVersion, index });
+    return index;
+  }
+  return collectTextSegments(container);
 }
 
 function buildRangeFromOffsets(
@@ -318,8 +347,12 @@ export function captureEpubSelectionAnchor(
   container: HTMLElement,
   range: Range,
   chapterNumber: number,
+  chapterVersion?: string | number,
 ): string | null {
-  const { segments, fullText } = collectTextSegments(container);
+  const { segments, fullText } = getOrBuildEpubTextIndex(
+    container,
+    chapterVersion,
+  );
   if (segments.length === 0) return null;
 
   const findContainerOffset = (
@@ -388,11 +421,12 @@ export function resolveEpubAnchorRange(
   container: HTMLElement,
   anchor: EpubHighlightAnchor | null,
   quoteText: string,
+  prebuiltIndex?: EpubTextIndex,
 ): Range | null {
   const cleanQuote = normalizeWs(quoteText);
   if (!cleanQuote) return null;
 
-  const { segments, fullText } = collectTextSegments(container);
+  const { segments, fullText } = prebuiltIndex ?? collectTextSegments(container);
   if (!fullText) return null;
 
   const doc = container.ownerDocument;
@@ -525,6 +559,49 @@ function syncMergedEpubCssHighlights(): void {
   }
 }
 
+function syncMergedActiveEpubCssHighlight(): void {
+  const api = getCssHighlightRegistry();
+  if (!api) return;
+
+  const activeMerged: Range[] = [];
+  for (const bucket of epubHighlightBuckets.values()) {
+    if (bucket.active) {
+      activeMerged.push(bucket.active);
+    }
+  }
+  if (activeMerged.length > 0) {
+    api.registry.set(
+      EPUB_CSS_HIGHLIGHT_ACTIVE_NAME,
+      new api.Ctor(...activeMerged),
+    );
+  } else {
+    api.registry.delete(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME);
+  }
+}
+
+/**
+ * Updates only the active/flashed CSS highlight (`librory-hl-active`) from a
+ * pre-resolved `Range`, without re-walking the chapter DOM or rewriting color sets.
+ */
+export function setEpubActiveHighlight(
+  range: Range | null,
+  instanceId = 'default',
+): void {
+  const existing = epubHighlightBuckets.get(instanceId);
+  if (existing) {
+    if (existing.active === range) return;
+    existing.active = range;
+  } else if (range !== null) {
+    epubHighlightBuckets.set(instanceId, {
+      byColor: { amber: [], sage: [], clay: [], slate: [] },
+      active: range,
+    });
+  } else {
+    return;
+  }
+  syncMergedActiveEpubCssHighlight();
+}
+
 export function clearEpubCssHighlights(instanceId = 'default'): void {
   epubHighlightBuckets.delete(instanceId);
   syncMergedEpubCssHighlights();
@@ -549,9 +626,10 @@ export function parseEpubBookmarkScrollRatio(
 }
 
 /**
- * Resolves DOM ranges for persisted highlights in the current EPUB chapter and registers them
- * in the CSS Custom Highlight API (`::highlight(librory-hl-*)`), scoped by `instanceId` so
- * side-by-side EPUB readers never overwrite each other's highlights.
+ * Resolves DOM ranges for persisted highlights in the current EPUB chapter in a single
+ * DOM pass (`O(N + H)`) and registers them in the CSS Custom Highlight API
+ * (`::highlight(librory-hl-*)`), scoped by `instanceId` so parallel/keep-alive EPUB
+ * readers never overwrite each other's highlights.
  */
 export function paintEpubHighlights(
   container: HTMLElement,
@@ -559,6 +637,7 @@ export function paintEpubHighlights(
   highlights: readonly DomainHighlight[],
   activeHighlightId?: string | null,
   instanceId = 'default',
+  chapterVersion?: string | number,
 ): Map<string, Range> {
   const resolved = new Map<string, Range>();
   const rangesByColor: Record<HighlightColor, Range[]> = {
@@ -569,6 +648,11 @@ export function paintEpubHighlights(
   };
   let activeRange: Range | null = null;
 
+  const chapterHighlights: Array<{
+    entry: DomainHighlight;
+    anchor: EpubHighlightAnchor | null;
+  }> = [];
+
   for (const entry of highlights) {
     const parsedAnchor = parseEpubHighlightAnchor(entry.location_cfi);
     const belongsToChapter =
@@ -577,19 +661,28 @@ export function paintEpubHighlights(
         : entry.page_number === chapterNumber;
     if (!belongsToChapter) continue;
 
-    const fullAnchor =
-      parsedAnchor && !('legacy' in parsedAnchor) ? parsedAnchor : null;
-    const range = resolveEpubAnchorRange(
-      container,
-      fullAnchor,
-      entry.quote_text,
-    );
-    if (!range) continue;
+    chapterHighlights.push({
+      entry,
+      anchor: parsedAnchor && !('legacy' in parsedAnchor) ? parsedAnchor : null,
+    });
+  }
 
-    resolved.set(entry.id, range);
-    rangesByColor[entry.color].push(range);
-    if (activeHighlightId && entry.id === activeHighlightId) {
-      activeRange = range;
+  if (chapterHighlights.length > 0) {
+    const textIndex = getOrBuildEpubTextIndex(container, chapterVersion);
+    for (const { entry, anchor } of chapterHighlights) {
+      const range = resolveEpubAnchorRange(
+        container,
+        anchor,
+        entry.quote_text,
+        textIndex,
+      );
+      if (!range) continue;
+
+      resolved.set(entry.id, range);
+      rangesByColor[entry.color].push(range);
+      if (activeHighlightId && entry.id === activeHighlightId) {
+        activeRange = range;
+      }
     }
   }
 

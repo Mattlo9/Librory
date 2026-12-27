@@ -64,12 +64,18 @@ import {
 import type { ReaderSidePanelTab } from '@/features/reader/components/ReaderSidePanel';
 import { useReaderProgress } from '@/features/reader/hooks/useReaderProgress';
 import {
+  extractChapterHeadings,
+  getCachedEpubChapter,
+  setCachedEpubChapter,
+} from '@/features/reader/lib/epubChapterCache';
+import {
   captureEpubSelectionAnchor,
   clearEpubCssHighlights,
   paintEpubHighlights,
   parseEpubBookmarkScrollRatio,
   parseEpubHighlightAnchor,
   serializeEpubBookmarkScrollRatio,
+  setEpubActiveHighlight,
 } from '@/features/reader/lib/highlightAnchors';
 import { extractSearchTokens } from '@/features/search/lib/snippet';
 import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
@@ -127,15 +133,21 @@ interface ScrollSnapshot {
   ratio: number;
 }
 
-interface RenderedChapterCacheEntry {
+interface RenderedChapterEntry {
+  version: number;
   title: string;
   html: string;
 }
 
 const PREFS_STORAGE_KEY = 'librory-epub-prefs-v1';
 const SCROLL_STORAGE_KEY = 'librory-epub-scroll-v1';
+const SCROLL_ITEM_KEY_PREFIX = 'librory-epub-scroll-v2:';
 const MAX_SCROLL_SNAPSHOTS = 200;
-const MAX_CHAPTER_CACHE_ENTRIES = 8;
+const PREFETCH_FALLBACK_DELAY_MS = 150;
+const SCROLL_IDLE_WRITE_FALLBACK_MS = 120;
+
+const EMPTY_HIGHLIGHTS: Highlight[] = [];
+const EMPTY_BOOKMARKS: Bookmark[] = [];
 
 const DEFAULT_PREFS: EpubReaderPrefs = {
   fontSize: 18,
@@ -171,49 +183,83 @@ const SEARCH_BLOCK_HIGHLIGHT_CLASSES = [
   'rounded-sm',
 ];
 
-let scrollSnapshotCache: Map<string, ScrollSnapshot> | null = null;
+const scrollSnapshotCache = new Map<string, ScrollSnapshot>();
+let legacyScrollMapLoaded = false;
+let legacyScrollMap: Record<
+  string,
+  { chapterIndex?: number; ratio?: number }
+> | null = null;
 
-function getScrollSnapshotCache(): Map<string, ScrollSnapshot> {
-  if (scrollSnapshotCache !== null) {
-    return scrollSnapshotCache;
+function scheduleIdleWork(cb: () => void, fallbackMs: number): () => void {
+  const g = window as Window & {
+    requestIdleCallback?: (
+      callback: () => void,
+      options?: { timeout?: number },
+    ) => number;
+    cancelIdleCallback?: (handle: number) => void;
+  };
+  if (typeof g.requestIdleCallback === 'function') {
+    const handle = g.requestIdleCallback(cb, { timeout: 600 });
+    return () => {
+      g.cancelIdleCallback?.(handle);
+    };
   }
+  const timer = window.setTimeout(cb, fallbackMs);
+  return () => {
+    window.clearTimeout(timer);
+  };
+}
 
-  const cache = new Map<string, ScrollSnapshot>();
-  try {
-    const raw = window.localStorage.getItem(SCROLL_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Record<
-        string,
-        { chapterIndex?: number; ratio?: number }
-      >;
-      if (parsed && typeof parsed === 'object') {
-        for (const [key, entry] of Object.entries(parsed)) {
-          if (
-            entry &&
-            typeof entry.chapterIndex === 'number' &&
-            Number.isFinite(entry.chapterIndex) &&
-            typeof entry.ratio === 'number' &&
-            Number.isFinite(entry.ratio)
-          ) {
-            cache.set(key, {
-              chapterIndex: Math.max(0, Math.floor(entry.chapterIndex)),
-              ratio: Math.min(1, Math.max(0, entry.ratio)),
-            });
-          }
-        }
-        while (cache.size > MAX_SCROLL_SNAPSHOTS) {
-          const oldestKey = cache.keys().next().value;
-          if (oldestKey === undefined) break;
-          cache.delete(oldestKey);
+function normalizeScrollSnapshot(
+  entry: unknown,
+): ScrollSnapshot | null {
+  if (!entry || typeof entry !== 'object') return null;
+  const rec = entry as {
+    chapterIndex?: unknown;
+    ratio?: unknown;
+    c?: unknown;
+    r?: unknown;
+  };
+  const rawChapter =
+    typeof rec.c === 'number'
+      ? rec.c
+      : typeof rec.chapterIndex === 'number'
+        ? rec.chapterIndex
+        : Number.NaN;
+  const rawRatio =
+    typeof rec.r === 'number'
+      ? rec.r
+      : typeof rec.ratio === 'number'
+        ? rec.ratio
+        : Number.NaN;
+  if (!Number.isFinite(rawChapter) || !Number.isFinite(rawRatio)) {
+    return null;
+  }
+  return {
+    chapterIndex: Math.max(0, Math.floor(rawChapter)),
+    ratio: Math.min(1, Math.max(0, rawRatio)),
+  };
+}
+
+function getLegacyScrollEntry(itemId: string): ScrollSnapshot | null {
+  if (!legacyScrollMapLoaded) {
+    legacyScrollMapLoaded = true;
+    try {
+      const raw = window.localStorage.getItem(SCROLL_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object') {
+          legacyScrollMap = parsed as Record<
+            string,
+            { chapterIndex?: number; ratio?: number }
+          >;
         }
       }
+    } catch {
+      legacyScrollMap = null;
     }
-  } catch {
-    // Ignorar errores de almacenamiento local.
   }
-
-  scrollSnapshotCache = cache;
-  return cache;
+  return legacyScrollMap ? normalizeScrollSnapshot(legacyScrollMap[itemId]) : null;
 }
 
 function loadPrefs(): EpubReaderPrefs {
@@ -259,12 +305,37 @@ function savePrefs(prefs: EpubReaderPrefs): void {
 }
 
 function loadScrollSnapshot(itemId: string): ScrollSnapshot | null {
-  const cache = getScrollSnapshotCache();
-  const entry = cache.get(itemId);
-  if (!entry) return null;
-  cache.delete(itemId);
-  cache.set(itemId, entry);
-  return entry;
+  const cached = scrollSnapshotCache.get(itemId);
+  if (cached) {
+    scrollSnapshotCache.delete(itemId);
+    scrollSnapshotCache.set(itemId, cached);
+    return cached;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(`${SCROLL_ITEM_KEY_PREFIX}${itemId}`);
+    if (raw) {
+      const parsed = normalizeScrollSnapshot(JSON.parse(raw));
+      if (parsed) {
+        scrollSnapshotCache.set(itemId, parsed);
+        while (scrollSnapshotCache.size > MAX_SCROLL_SNAPSHOTS) {
+          const oldestKey = scrollSnapshotCache.keys().next().value;
+          if (oldestKey === undefined) break;
+          scrollSnapshotCache.delete(oldestKey);
+        }
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignorar errores de almacenamiento local.
+  }
+
+  const legacy = getLegacyScrollEntry(itemId);
+  if (legacy) {
+    scrollSnapshotCache.set(itemId, legacy);
+    return legacy;
+  }
+  return null;
 }
 
 function saveScrollSnapshot(
@@ -272,9 +343,8 @@ function saveScrollSnapshot(
   chapterIndex: number,
   ratio: number,
 ): void {
-  const cache = getScrollSnapshotCache();
   const clampedRatio = Math.min(1, Math.max(0, Number(ratio.toFixed(4))));
-  const existing = cache.get(itemId);
+  const existing = scrollSnapshotCache.get(itemId);
   if (
     existing &&
     existing.chapterIndex === chapterIndex &&
@@ -283,19 +353,20 @@ function saveScrollSnapshot(
     return;
   }
 
-  cache.delete(itemId);
-  cache.set(itemId, { chapterIndex, ratio: clampedRatio });
+  scrollSnapshotCache.delete(itemId);
+  scrollSnapshotCache.set(itemId, { chapterIndex, ratio: clampedRatio });
 
-  while (cache.size > MAX_SCROLL_SNAPSHOTS) {
-    const oldestKey = cache.keys().next().value;
+  while (scrollSnapshotCache.size > MAX_SCROLL_SNAPSHOTS) {
+    const oldestKey = scrollSnapshotCache.keys().next().value;
     if (oldestKey === undefined) break;
-    cache.delete(oldestKey);
+    scrollSnapshotCache.delete(oldestKey);
   }
 
   try {
+    // Per-book key (~30 bytes) avoids rewriting a 200-book JSON blob on every scroll settle.
     window.localStorage.setItem(
-      SCROLL_STORAGE_KEY,
-      JSON.stringify(Object.fromEntries(cache)),
+      `${SCROLL_ITEM_KEY_PREFIX}${itemId}`,
+      JSON.stringify({ c: chapterIndex, r: clampedRatio }),
     );
   } catch {
     // Ignorar errores de almacenamiento local.
@@ -356,7 +427,7 @@ export function EpubReaderView({
   const deleteBookmark = useDeleteBookmark();
   const openBookExternally = useOpenBookExternally();
 
-  const epubInstanceId = paneRole;
+  const epubInstanceId = `${paneRole}:${itemId}`;
 
   const item = detailQuery.data ?? null;
   const isReadableEpub = Boolean(
@@ -364,8 +435,8 @@ export function EpubReaderView({
       item.file_format === 'epub' &&
       isSafeStoredBookPath(item.file_path),
   );
-  const highlights = highlightsQuery.data ?? [];
-  const bookmarks = bookmarksQuery.data ?? [];
+  const highlights = highlightsQuery.data ?? EMPTY_HIGHLIGHTS;
+  const bookmarks = bookmarksQuery.data ?? EMPTY_BOOKMARKS;
   const bookNotesCount = notesCountQuery.data ?? 0;
 
   const [prefs, setPrefs] = useState<EpubReaderPrefs>(loadPrefs);
@@ -381,7 +452,7 @@ export function EpubReaderView({
     ),
   );
   const [chapterContent, setChapterContent] =
-    useState<RenderedChapterCacheEntry | null>(null);
+    useState<RenderedChapterEntry | null>(null);
   const [leftDrawerTab, setLeftDrawerTab] =
     useState<ReaderLeftDrawerTab | null>(null);
   const [sidePanelTab, setSidePanelTab] =
@@ -405,13 +476,17 @@ export function EpubReaderView({
   const [searchMatchTotal, setSearchMatchTotal] = useState(0);
   const [searchMatchIndex, setSearchMatchIndex] = useState(0);
 
-  const chapterCacheRef = useRef<Map<number, RenderedChapterCacheEntry>>(
-    new Map(),
-  );
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const proseRef = useRef<HTMLElement | null>(null);
   const matchBlocksRef = useRef<HTMLElement[]>([]);
   const activeMatchBlockRef = useRef<HTMLElement | null>(null);
+  const highlightRangeMapRef = useRef<Map<string, Range>>(new Map());
+  const activeHighlightIdRef = useRef<string | null>(null);
+  activeHighlightIdRef.current = activeHighlightId;
+  const lastScrolledChapterRef = useRef<RenderedChapterEntry | null>(null);
+  const hasMountedPrefsRef = useRef(false);
+  const scrollRafRef = useRef<number | null>(null);
+  const cancelIdleScrollWriteRef = useRef<(() => void) | null>(null);
   const pendingAnchorRef = useRef<string | null>(null);
   const pendingHighlightJumpRef = useRef<string | null>(null);
   const pendingBookmarkScrollRatioRef = useRef<number | null>(null);
@@ -440,13 +515,25 @@ export function EpubReaderView({
     });
 
   useEffect(() => {
+    if (!hasMountedPrefsRef.current) {
+      hasMountedPrefsRef.current = true;
+      return;
+    }
     savePrefs(prefs);
   }, [prefs]);
 
   const flushPendingScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
     if (scrollTimerRef.current !== null) {
       window.clearTimeout(scrollTimerRef.current);
       scrollTimerRef.current = null;
+    }
+    if (cancelIdleScrollWriteRef.current !== null) {
+      cancelIdleScrollWriteRef.current();
+      cancelIdleScrollWriteRef.current = null;
     }
     const pending = pendingScrollRef.current;
     if (pending && syncReadingProgress) {
@@ -483,6 +570,18 @@ export function EpubReaderView({
     return map;
   }, [manifest]);
 
+  const chaptersWithRootEntry = useMemo(() => {
+    const set = new Set<number>();
+    if (manifest) {
+      for (const entry of manifest.toc) {
+        if (entry.anchorId === null) {
+          set.add(entry.chapterIndex);
+        }
+      }
+    }
+    return set;
+  }, [manifest]);
+
   // Load EPUB manifest from Rust (without transferring raw ZIP bytes over IPC).
   useEffect(() => {
     const filePath = item?.file_path;
@@ -495,7 +594,6 @@ export function EpubReaderView({
     }
 
     let cancelled = false;
-    chapterCacheRef.current.clear();
     initialRestoreDoneRef.current = false;
     setLoadingManifest(true);
     setBookError(null);
@@ -564,32 +662,39 @@ export function EpubReaderView({
     async (
       filePath: string,
       targetIndex: number,
-    ): Promise<RenderedChapterCacheEntry> => {
-      const cached = chapterCacheRef.current.get(targetIndex);
+    ): Promise<RenderedChapterEntry> => {
+      const cached = getCachedEpubChapter(filePath, targetIndex);
       if (cached) {
-        chapterCacheRef.current.delete(targetIndex);
-        chapterCacheRef.current.set(targetIndex, cached);
-        return cached;
+        return {
+          version: cached.version,
+          title: cached.payload.title,
+          html: cached.sanitizedHtml,
+        };
       }
 
       const payload = await epubGetChapter(filePath, targetIndex);
       const doc = parseChapterDocument(payload.rawMarkup);
+      const headings = extractChapterHeadings(doc);
       const html = sanitizeChapterMarkupToHtml(doc, payload.zipPath, (imgZip) =>
         buildEpubAssetUrl(filePath, imgZip),
       );
-      const rendered = { title: payload.title, html };
-      chapterCacheRef.current.set(targetIndex, rendered);
-      while (chapterCacheRef.current.size > MAX_CHAPTER_CACHE_ENTRIES) {
-        const oldest = chapterCacheRef.current.keys().next().value;
-        if (oldest === undefined) break;
-        chapterCacheRef.current.delete(oldest);
-      }
-      return rendered;
+      const stored = setCachedEpubChapter(
+        filePath,
+        targetIndex,
+        payload,
+        html,
+        headings,
+      );
+      return {
+        version: stored.version,
+        title: stored.payload.title,
+        html: stored.sanitizedHtml,
+      };
     },
     [],
   );
 
-  // Stream only the active chapter (+ background prefetch of the next chapter).
+  // Stream the active chapter from module-level LRU cache, deferring ±1 prefetch to idle time.
   useEffect(() => {
     const filePath = item?.file_path;
     if (!manifest || !filePath || !initialRestoreDoneRef.current) {
@@ -597,41 +702,61 @@ export function EpubReaderView({
     }
 
     let cancelled = false;
-    const cached = chapterCacheRef.current.get(chapterIndex);
+    let cancelPrefetch: (() => void) | null = null;
+    const cached = getCachedEpubChapter(filePath, chapterIndex);
     if (cached) {
-      setChapterContent(cached);
+      setChapterContent({
+        version: cached.version,
+        title: cached.payload.title,
+        html: cached.sanitizedHtml,
+      });
+      setBookError(null);
       setLoadingChapter(false);
     } else {
       setLoadingChapter(true);
     }
 
-    void fetchAndSanitizeChapter(filePath, chapterIndex)
-      .then((rendered) => {
+    const scheduleAdjacentPrefetch = () => {
+      cancelPrefetch = scheduleIdleWork(() => {
         if (cancelled) return;
-        setChapterContent(rendered);
-        setBookError(null);
-        setLoadingChapter(false);
-
-        const nextIdx = chapterIndex + 1;
-        if (
-          nextIdx < manifest.chapterCount &&
-          !chapterCacheRef.current.has(nextIdx)
-        ) {
-          void fetchAndSanitizeChapter(filePath, nextIdx).catch(() => {});
+        const candidates = [chapterIndex + 1, chapterIndex - 1];
+        for (const adjIdx of candidates) {
+          if (
+            adjIdx >= 0 &&
+            adjIdx < manifest.chapterCount &&
+            !getCachedEpubChapter(filePath, adjIdx)
+          ) {
+            void fetchAndSanitizeChapter(filePath, adjIdx).catch(() => {});
+          }
         }
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setBookError(
-          err instanceof Error
-            ? err.message
-            : 'No se pudo leer el capítulo solicitado.',
-        );
-        setLoadingChapter(false);
-      });
+      }, PREFETCH_FALLBACK_DELAY_MS);
+    };
+
+    if (cached) {
+      scheduleAdjacentPrefetch();
+    } else {
+      void fetchAndSanitizeChapter(filePath, chapterIndex)
+        .then((rendered) => {
+          if (cancelled) return;
+          setChapterContent(rendered);
+          setBookError(null);
+          setLoadingChapter(false);
+          scheduleAdjacentPrefetch();
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setBookError(
+            err instanceof Error
+              ? err.message
+              : 'No se pudo leer el capítulo solicitado.',
+          );
+          setLoadingChapter(false);
+        });
+    }
 
     return () => {
       cancelled = true;
+      cancelPrefetch?.();
     };
   }, [chapterIndex, fetchAndSanitizeChapter, item?.file_path, manifest]);
 
@@ -650,19 +775,39 @@ export function EpubReaderView({
     }, 2200);
   }, []);
 
-  // Paint persisted CSS highlights + restore scroll/anchor/search/highlight jump.
+  // Paint persisted CSS highlights once per (proseEl, chapterVersion) in O(N + H).
+  // Intentionally decoupled from activeHighlightId and scrollTop.
+  useLayoutEffect(() => {
+    const proseEl = proseRef.current;
+    if (!proseEl || !chapterContent) return;
+
+    highlightRangeMapRef.current = paintEpubHighlights(
+      proseEl,
+      currentChapterNumber,
+      highlights,
+      activeHighlightIdRef.current,
+      epubInstanceId,
+      chapterContent.version,
+    );
+  }, [chapterContent, currentChapterNumber, epubInstanceId, highlights]);
+
+  // Flash active highlight using cached Range map without re-walking the DOM or touching scrollTop.
+  useEffect(() => {
+    const activeRange = activeHighlightId
+      ? highlightRangeMapRef.current.get(activeHighlightId) ?? null
+      : null;
+    setEpubActiveHighlight(activeRange, epubInstanceId);
+  }, [activeHighlightId, epubInstanceId]);
+
+  // Restore scroll/anchor/search/highlight jump strictly when chapterContent or search changes
+  // (never resetting scrollTop = 0 on highlight mutations or activeHighlightId flashes).
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     const proseEl = proseRef.current;
     if (!container || !proseEl || !chapterContent) return;
 
-    const rangeMap = paintEpubHighlights(
-      proseEl,
-      currentChapterNumber,
-      highlights,
-      activeHighlightId,
-      epubInstanceId,
-    );
+    const isNewChapter = lastScrolledChapterRef.current !== chapterContent;
+    lastScrolledChapterRef.current = chapterContent;
 
     const bookmarkRatio = pendingBookmarkScrollRatioRef.current;
     if (bookmarkRatio !== null) {
@@ -680,7 +825,7 @@ export function EpubReaderView({
     if (jumpHlId) {
       pendingHighlightJumpRef.current = null;
       pendingInitialScrollRef.current = false;
-      const targetRange = rangeMap.get(jumpHlId);
+      const targetRange = highlightRangeMapRef.current.get(jumpHlId);
       if (targetRange) {
         scrollRangeIntoContainer(container, targetRange);
         return;
@@ -770,17 +915,10 @@ export function EpubReaderView({
       }
     }
 
-    container.scrollTop = 0;
-  }, [
-    chapterContent,
-    chapterIndex,
-    currentChapterNumber,
-    epubInstanceId,
-    highlights,
-    activeHighlightId,
-    itemId,
-    activeSearchQuery,
-  ]);
+    if (isNewChapter) {
+      container.scrollTop = 0;
+    }
+  }, [chapterContent, chapterIndex, itemId, activeSearchQuery]);
 
   const jumpToSearchMatch = useCallback((delta: number) => {
     const blocks = matchBlocksRef.current;
@@ -860,15 +998,8 @@ export function EpubReaderView({
       );
       flashHighlight(entry.id);
 
-      if (targetIndex === chapterIndex && proseRef.current && scrollContainerRef.current) {
-        const rangeMap = paintEpubHighlights(
-          proseRef.current,
-          currentChapterNumber,
-          highlights,
-          entry.id,
-          epubInstanceId,
-        );
-        const range = rangeMap.get(entry.id);
+      if (targetIndex === chapterIndex && scrollContainerRef.current) {
+        const range = highlightRangeMapRef.current.get(entry.id);
         if (range) {
           scrollRangeIntoContainer(scrollContainerRef.current, range);
         }
@@ -881,9 +1012,7 @@ export function EpubReaderView({
     [
       chapterIndex,
       currentChapterNumber,
-      epubInstanceId,
       flashHighlight,
-      highlights,
       navigateToChapter,
       totalChapters,
     ],
@@ -1120,8 +1249,12 @@ export function EpubReaderView({
 
     const range = selection.getRangeAt(0);
     const locationCfi =
-      captureEpubSelectionAnchor(proseEl, range, currentChapterNumber) ??
-      `chapter:${currentChapterNumber}`;
+      captureEpubSelectionAnchor(
+        proseEl,
+        range,
+        currentChapterNumber,
+        chapterContent?.version,
+      ) ?? `chapter:${currentChapterNumber}`;
 
     setSelectionPrompt({
       quote: normalized,
@@ -1158,25 +1291,41 @@ export function EpubReaderView({
   }
 
   function handleReaderScroll() {
-    if (!syncReadingProgress) return;
-    const container = scrollContainerRef.current;
-    if (!container || !manifest) return;
-    const maxScroll = container.scrollHeight - container.clientHeight;
-    const ratio = maxScroll > 0 ? container.scrollTop / maxScroll : 0;
+    if (!syncReadingProgress || !manifest) return;
+    if (scrollRafRef.current !== null) return;
 
-    pendingScrollRef.current = { itemId, chapterIndex, ratio };
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      const maxScroll = container.scrollHeight - container.clientHeight;
+      const ratio = maxScroll > 0 ? container.scrollTop / maxScroll : 0;
 
-    if (scrollTimerRef.current !== null) {
-      window.clearTimeout(scrollTimerRef.current);
-    }
-    scrollTimerRef.current = window.setTimeout(() => {
-      scrollTimerRef.current = null;
-      const pending = pendingScrollRef.current;
-      if (pending) {
-        pendingScrollRef.current = null;
-        saveScrollSnapshot(pending.itemId, pending.chapterIndex, pending.ratio);
+      pendingScrollRef.current = { itemId, chapterIndex, ratio };
+
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
       }
-    }, 250);
+      if (cancelIdleScrollWriteRef.current !== null) {
+        cancelIdleScrollWriteRef.current();
+        cancelIdleScrollWriteRef.current = null;
+      }
+      scrollTimerRef.current = window.setTimeout(() => {
+        scrollTimerRef.current = null;
+        cancelIdleScrollWriteRef.current = scheduleIdleWork(() => {
+          cancelIdleScrollWriteRef.current = null;
+          const pending = pendingScrollRef.current;
+          if (pending) {
+            pendingScrollRef.current = null;
+            saveScrollSnapshot(
+              pending.itemId,
+              pending.chapterIndex,
+              pending.ratio,
+            );
+          }
+        }, SCROLL_IDLE_WRITE_FALLBACK_MS);
+      }, 250);
+    });
   }
 
   const handleQuickHighlight = useCallback(
@@ -1433,42 +1582,48 @@ export function EpubReaderView({
     </div>
   );
 
-  const tocContent = manifest ? (
-    <ul className="space-y-0.5 p-2">
-      {manifest.toc.map((entry) => {
-        const isActive =
-          entry.chapterIndex === chapterIndex &&
-          (manifest.chapterCount > 1
-            ? entry.anchorId === null ||
-              !manifest.toc.some(
-                (other) =>
-                  other.chapterIndex === chapterIndex && other.anchorId === null,
-              )
-            : entry.anchorId === null);
-        return (
-          <li key={entry.id}>
-            <button
-              type="button"
-              onClick={() =>
-                navigateToChapter(entry.chapterIndex, entry.anchorId)
-              }
-              style={{
-                paddingLeft: `${10 + Math.min(3, entry.depth) * 14}px`,
-              }}
-              className={cn(
-                'w-full truncate rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                isActive
-                  ? 'bg-sidebar-accent font-medium text-accent-brand'
-                  : 'text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
-              )}
-            >
-              {entry.label}
-            </button>
-          </li>
-        );
-      })}
-    </ul>
-  ) : null;
+  const tocContent = useMemo(() => {
+    if (leftDrawerTab !== 'toc' || !manifest) return null;
+    return (
+      <ul className="space-y-0.5 p-2">
+        {manifest.toc.map((entry) => {
+          const isActive =
+            entry.chapterIndex === chapterIndex &&
+            (manifest.chapterCount > 1
+              ? entry.anchorId === null ||
+                !chaptersWithRootEntry.has(entry.chapterIndex)
+              : entry.anchorId === null);
+          return (
+            <li key={entry.id}>
+              <button
+                type="button"
+                onClick={() =>
+                  navigateToChapter(entry.chapterIndex, entry.anchorId)
+                }
+                style={{
+                  paddingLeft: `${10 + Math.min(3, entry.depth) * 14}px`,
+                }}
+                className={cn(
+                  'w-full truncate rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  isActive
+                    ? 'bg-sidebar-accent font-medium text-accent-brand'
+                    : 'text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
+                )}
+              >
+                {entry.label}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }, [
+    chapterIndex,
+    chaptersWithRootEntry,
+    leftDrawerTab,
+    manifest,
+    navigateToChapter,
+  ]);
 
   const leftDrawer =
     leftDrawerTab && manifest ? (

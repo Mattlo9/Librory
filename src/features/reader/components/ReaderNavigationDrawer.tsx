@@ -7,7 +7,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { memo, type ReactNode, useState } from 'react';
+import { memo, type ReactNode, useCallback, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -279,17 +279,23 @@ export const ReaderNavigationDrawer = memo(function ReaderNavigationDrawer({
     });
   };
 
-  const handleSaveBookmark = async (id: string, title: string, note: string) => {
-    await updateBookmark.mutateAsync({
-      id,
-      itemId,
-      patch: { title, note },
-    });
-  };
+  const handleSaveBookmark = useCallback(
+    async (id: string, title: string, note: string) => {
+      await updateBookmark.mutateAsync({
+        id,
+        itemId,
+        patch: { title, note },
+      });
+    },
+    [itemId, updateBookmark.mutateAsync],
+  );
 
-  const handleDeleteBookmark = async (id: string) => {
-    await deleteBookmark.mutateAsync({ id, itemId });
-  };
+  const handleDeleteBookmark = useCallback(
+    async (id: string) => {
+      await deleteBookmark.mutateAsync({ id, itemId });
+    },
+    [deleteBookmark.mutateAsync, itemId],
+  );
 
   return (
     <aside
