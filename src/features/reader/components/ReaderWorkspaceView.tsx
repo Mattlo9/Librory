@@ -37,6 +37,17 @@ import {
   type ReaderDocumentTab,
   useReaderWorkspaceStore,
 } from '@/store/readerWorkspaceStore';
+import type { FileFormat } from '@/types/domain';
+
+const MAX_KEEP_ALIVE_TABS = 3;
+
+function clampRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_RATIO;
+  return Math.min(
+    MAX_SPLIT_RATIO,
+    Math.max(MIN_SPLIT_RATIO, Math.round(ratio * 1000) / 1000),
+  );
+}
 
 interface ReaderWorkspaceViewProps {
   onClose: () => void;
@@ -47,16 +58,33 @@ const ReaderTabButton = memo(function ReaderTabButton({
   isActive,
   onSelect,
   onCloseTab,
+  onSyncMeta,
 }: {
   tab: ReaderDocumentTab;
   isActive: boolean;
   onSelect: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
+  onSyncMeta: (
+    tabId: string,
+    meta: { title?: string; fileFormat?: FileFormat },
+  ) => void;
 }) {
-  const detailQuery = useItemDetail(tab.itemId);
+  const hasSnapshot = Boolean(tab.title);
+  // Skip parallel useItemDetail IPCs on workspace restore when metadata snapshot exists.
+  const detailQuery = useItemDetail(hasSnapshot ? null : tab.itemId);
   const item = detailQuery.data ?? null;
-  const label = item?.title ?? 'Documento';
-  const format = item?.file_format?.toUpperCase() ?? null;
+
+  useEffect(() => {
+    if (!hasSnapshot && item) {
+      onSyncMeta(tab.id, {
+        title: item.title,
+        fileFormat: item.file_format,
+      });
+    }
+  }, [hasSnapshot, item, onSyncMeta, tab.id]);
+
+  const label = tab.title ?? item?.title ?? 'Documento';
+  const format = (tab.fileFormat ?? item?.file_format)?.toUpperCase() ?? null;
 
   return (
     <div
@@ -163,6 +191,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
   const swapPanes = useReaderWorkspaceStore((s) => s.swapPanes);
   const setSplitRatio = useReaderWorkspaceStore((s) => s.setSplitRatio);
   const setFocusedPane = useReaderWorkspaceStore((s) => s.setFocusedPane);
+  const updateTabMeta = useReaderWorkspaceStore((s) => s.updateTabMeta);
   const sendQuoteToSplitNote = useReaderWorkspaceStore(
     (s) => s.sendQuoteToSplitNote,
   );
@@ -171,16 +200,89 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
 
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const dragRatioRef = useRef(splitRatio);
+  const dragRafRef = useRef<number | null>(null);
+  const isDraggingRef = useRef(false);
 
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null,
     [activeTabId, tabs],
   );
 
+  // Keep a bounded LRU of up to 3 mounted primary book tabs for instant 0ms tab switching.
+  const [lruTabIds, setLruTabIds] = useState<string[]>(() =>
+    activeTab ? [activeTab.id] : [],
+  );
+
+  useEffect(() => {
+    const validIds = new Set(tabs.map((t) => t.id));
+    setLruTabIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id) && id !== activeTab?.id);
+      if (activeTab) {
+        next.push(activeTab.id);
+      }
+      const trimmed =
+        next.length > MAX_KEEP_ALIVE_TABS
+          ? next.slice(next.length - MAX_KEEP_ALIVE_TABS)
+          : next;
+      if (
+        trimmed.length === prev.length &&
+        trimmed.every((id, idx) => id === prev[idx])
+      ) {
+        return prev;
+      }
+      return trimmed;
+    });
+  }, [activeTab, tabs]);
+
+  const mountedTabs = useMemo(() => {
+    const byId = new Map(tabs.map((t) => [t.id, t]));
+    const out: ReaderDocumentTab[] = [];
+    for (const id of lruTabIds) {
+      const found = byId.get(id);
+      if (found) out.push(found);
+    }
+    if (activeTab && !out.some((t) => t.id === activeTab.id)) {
+      out.push(activeTab);
+    }
+    return out;
+  }, [activeTab, lruTabIds, tabs]);
+
+  useEffect(() => {
+    if (!isDraggingRef.current) {
+      dragRatioRef.current = splitRatio;
+      workspaceRef.current?.style.setProperty(
+        '--split-ratio',
+        `${splitRatio * 100}%`,
+      );
+    }
+  }, [splitRatio]);
+
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) {
+        window.cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+    };
+  }, []);
+
   const primaryItemQuery = useItemDetail(activeTab?.itemId ?? null);
   const secondaryItemQuery = useItemDetail(
     splitOpen && splitPane?.kind === 'book' ? splitPane.itemId : null,
   );
+
+  // Keep active tab metadata snapshot fresh when its detail query loads or updates.
+  const primaryTitle = primaryItemQuery.data?.title;
+  const primaryFormat = primaryItemQuery.data?.file_format;
+  useEffect(() => {
+    if (activeTab && primaryTitle) {
+      updateTabMeta(activeTab.id, {
+        title: primaryTitle,
+        fileFormat: primaryFormat,
+      });
+    }
+  }, [activeTab, primaryFormat, primaryTitle, updateTabMeta]);
 
   const openItemIds = useMemo(() => tabs.map((t) => t.itemId), [tabs]);
 
@@ -299,31 +401,52 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
       if (event.button !== 0) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
+      isDraggingRef.current = true;
+      dragRatioRef.current = splitRatio;
       setIsDraggingSplit(true);
     },
-    [],
+    [splitRatio],
   );
 
   const handleDividerPointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (!isDraggingSplit || !workspaceRef.current) return;
+      if (!isDraggingRef.current || !workspaceRef.current) return;
       const rect = workspaceRef.current.getBoundingClientRect();
       if (rect.width <= 0) return;
-      const ratio = (event.clientX - rect.left) / rect.width;
-      setSplitRatio(ratio);
+      dragRatioRef.current = clampRatio((event.clientX - rect.left) / rect.width);
+      if (dragRafRef.current === null) {
+        dragRafRef.current = window.requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          workspaceRef.current?.style.setProperty(
+            '--split-ratio',
+            `${dragRatioRef.current * 100}%`,
+          );
+        });
+      }
     },
-    [isDraggingSplit, setSplitRatio],
+    [],
   );
 
   const handleDividerPointerUp = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (!isDraggingSplit) return;
+      if (!isDraggingRef.current) return;
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
+      if (dragRafRef.current !== null) {
+        window.cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      isDraggingRef.current = false;
+      const committed = dragRatioRef.current;
+      workspaceRef.current?.style.setProperty(
+        '--split-ratio',
+        `${committed * 100}%`,
+      );
+      setSplitRatio(committed);
       setIsDraggingSplit(false);
     },
-    [isDraggingSplit],
+    [setSplitRatio],
   );
 
   const isSplitNoteActive = splitOpen && splitPane?.kind === 'note';
@@ -347,8 +470,8 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
   );
 
   const handleOpenBookInPrimary = useCallback(
-    (itemId: string) => {
-      const opened = openTab(itemId);
+    (itemId: string, meta?: { title?: string; fileFormat?: FileFormat }) => {
+      const opened = openTab(itemId, meta);
       useNavigationStore.setState({ readerTarget: { itemId: opened.itemId } });
     },
     [openTab],
@@ -400,6 +523,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
                 isActive={tab.id === activeTab.id}
                 onSelect={handleSelectTab}
                 onCloseTab={handleCloseTab}
+                onSyncMeta={updateTabMeta}
               />
             ))}
           </div>
@@ -407,7 +531,12 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
           <ReaderBookPickerPopover
             heading="Abrir documento en pestaña"
             openItemIds={openItemIds}
-            onSelect={(selected) => handleOpenBookInPrimary(selected.id)}
+            onSelect={(selected) =>
+              handleOpenBookInPrimary(selected.id, {
+                title: selected.title,
+                fileFormat: selected.file_format,
+              })
+            }
             trigger={
               <Button
                 type="button"
@@ -449,13 +578,18 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
       {/* Main single or dual split panes */}
       <div
         ref={workspaceRef}
+        style={
+          {
+            '--split-ratio': `${splitRatio * 100}%`,
+          } as React.CSSProperties
+        }
         className="relative flex min-h-0 flex-1 overflow-hidden"
       >
         {/* Primary pane */}
         <section
           aria-label="Panel principal del lector"
           onPointerDown={() => setFocusedPane('primary')}
-          style={splitOpen ? { width: `${splitRatio * 100}%` } : undefined}
+          style={splitOpen ? { width: 'var(--split-ratio)' } : undefined}
           className={cn(
             'relative flex min-h-0 min-w-0 flex-col overflow-hidden',
             splitOpen ? 'shrink-0' : 'flex-1',
@@ -472,23 +606,39 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
               )}
             />
           ) : null}
-          <div className="min-h-0 flex-1 overflow-hidden">
-            <BookReaderView
-              key={`primary:${activeTab.itemId}`}
-              itemId={activeTab.itemId}
-              initialPage={activeTab.page}
-              initialSearchQuery={activeTab.searchQuery}
-              jumpNonce={activeTab.jumpNonce}
-              paneRole="primary"
-              isFocused={!splitOpen || focusedPane === 'primary'}
-              embedded
-              compact={splitOpen}
-              syncReadingProgress
-              onSendSelectionToSplitNote={
-                isSplitNoteActive ? handleSendSelectionToSplitNote : undefined
-              }
-              onClose={onClose}
-            />
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+            {mountedTabs.map((mountedTab) => {
+              const isTabActive = mountedTab.id === activeTab.id;
+              return (
+                <div
+                  key={`primary:${mountedTab.itemId}`}
+                  className={cn(
+                    'min-h-0 flex-1 flex-col overflow-hidden',
+                    isTabActive ? 'flex' : 'hidden',
+                  )}
+                >
+                  <BookReaderView
+                    itemId={mountedTab.itemId}
+                    initialPage={mountedTab.page}
+                    initialSearchQuery={mountedTab.searchQuery}
+                    jumpNonce={mountedTab.jumpNonce}
+                    paneRole="primary"
+                    isFocused={
+                      isTabActive && (!splitOpen || focusedPane === 'primary')
+                    }
+                    embedded
+                    compact={splitOpen}
+                    syncReadingProgress
+                    onSendSelectionToSplitNote={
+                      isSplitNoteActive
+                        ? handleSendSelectionToSplitNote
+                        : undefined
+                    }
+                    onClose={onClose}
+                  />
+                </div>
+              );
+            })}
           </div>
         </section>
 

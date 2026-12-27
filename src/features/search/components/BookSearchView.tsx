@@ -1,3 +1,4 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
   BookOpen,
@@ -267,6 +268,125 @@ const BookGroupCard = memo(function BookGroupCard({
   );
 });
 
+const BOOK_SEARCH_ROW_GAP_PX = 16;
+const BOOK_SEARCH_FLAT_GAP_PX = 10;
+const EMPTY_BOOK_HITS: BookContentSearchHit[] = [];
+
+function VirtualizedBookSearchResults({
+  viewMode,
+  groupedHits,
+  hits,
+  query,
+  scopedItemId,
+  onScopeBook,
+  onOpenItem,
+  onOpenInReader,
+}: {
+  viewMode: 'grouped' | 'flat';
+  groupedHits: GroupedBookHits[];
+  hits: BookContentSearchHit[];
+  query: string;
+  scopedItemId: string | null;
+  onScopeBook: (itemId: string) => void;
+  onOpenItem: (itemId: string) => void;
+  onOpenInReader: (itemId: string, page?: number, searchQuery?: string) => void;
+}) {
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const count = viewMode === 'grouped' ? groupedHits.length : hits.length;
+  const gapPx =
+    viewMode === 'grouped' ? BOOK_SEARCH_ROW_GAP_PX : BOOK_SEARCH_FLAT_GAP_PX;
+
+  const virtualizer = useVirtualizer({
+    count,
+    getScrollElement: () =>
+      (listContainerRef.current?.closest(
+        '.overflow-y-auto',
+      ) as HTMLElement | null) ?? null,
+    getItemKey: (index) =>
+      viewMode === 'grouped'
+        ? (groupedHits[index]?.itemId ?? index)
+        : (hits[index]?.section_id ?? index),
+    estimateSize: () => (viewMode === 'grouped' ? 240 : 108),
+    overscan: 4,
+  });
+
+  const virtualRows = virtualizer.getVirtualItems();
+
+  return (
+    <div
+      ref={listContainerRef}
+      style={{
+        height: `${virtualizer.getTotalSize()}px`,
+        width: '100%',
+        position: 'relative',
+      }}
+    >
+      {virtualRows.map((virtualRow) => {
+        const isLast = virtualRow.index >= count - 1;
+        if (viewMode === 'grouped') {
+          const group = groupedHits[virtualRow.index];
+          if (!group) return null;
+          return (
+            <div
+              key={group.itemId}
+              data-index={virtualRow.index}
+              ref={virtualizer.measureElement}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                transform: `translateY(${virtualRow.start}px)`,
+                paddingBottom: isLast ? undefined : `${gapPx}px`,
+              }}
+            >
+              <BookGroupCard
+                group={group}
+                query={query}
+                isScoped={scopedItemId === group.itemId}
+                onScopeBook={onScopeBook}
+                onOpenItem={onOpenItem}
+                onOpenInReader={onOpenInReader}
+              />
+            </div>
+          );
+        }
+
+        const hit = hits[virtualRow.index];
+        if (!hit) return null;
+        const readable = isItemReadableLocally(
+          hit.item_file_path,
+          hit.item_file_format,
+        );
+        return (
+          <div
+            key={hit.section_id}
+            data-index={virtualRow.index}
+            ref={virtualizer.measureElement}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: '100%',
+              transform: `translateY(${virtualRow.start}px)`,
+              paddingBottom: isLast ? undefined : `${gapPx}px`,
+            }}
+          >
+            <BookHitRow
+              hit={hit}
+              readable={readable}
+              query={query}
+              showBookMeta
+              onOpenItem={onOpenItem}
+              onOpenInReader={onOpenInReader}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function BookSearchView({
   onOpenItem,
   onOpenInReader,
@@ -325,8 +445,8 @@ export function BookSearchView({
 
   const pages = searchQuery.data?.pages;
   const hits = useMemo<BookContentSearchHit[]>(() => {
-    if (trimmedDebounced.length === 0 || !pages || pages.length === 0) {
-      return [];
+    if (trimmedQuery.length === 0 || !pages || pages.length === 0) {
+      return EMPTY_BOOK_HITS;
     }
     const seenIds = new Set<number>();
     const combined: BookContentSearchHit[] = [];
@@ -339,10 +459,10 @@ export function BookSearchView({
       }
     }
     return combined;
-  }, [pages, trimmedDebounced.length]);
+  }, [pages, trimmedQuery.length]);
 
   const latestPage =
-    trimmedDebounced.length > 0 && pages && pages.length > 0
+    trimmedQuery.length > 0 && pages && pages.length > 0
       ? pages[pages.length - 1]
       : undefined;
   const totalHits = latestPage?.totalHits ?? 0;
@@ -371,28 +491,56 @@ export function BookSearchView({
     return () => observer.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
+  // Preserve stable GroupedBookHits object references across infinite-scroll appends
+  // so unchanged BookGroupCard instances keep passing memo() equality.
+  const prevGroupsRef = useRef<Map<string, GroupedBookHits>>(new Map());
   const groupedHits = useMemo<GroupedBookHits[]>(() => {
-    if (viewMode !== 'grouped' || hits.length === 0) return [];
-    const byItem = new Map<string, GroupedBookHits>();
-    for (const hit of hits) {
-      let group = byItem.get(hit.item_id);
-      if (!group) {
-        group = {
-          itemId: hit.item_id,
-          itemTitle: hit.item_title,
-          itemAuthor: hit.item_author,
-          itemType: hit.item_type,
-          itemFileFormat: hit.item_file_format,
-          itemFilePath: hit.item_file_path,
-          itemCoverPath: hit.item_cover_path,
-          itemCoverPreset: hit.item_cover_preset,
-          hits: [],
-        };
-        byItem.set(hit.item_id, group);
-      }
-      group.hits.push(hit);
+    if (viewMode !== 'grouped' || hits.length === 0) {
+      prevGroupsRef.current.clear();
+      return [];
     }
-    return Array.from(byItem.values());
+    const buckets = new Map<string, BookContentSearchHit[]>();
+    const firstHitByItem = new Map<string, BookContentSearchHit>();
+    for (const hit of hits) {
+      let bucket = buckets.get(hit.item_id);
+      if (!bucket) {
+        bucket = [];
+        buckets.set(hit.item_id, bucket);
+        firstHitByItem.set(hit.item_id, hit);
+      }
+      bucket.push(hit);
+    }
+
+    const nextCache = new Map<string, GroupedBookHits>();
+    const out: GroupedBookHits[] = [];
+    for (const [itemId, bucket] of buckets) {
+      const prev = prevGroupsRef.current.get(itemId);
+      const unchanged =
+        prev !== undefined &&
+        prev.hits.length === bucket.length &&
+        prev.hits.every((h, idx) => h.section_id === bucket[idx]?.section_id);
+      if (unchanged && prev) {
+        nextCache.set(itemId, prev);
+        out.push(prev);
+      } else {
+        const first = firstHitByItem.get(itemId)!;
+        const created: GroupedBookHits = {
+          itemId,
+          itemTitle: first.item_title,
+          itemAuthor: first.item_author,
+          itemType: first.item_type,
+          itemFileFormat: first.item_file_format,
+          itemFilePath: first.item_file_path,
+          itemCoverPath: first.item_cover_path,
+          itemCoverPreset: first.item_cover_preset,
+          hits: bucket,
+        };
+        nextCache.set(itemId, created);
+        out.push(created);
+      }
+    }
+    prevGroupsRef.current = nextCache;
+    return out;
   }, [hits, viewMode]);
 
   const hasActiveFilters =
@@ -757,7 +905,7 @@ export function BookSearchView({
             </div>
           ) : null}
         </div>
-      ) : isDebouncing || (searchQuery.isLoading && hits.length === 0) ? (
+      ) : searchQuery.isLoading && hits.length === 0 && !isDebouncing ? (
         SEARCH_LOADING_SKELETON
       ) : searchQuery.isError ? (
         <EmptyState
@@ -770,6 +918,16 @@ export function BookSearchView({
           }
         />
       ) : hits.length === 0 ? (
+        isDebouncing || searchQuery.isFetching ? (
+          <div
+            role="status"
+            aria-label="Buscando en libros"
+            className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card/60 px-6 py-10 text-xs text-muted-foreground"
+          >
+            <Loader2 className="size-3.5 animate-spin text-accent-brand" />
+            <span>Buscando «{trimmedQuery}»...</span>
+          </div>
+        ) : (
         <EmptyState
           icon={<TextSearch className="size-5" />}
           title={`Sin coincidencias para «${trimmedQuery}»`}
@@ -797,6 +955,7 @@ export function BookSearchView({
             ) : undefined
           }
         />
+        )
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -806,7 +965,7 @@ export function BookSearchView({
               {matchedBooks} {matchedBooks === 1 ? 'libro' : 'libros'}
               {hits.length < totalHits ? ` (mostrando ${hits.length})` : ''}
             </span>
-            {searchQuery.isFetching ? (
+            {isDebouncing || searchQuery.isFetching ? (
               <span className="inline-flex items-center gap-1.5 font-mono text-[11px]">
                 <Loader2 className="size-3 animate-spin" />
                 Actualizando...
@@ -814,41 +973,16 @@ export function BookSearchView({
             ) : null}
           </div>
 
-          {viewMode === 'grouped' ? (
-            <div className="space-y-4">
-              {groupedHits.map((group) => (
-                <BookGroupCard
-                  key={group.itemId}
-                  group={group}
-                  query={trimmedDebounced}
-                  isScoped={scopedItemId === group.itemId}
-                  onScopeBook={setScopedItemId}
-                  onOpenItem={onOpenItem}
-                  onOpenInReader={onOpenInReader}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {hits.map((hit) => {
-                const readable = isItemReadableLocally(
-                  hit.item_file_path,
-                  hit.item_file_format,
-                );
-                return (
-                  <BookHitRow
-                    key={hit.section_id}
-                    hit={hit}
-                    readable={readable}
-                    query={trimmedDebounced}
-                    showBookMeta
-                    onOpenItem={onOpenItem}
-                    onOpenInReader={onOpenInReader}
-                  />
-                );
-              })}
-            </div>
-          )}
+          <VirtualizedBookSearchResults
+            viewMode={viewMode}
+            groupedHits={groupedHits}
+            hits={hits}
+            query={trimmedDebounced}
+            scopedItemId={scopedItemId}
+            onScopeBook={setScopedItemId}
+            onOpenItem={onOpenItem}
+            onOpenInReader={onOpenInReader}
+          />
 
           {searchQuery.hasNextPage ? (
             <div ref={loadMoreRef} className="flex justify-center pt-2">

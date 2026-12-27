@@ -2,15 +2,19 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { READER_WORKSPACE_STORAGE_KEY } from '@/lib/storageKeys';
 import { createDedupLocalStorage } from '@/store/persistStorage';
+import { FILE_FORMATS, type FileFormat } from '@/types/domain';
 
 export const MAX_READER_TABS = 20;
 export const MIN_SPLIT_RATIO = 0.25;
 export const MAX_SPLIT_RATIO = 0.75;
 export const DEFAULT_SPLIT_RATIO = 0.5;
+const MAX_TAB_TITLE_LENGTH = 240;
 
 export interface ReaderDocumentTab {
   id: string;
   itemId: string;
+  title?: string;
+  fileFormat?: FileFormat;
   page?: number;
   searchQuery?: string;
   jumpNonce: number;
@@ -42,6 +46,8 @@ export type ReaderFocusedPane = 'primary' | 'secondary';
 interface OpenTargetOptions {
   page?: number;
   searchQuery?: string;
+  title?: string;
+  fileFormat?: FileFormat;
 }
 
 export interface ReaderWorkspaceState {
@@ -54,6 +60,10 @@ export interface ReaderWorkspaceState {
   pendingSplitNoteQuote: SplitNoteQuoteInsert | null;
 
   openTab: (itemId: string, options?: OpenTargetOptions) => ReaderDocumentTab;
+  updateTabMeta: (
+    tabId: string,
+    meta: { title?: string; fileFormat?: FileFormat },
+  ) => void;
   clearTabJump: (tabId: string) => void;
   setActiveTab: (tabId: string) => void;
   cycleTab: (direction: 1 | -1) => void;
@@ -106,6 +116,22 @@ function sanitizeItemId(raw: unknown): string | null {
   return trimmed;
 }
 
+function sanitizeTabTitle(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > MAX_TAB_TITLE_LENGTH
+    ? trimmed.slice(0, MAX_TAB_TITLE_LENGTH)
+    : trimmed;
+}
+
+function sanitizeTabFormat(raw: unknown): FileFormat | undefined {
+  if (typeof raw !== 'string') return undefined;
+  return (FILE_FORMATS as readonly string[]).includes(raw)
+    ? (raw as FileFormat)
+    : undefined;
+}
+
 function sanitizePersistedTabs(rawTabs: unknown): ReaderDocumentTab[] {
   if (!Array.isArray(rawTabs)) return [];
   const seenItems = new Set<string>();
@@ -122,6 +148,8 @@ function sanitizePersistedTabs(rawTabs: unknown): ReaderDocumentTab[] {
         ? rec.id
         : `tab:${itemId}`;
     const page = sanitizePositivePage(rec.page);
+    const title = sanitizeTabTitle(rec.title);
+    const fileFormat = sanitizeTabFormat(rec.fileFormat);
     const jumpNonce =
       typeof rec.jumpNonce === 'number' &&
       Number.isFinite(rec.jumpNonce) &&
@@ -131,6 +159,8 @@ function sanitizePersistedTabs(rawTabs: unknown): ReaderDocumentTab[] {
     out.push({
       id,
       itemId,
+      ...(title !== undefined ? { title } : {}),
+      ...(fileFormat !== undefined ? { fileFormat } : {}),
       ...(page !== undefined ? { page } : {}),
       jumpNonce,
     });
@@ -182,20 +212,28 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
         const cleanItemId = sanitizeItemId(itemId) ?? itemId;
         const page = sanitizePositivePage(options?.page);
         const searchQuery = options?.searchQuery?.trim() || undefined;
+        const title = sanitizeTabTitle(options?.title);
+        const fileFormat = sanitizeTabFormat(options?.fileFormat);
         const { tabs } = get();
         const existing = tabs.find((tab) => tab.itemId === cleanItemId);
 
         if (existing) {
           const hasExplicitJump = page !== undefined || searchQuery !== undefined;
+          const nextTitle = title ?? existing.title;
+          const nextFormat = fileFormat ?? existing.fileFormat;
           const updated: ReaderDocumentTab = hasExplicitJump
             ? {
                 ...existing,
+                ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+                ...(nextFormat !== undefined ? { fileFormat: nextFormat } : {}),
                 page: page ?? existing.page,
                 searchQuery,
                 jumpNonce: existing.jumpNonce + 1,
               }
             : {
                 ...existing,
+                ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+                ...(nextFormat !== undefined ? { fileFormat: nextFormat } : {}),
                 page: undefined,
                 searchQuery: undefined,
               };
@@ -213,6 +251,8 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
         const newTab: ReaderDocumentTab = {
           id: makeTabId(cleanItemId),
           itemId: cleanItemId,
+          ...(title !== undefined ? { title } : {}),
+          ...(fileFormat !== undefined ? { fileFormat } : {}),
           ...(page !== undefined ? { page } : {}),
           ...(searchQuery !== undefined ? { searchQuery } : {}),
           jumpNonce: 1,
@@ -240,6 +280,34 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
           focusedPane: 'primary',
         });
         return newTab;
+      },
+
+      updateTabMeta: (tabId, meta) => {
+        const { tabs } = get();
+        const target = tabs.find((t) => t.id === tabId);
+        if (!target) return;
+        const nextTitle =
+          meta.title !== undefined ? sanitizeTabTitle(meta.title) : target.title;
+        const nextFormat =
+          meta.fileFormat !== undefined
+            ? sanitizeTabFormat(meta.fileFormat)
+            : target.fileFormat;
+        if (target.title === nextTitle && target.fileFormat === nextFormat) {
+          return;
+        }
+        set({
+          tabs: tabs.map((t) =>
+            t.id === tabId
+              ? {
+                  ...t,
+                  ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+                  ...(nextFormat !== undefined
+                    ? { fileFormat: nextFormat }
+                    : {}),
+                }
+              : t,
+          ),
+        });
       },
 
       clearTabJump: (tabId) => {
@@ -530,9 +598,11 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
       version: 1,
       storage: createDedupLocalStorage<PersistedWorkspace>(),
       partialize: (state) => ({
-        tabs: state.tabs.map(({ id, itemId, jumpNonce }) => ({
+        tabs: state.tabs.map(({ id, itemId, title, fileFormat, jumpNonce }) => ({
           id,
           itemId,
+          ...(title !== undefined ? { title } : {}),
+          ...(fileFormat !== undefined ? { fileFormat } : {}),
           jumpNonce,
         })),
         activeTabId: state.activeTabId,

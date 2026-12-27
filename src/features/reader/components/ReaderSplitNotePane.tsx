@@ -67,6 +67,7 @@ import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import type {
   NoteMetaWithItem,
   NoteWithItem,
+  PomodoroBookOption,
   UpdateNoteInput,
 } from '@/types/domain';
 
@@ -82,6 +83,7 @@ interface ReaderSplitNotePaneProps {
 const FOLDER_COLLATOR = new Intl.Collator('es');
 const CHECKLIST_LINE_RE = /^(\s*[-*]\s+\[)[ xX](\])/;
 const EMPTY_NOTES_META: NoteMetaWithItem[] = [];
+const EMPTY_BOOK_OPTIONS: PomodoroBookOption[] = [];
 
 function appendQuoteBlock(existing: string, snippet: string): string {
   if (!existing.trim()) return snippet;
@@ -106,9 +108,21 @@ export function ReaderSplitNotePane({
   onOpenBookInPrimary,
   onOpenItemInInspector,
 }: ReaderSplitNotePaneProps) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [bookOptionsEnabled, setBookOptionsEnabled] = useState(false);
+  const [viewMode, setViewMode] = useState<NoteEditorViewMode>('edit');
+  const [draft, setDraft] = useState<NoteDraft | null>(null);
+  const [tagInput, setTagInput] = useState('');
+  const [notePendingDelete, setNotePendingDelete] =
+    useState<NoteMetaWithItem | null>(null);
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+
   const queryClient = useQueryClient();
   const notesMetaQuery = useNotesMetaList(true);
-  const bookOptionsQuery = usePomodoroBookOptions(true);
+  const bookOptionsQuery = usePomodoroBookOptions(
+    pickerOpen || bookOptionsEnabled,
+  );
   const createNoteMutation = useCreateNote();
   const updateNoteMutation = useUpdateNote();
   const deleteNoteMutation = useDeleteNote();
@@ -120,15 +134,6 @@ export function ReaderSplitNotePane({
     (s) => s.consumeSplitNoteQuote,
   );
 
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerQuery, setPickerQuery] = useState('');
-  const [viewMode, setViewMode] = useState<NoteEditorViewMode>('edit');
-  const [draft, setDraft] = useState<NoteDraft | null>(null);
-  const [tagInput, setTagInput] = useState('');
-  const [notePendingDelete, setNotePendingDelete] =
-    useState<NoteMetaWithItem | null>(null);
-  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
-
   const noteDetailQuery = useNoteDetail(noteId);
   const selectedNote = noteDetailQuery.data ?? null;
 
@@ -138,14 +143,34 @@ export function ReaderSplitNotePane({
   const draftRef = useRef<NoteDraft | null>(null);
   const selectedNoteIdRef = useRef<string | null>(noteId);
   const selectedNoteRef = useRef<NoteWithItem | null>(selectedNote);
-  const bookOptionsRef = useRef(bookOptionsQuery.data ?? []);
+  const bookOptionsRef = useRef<PomodoroBookOption[]>(
+    bookOptionsQuery.data ?? EMPTY_BOOK_OPTIONS,
+  );
   const updateMutateAsyncRef = useRef(updateNoteMutation.mutateAsync);
   const createMutateAsyncRef = useRef(createNoteMutation.mutateAsync);
   const lastConsumedQuoteIdRef = useRef<number | null>(null);
   const autoSelectedForItemRef = useRef<string | null>(null);
 
   const allNotes = notesMetaQuery.data ?? EMPTY_NOTES_META;
-  const bookOptions = bookOptionsQuery.data ?? [];
+  const bookOptions = useMemo<PomodoroBookOption[]>(() => {
+    if (bookOptionsQuery.data) return bookOptionsQuery.data;
+    if (selectedNote?.item_id) {
+      return [
+        {
+          id: selectedNote.item_id,
+          title: selectedNote.item_title ?? 'Libro vinculado',
+          author: selectedNote.item_author ?? '',
+          status: 'reading',
+        },
+      ];
+    }
+    return EMPTY_BOOK_OPTIONS;
+  }, [
+    bookOptionsQuery.data,
+    selectedNote?.item_author,
+    selectedNote?.item_id,
+    selectedNote?.item_title,
+  ]);
 
   useEffect(() => {
     draftRef.current = draft;
@@ -351,6 +376,12 @@ export function ReaderSplitNotePane({
   }, [allNotes]);
 
   const { bookLinkedNotes, otherVaultNotes } = useMemo(() => {
+    if (!pickerOpen) {
+      return {
+        bookLinkedNotes: EMPTY_NOTES_META,
+        otherVaultNotes: EMPTY_NOTES_META,
+      };
+    }
     const q = normalizeForSearch(pickerQuery);
     const linked: NoteMetaWithItem[] = [];
     const others: NoteMetaWithItem[] = [];
@@ -368,7 +399,7 @@ export function ReaderSplitNotePane({
       }
     }
     return { bookLinkedNotes: linked, otherVaultNotes: others };
-  }, [allNotes, pickerQuery, primaryItemId]);
+  }, [allNotes, pickerOpen, pickerQuery, primaryItemId]);
 
   const scheduleDraftPatch = useCallback(
     (patch: Partial<Omit<NoteDraft, 'id'>>) => {
@@ -891,38 +922,48 @@ export function ReaderSplitNotePane({
           </div>
         </div>
       ) : (
-        <NoteEditorPane
-          noteId={selectedNote.id}
-          isPinned={selectedNote.is_pinned === 1}
-          draft={draft}
-          deferredPreviewContent={deferredPreviewContent}
-          viewMode={viewMode}
-          saveStatus={saveStatus}
-          tagInput={tagInput}
-          uniqueFolders={uniqueFolders}
-          noteOptions={allNotes}
-          bookOptions={bookOptions}
-          existingTitles={titleLookup.titles}
-          titleInputRef={titleInputRef}
-          textareaRef={textareaRef}
-          onViewModeChange={setViewMode}
-          onRetrySave={() => void flushPendingSave()}
-          onTogglePin={() => void handleTogglePin()}
-          onExportSingle={() => void handleExportSingle()}
-          onCopyMarkdown={() => void handleCopyMarkdown()}
-          onExportVault={() => void handleExportVault()}
-          onRequestDelete={() => setNotePendingDelete(toNoteMeta(selectedNote))}
-          onPatchDraft={scheduleDraftPatch}
-          onTagInputChange={setTagInput}
-          onAddTag={handleAddTag}
-          onRemoveTag={handleRemoveTag}
-          onInsertText={insertTextAtCursor}
-          onWikilinkClick={handleWikilinkClick}
-          onToggleChecklist={handleToggleChecklist}
-          onOpenItem={onOpenItemInInspector}
-          onOpenReader={onOpenBookInPrimary}
-          onSelectNote={selectNote}
-        />
+        <div
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          onFocusCapture={() => {
+            if (!bookOptionsEnabled) setBookOptionsEnabled(true);
+          }}
+          onPointerDownCapture={() => {
+            if (!bookOptionsEnabled) setBookOptionsEnabled(true);
+          }}
+        >
+          <NoteEditorPane
+            noteId={selectedNote.id}
+            isPinned={selectedNote.is_pinned === 1}
+            draft={draft}
+            deferredPreviewContent={deferredPreviewContent}
+            viewMode={viewMode}
+            saveStatus={saveStatus}
+            tagInput={tagInput}
+            uniqueFolders={uniqueFolders}
+            noteOptions={allNotes}
+            bookOptions={bookOptions}
+            existingTitles={titleLookup.titles}
+            titleInputRef={titleInputRef}
+            textareaRef={textareaRef}
+            onViewModeChange={setViewMode}
+            onRetrySave={() => void flushPendingSave()}
+            onTogglePin={() => void handleTogglePin()}
+            onExportSingle={() => void handleExportSingle()}
+            onCopyMarkdown={() => void handleCopyMarkdown()}
+            onExportVault={() => void handleExportVault()}
+            onRequestDelete={() => setNotePendingDelete(toNoteMeta(selectedNote))}
+            onPatchDraft={scheduleDraftPatch}
+            onTagInputChange={setTagInput}
+            onAddTag={handleAddTag}
+            onRemoveTag={handleRemoveTag}
+            onInsertText={insertTextAtCursor}
+            onWikilinkClick={handleWikilinkClick}
+            onToggleChecklist={handleToggleChecklist}
+            onOpenItem={onOpenItemInInspector}
+            onOpenReader={onOpenBookInPrimary}
+            onSelectNote={selectNote}
+          />
+        </div>
       )}
 
       {feedbackMessage ? (

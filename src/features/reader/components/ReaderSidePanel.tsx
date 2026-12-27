@@ -154,6 +154,7 @@ export function ReaderSidePanel({
       >
         <ReaderHighlightsPanel
           embedded
+          isActive={activeTab === 'highlights'}
           itemId={itemId}
           itemTitle={itemTitle}
           itemAuthor={itemAuthor}
