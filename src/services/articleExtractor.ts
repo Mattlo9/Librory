@@ -307,35 +307,43 @@ function sanitizeLanguage(raw: string | null | undefined): string {
   return clean.length >= 2 ? clean : 'es';
 }
 
-function serializeNodeToXhtml(node: Node): string {
+function appendSerializedNodeToXhtml(node: Node, out: string[]): void {
   if (node.nodeType === 3 /* TEXT_NODE */) {
-    return escapeXmlText(node.nodeValue ?? '');
+    out.push(escapeXmlText(node.nodeValue ?? ''));
+    return;
   }
   if (node.nodeType !== 1 /* ELEMENT_NODE */) {
-    return '';
+    return;
   }
 
   const el = node as Element;
   const tag = el.localName.toLowerCase();
-  let attrStr = '';
+  out.push('<', tag);
   for (let i = 0; i < el.attributes.length; i += 1) {
     const attr = el.attributes[i];
     if (!attr) continue;
-    attrStr += ` ${attr.name}="${escapeXmlAttr(attr.value)}"`;
+    out.push(' ', attr.name, '="', escapeXmlAttr(attr.value), '"');
   }
 
   if (VOID_XHTML_TAGS.has(tag)) {
-    return `<${tag}${attrStr}/>`;
+    out.push('/>');
+    return;
   }
 
-  let childrenXml = '';
+  out.push('>');
   for (let i = 0; i < el.childNodes.length; i += 1) {
     const child = el.childNodes[i];
     if (child) {
-      childrenXml += serializeNodeToXhtml(child);
+      appendSerializedNodeToXhtml(child, out);
     }
   }
-  return `<${tag}${attrStr}>${childrenXml}</${tag}>`;
+  out.push('</', tag, '>');
+}
+
+export function serializeNodeToXhtml(node: Node): string {
+  const parts: string[] = [];
+  appendSerializedNodeToXhtml(node, parts);
+  return parts.join('');
 }
 
 interface SanitizeArticleResult {
@@ -346,7 +354,7 @@ interface SanitizeArticleResult {
 }
 
 function sanitizeArticleFragment(
-  sourceRoot: Element,
+  sourceRoot: Node,
   articleTitle: string,
   baseUrl: string | null,
   ownerDocument: Document,
@@ -503,11 +511,12 @@ function sanitizeArticleFragment(
     if (child) walk(child, outputContainer, 0);
   }
 
-  let bodyXhtml = '';
+  const parts: string[] = [];
   for (let i = 0; i < outputContainer.childNodes.length; i += 1) {
     const child = outputContainer.childNodes[i];
-    if (child) bodyXhtml += serializeNodeToXhtml(child);
+    if (child) appendSerializedNodeToXhtml(child, parts);
   }
+  const bodyXhtml = parts.join('');
 
   return {
     bodyXhtml: bodyXhtml.trim(),
@@ -591,10 +600,12 @@ export function extractReadableArticleFromHtml(
   let parsedExcerpt: string | null = null;
   let parsedPublished: string | null = null;
   let parsedLang: string | null = null;
-  let contentRoot: Element | null = null;
+  let contentRoot: Node | null = null;
 
   try {
-    const reader = new Readability(doc);
+    const reader = new Readability<Node>(doc, {
+      serializer: (node) => node,
+    });
     const article = reader.parse();
     if (article?.content) {
       parsedTitle = article.title ?? null;
@@ -603,8 +614,12 @@ export function extractReadableArticleFromHtml(
       parsedExcerpt = article.excerpt ?? null;
       parsedPublished = article.publishedTime ?? null;
       parsedLang = article.lang ?? null;
-      const contentDoc = parser.parseFromString(article.content, 'text/html');
-      contentRoot = contentDoc.body;
+      if (
+        article.content.nodeType === 1 /* ELEMENT_NODE */ ||
+        article.content.nodeType === 11 /* DOCUMENT_FRAGMENT_NODE */
+      ) {
+        contentRoot = article.content;
+      }
     }
   } catch {
     contentRoot = null;
@@ -815,11 +830,12 @@ export function buildArticleFromManualInput(
     container.appendChild(p);
   }
 
-  let bodyXhtml = '';
+  const parts: string[] = [];
   for (let i = 0; i < container.childNodes.length; i += 1) {
     const child = container.childNodes[i];
-    if (child) bodyXhtml += serializeNodeToXhtml(child);
+    if (child) appendSerializedNodeToXhtml(child, parts);
   }
+  const bodyXhtml = parts.join('');
 
   const plainText = container.textContent ?? '';
   const wordCount = countWords(plainText);

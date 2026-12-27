@@ -50,6 +50,22 @@ export async function saveWebArticleToLibrary(
     : null;
   const itemId = crypto.randomUUID();
 
+  const hasPreviewCoverBytes =
+    draft.useExtractedCover &&
+    draft.previewCoverBytes !== null &&
+    draft.previewCoverBytes.byteLength > 0;
+  const leadImageUrl = draft.article.leadImageUrl;
+  const isLeadImageInBody =
+    draft.includeImages &&
+    Boolean(leadImageUrl) &&
+    draft.article.imageUrls.includes(leadImageUrl as string);
+  // Skip re-downloading leadImageUrl in Rust when previewCoverBytes is already cached,
+  // unless Rust is already fetching that same URL as a deduplicated body image.
+  const coverImageUrl =
+    draft.useExtractedCover && (!hasPreviewCoverBytes || isLeadImageInBody)
+      ? leadImageUrl
+      : null;
+
   const epubReport = await saveWebArticleEpub({
     itemId,
     title,
@@ -61,7 +77,7 @@ export async function saveWebArticleToLibrary(
     readingMinutes: draft.article.readingMinutes,
     bodyXhtml: draft.article.bodyXhtml,
     imageUrls: draft.includeImages ? draft.article.imageUrls : [],
-    coverImageUrl: draft.useExtractedCover ? draft.article.leadImageUrl : null,
+    coverImageUrl,
     tocEntries: draft.article.tocEntries,
   });
 
