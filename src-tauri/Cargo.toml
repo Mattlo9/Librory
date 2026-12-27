@@ -15,7 +15,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
+open = { version = "5", features = ["shellexecute-on-windows"] }
 tauri-plugin-process = "2"
 rusqlite = { version = "0.44", features = ["bundled", "hooks", "backup"] }
 serde = { version = "1", features = ["derive"] }

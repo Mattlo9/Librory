@@ -45,7 +45,6 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(nav_guard)
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .register_asynchronous_uri_scheme_protocol("librory-book", |ctx, request, responder| {
             let app_handle = ctx.app_handle().clone();

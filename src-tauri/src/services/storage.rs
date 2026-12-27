@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use tauri::Manager;
-use tauri_plugin_opener::OpenerExt;
 
 pub const MAX_BOOK_READ_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
 pub const MAX_COVER_WRITE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
@@ -389,8 +388,7 @@ pub fn open_data_directory_sync(app: &tauri::AppHandle) -> Result<(), AppError> 
     reject_unsafe_os_path(&canonical).map_err(AppError::validation)?;
     let open_target = strip_windows_verbatim_prefix(&canonical);
 
-    app.opener()
-        .open_path(open_target.as_str(), None::<&str>)
+    open::that_detached(&open_target)
         .map_err(|_| AppError::io("No se pudo abrir la carpeta de datos en el explorador."))
 }
 
@@ -755,9 +753,36 @@ pub fn open_stored_book_sync(app: &tauri::AppHandle, relative_path: &str) -> Res
     reject_unsafe_os_path(&canonical)?;
     let open_target = strip_windows_verbatim_prefix(&canonical);
 
-    app.opener()
-        .open_path(open_target.as_str(), None::<&str>)
+    open::that_detached(&open_target)
         .map_err(|_| "No se pudo abrir el libro en la aplicación externa.".to_string())
+}
+
+fn reveal_path_in_file_manager(canonical: &Path, reveal_target: &str) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = canonical;
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{reveal_target}"))
+            .spawn()?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = canonical;
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(reveal_target)
+            .spawn()?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = reveal_target;
+        let parent = canonical.parent().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "missing parent directory")
+        })?;
+        open::that_detached(parent)
+    }
 }
 
 pub fn reveal_stored_book_sync(app: &tauri::AppHandle, relative_path: &str) -> Result<(), String> {
@@ -779,16 +804,13 @@ pub fn reveal_stored_book_sync(app: &tauri::AppHandle, relative_path: &str) -> R
     reject_unsafe_os_path(&canonical)?;
     let reveal_target = strip_windows_verbatim_prefix(&canonical);
 
-    app.opener()
-        .reveal_item_in_dir(reveal_target)
+    reveal_path_in_file_manager(&canonical, &reveal_target)
         .map_err(|_| "No se pudo mostrar el archivo en el explorador.".to_string())
 }
 
-pub fn open_external_url_sync(app: &tauri::AppHandle, url: &str) -> Result<(), String> {
+pub fn open_external_url_sync(_app: &tauri::AppHandle, url: &str) -> Result<(), String> {
     let parsed = validate_external_http_url(url)?;
-    let target_url = parsed.to_string();
-    app.opener()
-        .open_url(target_url.as_str(), None::<&str>)
+    open::that_detached(parsed.as_str())
         .map_err(|_| "No se pudo abrir el enlace en el navegador.".to_string())
 }
 
