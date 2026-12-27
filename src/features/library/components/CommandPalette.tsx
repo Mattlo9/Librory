@@ -27,7 +27,14 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { memo, useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   isSecondarySection,
   SECTION_REGISTRY,
@@ -47,15 +54,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Kbd } from '@/components/ui/kbd';
-import { useSearchBookmarksFts } from '@/features/bookmarks/hooks/useBookmarks';
-import { useSearchHighlightsFts } from '@/features/highlights/hooks/useHighlights';
 import {
   CommandPaletteGroups,
   type IndexedShelfEntry,
   type IndexedTagEntry,
   type PaletteQuickAction,
 } from '@/features/library/components/CommandPaletteGroups';
-import { useSearchItemsFts } from '@/features/library/hooks/useLibraryQueries';
+import { useCommandPaletteSearch } from '@/features/library/hooks/useLibraryQueries';
 import {
   useClearSampleLibrary,
   useSeedSampleLibrary,
@@ -65,7 +70,6 @@ import {
   buildCreateNoteInputFromTemplate,
   NOTE_TEMPLATES,
 } from '@/features/notes/lib/noteTemplates';
-import { useBookContentSearch } from '@/features/search/hooks/useBookContentSearch';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
 import { normalizeForSearch } from '@/lib/text';
@@ -121,6 +125,169 @@ const ACTION_ICONS = {
   saveArticle: <Globe className="size-4" />,
 } as const;
 
+interface StaticActionMeta {
+  id: string;
+  label: string;
+  searchable: string;
+  shortcut?: string;
+}
+
+function makeActionMeta(
+  id: string,
+  label: string,
+  keywords: string,
+  shortcut?: string,
+): StaticActionMeta {
+  return {
+    id,
+    label,
+    searchable: normalizeForSearch(`${label} ${keywords}`),
+    shortcut,
+  };
+}
+
+// Pre-normalized static quick-action metadata hoisted to module scope (zero NFD work per keystroke).
+const NAV_ACTION_METAS = SECTION_REGISTRY.map((entry) => ({
+  entry,
+  meta: makeActionMeta(
+    `nav-${entry.id}`,
+    `Ir a ${entry.label}`,
+    entry.paletteKeywords,
+    entry.id === 'search'
+      ? 'Ctrl+Shift+F'
+      : entry.id === 'settings'
+        ? 'Ctrl+,'
+        : `Alt+${entry.shortcutKey}`,
+  ),
+}));
+
+const NOTE_TEMPLATE_METAS = NOTE_TEMPLATES.map((template) => ({
+  template,
+  meta: makeActionMeta(
+    `new-note-template-${template.id}`,
+    template.id === 'blank'
+      ? 'Nueva nota en blanco'
+      : `Nueva nota: ${template.name}`,
+    `nota plantilla template pkm markdown ${template.name} ${template.description}`,
+  ),
+}));
+
+const STATIC_METAS = {
+  toggleReaderSplit: makeActionMeta(
+    'toggle-reader-split',
+    'Alternar vista dividida en el lector',
+    'vista dividida split paralela lector dos paneles nota',
+    'Ctrl+\\',
+  ),
+  importFiles: makeActionMeta(
+    'import-files',
+    'Importar archivos (PDF / EPUB)',
+    'importar agregar subir pdf epub libros archivo',
+    'Ctrl+I',
+  ),
+  saveWebArticle: makeActionMeta(
+    'save-web-article',
+    'Guardar artículo web (URL)',
+    'guardar articulo web url read it later offline enlace pagina blog leer despues',
+    'Ctrl+Shift+U',
+  ),
+  newShelf: makeActionMeta(
+    'new-shelf',
+    'Crear nueva estantería',
+    'nueva estanteria shelf carpeta proyecto',
+  ),
+  newTag: makeActionMeta('new-tag', 'Crear nueva etiqueta', 'nueva etiqueta tag'),
+  toggleViewToList: makeActionMeta(
+    'toggle-view',
+    'Cambiar a vista de lista',
+    'vista grid lista cuadricula',
+  ),
+  toggleViewToGrid: makeActionMeta(
+    'toggle-view',
+    'Cambiar a vista de cuadrícula',
+    'vista grid lista cuadricula',
+  ),
+  selectionExit: makeActionMeta(
+    'toggle-selection-mode',
+    'Salir de selección múltiple',
+    'seleccion multiple lote varios checkboxes',
+  ),
+  selectionEnter: makeActionMeta(
+    'toggle-selection-mode',
+    'Activar selección múltiple',
+    'seleccion multiple lote varios checkboxes',
+  ),
+  themeLight: makeActionMeta(
+    'theme-light',
+    'Tema: Modo claro',
+    'tema claro light apariencia color',
+  ),
+  themeDark: makeActionMeta(
+    'theme-dark',
+    'Tema: Modo oscuro',
+    'tema oscuro dark apariencia color',
+  ),
+  themeSystem: makeActionMeta(
+    'theme-system',
+    'Tema: Seguir sistema',
+    'tema sistema system auto apariencia color',
+  ),
+  statusReading: makeActionMeta(
+    'status-filter-reading',
+    'Filtrar estado: Leyendo',
+    'filtrar estado leyendo reading progreso',
+  ),
+  statusToRead: makeActionMeta(
+    'status-filter-to-read',
+    'Filtrar estado: Por leer',
+    'filtrar estado por leer to read pendiente',
+  ),
+  statusFinished: makeActionMeta(
+    'status-filter-finished',
+    'Filtrar estado: Terminado',
+    'filtrar estado terminado finished completado',
+  ),
+  statusReference: makeActionMeta(
+    'status-filter-reference',
+    'Filtrar estado: Referencia',
+    'filtrar estado referencia reference consulta',
+  ),
+  statusClear: makeActionMeta(
+    'status-filter-clear',
+    'Limpiar filtro de estado',
+    'limpiar quitar reset filtro estado todos',
+  ),
+  backupFullZip: makeActionMeta(
+    'backup-full-zip',
+    'Respaldo completo (.zip)',
+    'respaldar backup completo zip biblioteca libros portadas',
+  ),
+  restoreBackup: makeActionMeta(
+    'restore-backup-open',
+    'Restaurar respaldo...',
+    'restaurar importar backup respaldo zip sqlite recuperar',
+  ),
+  backupSqlite: makeActionMeta(
+    'backup-sqlite-db',
+    'Respaldar base de datos (SQLite)',
+    'respaldar backup sqlite copia seguridad db',
+  ),
+  clearSample: makeActionMeta(
+    'clear-sample',
+    'Limpiar colección de ejemplo',
+    'limpiar ejemplo sample demo borrar',
+  ),
+  seedSample: makeActionMeta(
+    'seed-sample',
+    'Cargar colección de ejemplo',
+    'cargar ejemplo sample demo libros',
+  ),
+} as const;
+
+const RESUME_READER_KEYWORDS = normalizeForSearch(
+  'lector pdf epub pestañas volver continuar lectura',
+);
+
 function CommandPaletteContent({
   shelves,
   tags,
@@ -157,16 +324,16 @@ function CommandPaletteContent({
   const trimmedQuery = query.trim();
   const trimmedDebounced = debouncedQuery.trim();
 
-  const searchQuery = useSearchItemsFts(debouncedQuery, true);
-  const highlightsSearchQuery = useSearchHighlightsFts(debouncedQuery, true, {
-    limit: 8,
-  });
-  const bookmarksSearchQuery = useSearchBookmarksFts(debouncedQuery, true, {
-    limit: 8,
-  });
-  const contentSearchQuery = useBookContentSearch(
-    { query: debouncedQuery, limit: 6 },
-    trimmedDebounced.length >= MIN_CONTENT_FTS_CHARS,
+  // Single consolidated IPC roundtrip instead of 4 parallel FTS commands.
+  const searchQuery = useCommandPaletteSearch(
+    debouncedQuery,
+    trimmedDebounced.length > 0,
+    {
+      itemsLimit: 25,
+      highlightsLimit: 8,
+      bookmarksLimit: 8,
+      contentLimit: trimmedDebounced.length >= MIN_CONTENT_FTS_CHARS ? 6 : 0,
+    },
   );
   const { mutateAsync: seedSampleAsync } = useSeedSampleLibrary();
   const { mutateAsync: clearSampleAsync } = useClearSampleLibrary();
@@ -227,101 +394,69 @@ function CommandPaletteContent({
       setActiveStatusFilter(status);
     };
 
-    const navActions = SECTION_REGISTRY.map((entry) => ({
-      id: `nav-${entry.id}`,
-      label: `Ir a ${entry.label}`,
-      keywords: entry.paletteKeywords,
-      shortcut:
-        entry.id === 'search'
-          ? 'Ctrl+Shift+F'
-          : entry.id === 'settings'
-            ? 'Ctrl+,'
-            : `Alt+${entry.shortcutKey}`,
-      icon: SECTION_ICONS[entry.id],
-      run:
-        entry.id === 'search'
-          ? () => openContentSearch()
-          : () => navigate(entry.id),
-    }));
+    const navActions: PaletteQuickAction[] = NAV_ACTION_METAS.map(
+      ({ entry, meta }) => ({
+        ...meta,
+        icon: SECTION_ICONS[entry.id],
+        run:
+          entry.id === 'search'
+            ? () => openContentSearch()
+            : () => navigate(entry.id),
+      }),
+    );
 
-    const items: Array<{
-      id: string;
-      label: string;
-      keywords: string;
-      shortcut?: string;
-      icon: ReactNode;
-      run: () => void;
-    }> = [
-      ...(readerTabsCount > 0 && !readerTarget
-        ? [
-            {
-              id: 'resume-reader',
-              label: `Volver al lector (${readerTabsCount} ${readerTabsCount === 1 ? 'pestaña' : 'pestañas'})`,
-              keywords: 'lector pdf epub pestañas volver continuar lectura',
-              icon: <BookOpen className="size-4" />,
-              run: resumeReader,
-            },
-          ]
-        : []),
-      ...(readerTarget !== null
-        ? [
-            {
-              id: 'toggle-reader-split',
-              label: 'Alternar vista dividida en el lector',
-              keywords: 'vista dividida split paralela lector dos paneles nota',
-              shortcut: 'Ctrl+\\',
-              icon: <Columns2 className="size-4" />,
-              run: toggleReaderSplit,
-            },
-          ]
-        : []),
-      ...navActions,
-      ...(onImportFiles
-        ? [
-            {
-              id: 'import-files',
-              label: 'Importar archivos (PDF / EPUB)',
-              keywords: 'importar agregar subir pdf epub libros archivo',
-              shortcut: 'Ctrl+I',
-              icon: ACTION_ICONS.importFiles,
-              run: onImportFiles,
-            },
-          ]
-        : []),
-      ...(onSaveWebArticle
-        ? [
-            {
-              id: 'save-web-article',
-              label: 'Guardar artículo web (URL)',
-              keywords:
-                'guardar articulo web url read it later offline enlace pagina blog leer despues',
-              shortcut: 'Ctrl+Shift+U',
-              icon: ACTION_ICONS.saveArticle,
-              run: onSaveWebArticle,
-            },
-          ]
-        : []),
+    const actions: PaletteQuickAction[] = [];
+
+    if (readerTabsCount > 0 && !readerTarget) {
+      const label = `Volver al lector (${readerTabsCount} ${readerTabsCount === 1 ? 'pestaña' : 'pestañas'})`;
+      actions.push({
+        id: 'resume-reader',
+        label,
+        searchable: `${normalizeForSearch(label)} ${RESUME_READER_KEYWORDS}`,
+        icon: <BookOpen className="size-4" />,
+        run: resumeReader,
+      });
+    }
+
+    if (readerTarget !== null) {
+      actions.push({
+        ...STATIC_METAS.toggleReaderSplit,
+        icon: <Columns2 className="size-4" />,
+        run: toggleReaderSplit,
+      });
+    }
+
+    actions.push(...navActions);
+
+    if (onImportFiles) {
+      actions.push({
+        ...STATIC_METAS.importFiles,
+        icon: ACTION_ICONS.importFiles,
+        run: onImportFiles,
+      });
+    }
+
+    if (onSaveWebArticle) {
+      actions.push({
+        ...STATIC_METAS.saveWebArticle,
+        icon: ACTION_ICONS.saveArticle,
+        run: onSaveWebArticle,
+      });
+    }
+
+    actions.push(
       {
-        id: 'new-shelf',
-        label: 'Crear nueva estantería',
-        keywords: 'nueva estanteria shelf carpeta proyecto',
+        ...STATIC_METAS.newShelf,
         icon: ACTION_ICONS.newShelf,
         run: onCreateShelf,
       },
       {
-        id: 'new-tag',
-        label: 'Crear nueva etiqueta',
-        keywords: 'nueva etiqueta tag',
+        ...STATIC_METAS.newTag,
         icon: ACTION_ICONS.newTag,
         run: onCreateTag,
       },
-      ...NOTE_TEMPLATES.map((template) => ({
-        id: `new-note-template-${template.id}`,
-        label:
-          template.id === 'blank'
-            ? 'Nueva nota en blanco'
-            : `Nueva nota: ${template.name}`,
-        keywords: `nota plantilla template pkm markdown ${template.name} ${template.description}`,
+      ...NOTE_TEMPLATE_METAS.map(({ template, meta }) => ({
+        ...meta,
         icon: ACTION_ICONS.noteTemplate,
         run: () => {
           void createNoteAsync(buildCreateNoteInputFromTemplate(template.id))
@@ -336,88 +471,67 @@ function CommandPaletteContent({
         },
       })),
       {
-        id: 'toggle-view',
-        label:
-          viewMode === 'grid'
-            ? 'Cambiar a vista de lista'
-            : 'Cambiar a vista de cuadrícula',
-        keywords: 'vista grid lista cuadricula',
+        ...(viewMode === 'grid'
+          ? STATIC_METAS.toggleViewToList
+          : STATIC_METAS.toggleViewToGrid),
         icon: ACTION_ICONS.toggleView,
         run: () => setViewMode(viewMode === 'grid' ? 'list' : 'grid'),
       },
       {
-        id: 'toggle-selection-mode',
-        label: selectionMode
-          ? 'Salir de selección múltiple'
-          : 'Activar selección múltiple',
-        keywords: 'seleccion multiple lote varios checkboxes',
+        ...(selectionMode
+          ? STATIC_METAS.selectionExit
+          : STATIC_METAS.selectionEnter),
         icon: ACTION_ICONS.selectionMode,
         run: () => setSelectionMode(!selectionMode),
       },
       {
-        id: 'theme-light',
-        label: 'Tema: Modo claro',
-        keywords: 'tema claro light apariencia color',
+        ...STATIC_METAS.themeLight,
         icon: ACTION_ICONS.themeLight,
         run: () => setTheme('light'),
       },
       {
-        id: 'theme-dark',
-        label: 'Tema: Modo oscuro',
-        keywords: 'tema oscuro dark apariencia color',
+        ...STATIC_METAS.themeDark,
         icon: ACTION_ICONS.themeDark,
         run: () => setTheme('dark'),
       },
       {
-        id: 'theme-system',
-        label: 'Tema: Seguir sistema',
-        keywords: 'tema sistema system auto apariencia color',
+        ...STATIC_METAS.themeSystem,
         icon: ACTION_ICONS.themeSystem,
         run: () => setTheme('system'),
       },
       {
-        id: 'status-filter-reading',
-        label: 'Filtrar estado: Leyendo',
-        keywords: 'filtrar estado leyendo reading progreso',
+        ...STATIC_METAS.statusReading,
         icon: ACTION_ICONS.statusFilter,
         run: () => applyStatusFilter('reading'),
       },
       {
-        id: 'status-filter-to-read',
-        label: 'Filtrar estado: Por leer',
-        keywords: 'filtrar estado por leer to read pendiente',
+        ...STATIC_METAS.statusToRead,
         icon: ACTION_ICONS.statusFilter,
         run: () => applyStatusFilter('to_read'),
       },
       {
-        id: 'status-filter-finished',
-        label: 'Filtrar estado: Terminado',
-        keywords: 'filtrar estado terminado finished completado',
+        ...STATIC_METAS.statusFinished,
         icon: ACTION_ICONS.statusFilter,
         run: () => applyStatusFilter('finished'),
       },
       {
-        id: 'status-filter-reference',
-        label: 'Filtrar estado: Referencia',
-        keywords: 'filtrar estado referencia reference consulta',
+        ...STATIC_METAS.statusReference,
         icon: ACTION_ICONS.statusFilter,
         run: () => applyStatusFilter('reference'),
       },
-      ...(activeStatusFilter !== 'all'
-        ? [
-            {
-              id: 'status-filter-clear',
-              label: 'Limpiar filtro de estado',
-              keywords: 'limpiar quitar reset filtro estado todos',
-              icon: ACTION_ICONS.clearFilter,
-              run: () => setActiveStatusFilter('all'),
-            },
-          ]
-        : []),
+    );
+
+    if (activeStatusFilter !== 'all') {
+      actions.push({
+        ...STATIC_METAS.statusClear,
+        icon: ACTION_ICONS.clearFilter,
+        run: () => setActiveStatusFilter('all'),
+      });
+    }
+
+    actions.push(
       {
-        id: 'backup-full-zip',
-        label: 'Respaldo completo (.zip)',
-        keywords: 'respaldar backup completo zip biblioteca libros portadas',
+        ...STATIC_METAS.backupFullZip,
         icon: ACTION_ICONS.backupDb,
         run: () => {
           void backupFullLibrary().catch((err) => {
@@ -428,16 +542,12 @@ function CommandPaletteContent({
         },
       },
       {
-        id: 'restore-backup-open',
-        label: 'Restaurar respaldo...',
-        keywords: 'restaurar importar backup respaldo zip sqlite recuperar',
+        ...STATIC_METAS.restoreBackup,
         icon: ACTION_ICONS.restoreBackup,
         run: () => navigate('settings'),
       },
       {
-        id: 'backup-sqlite-db',
-        label: 'Respaldar base de datos (SQLite)',
-        keywords: 'respaldar backup sqlite copia seguridad db',
+        ...STATIC_METAS.backupSqlite,
         icon: ACTION_ICONS.backupDb,
         run: () => {
           void backupDatabase().catch((err) => {
@@ -449,9 +559,7 @@ function CommandPaletteContent({
       },
       hasSample
         ? {
-            id: 'clear-sample',
-            label: 'Limpiar colección de ejemplo',
-            keywords: 'limpiar ejemplo sample demo borrar',
+            ...STATIC_METAS.clearSample,
             icon: ACTION_ICONS.sample,
             run: () => {
               void clearSampleAsync().catch((err) => {
@@ -462,9 +570,7 @@ function CommandPaletteContent({
             },
           }
         : {
-            id: 'seed-sample',
-            label: 'Cargar colección de ejemplo',
-            keywords: 'cargar ejemplo sample demo libros',
+            ...STATIC_METAS.seedSample,
             icon: ACTION_ICONS.sample,
             run: () => {
               void seedSampleAsync().catch((err) => {
@@ -474,16 +580,9 @@ function CommandPaletteContent({
               });
             },
           },
-    ];
+    );
 
-    return items.map((item) => ({
-      id: item.id,
-      label: item.label,
-      searchable: normalizeForSearch(`${item.label} ${item.keywords}`),
-      shortcut: item.shortcut,
-      icon: item.icon,
-      run: item.run,
-    }));
+    return actions;
   }, [
     activeSection,
     activeStatusFilter,
@@ -535,18 +634,17 @@ function CommandPaletteContent({
   );
 
   const isDebouncingFts = trimmedQuery !== trimmedDebounced;
-  const ftsResults = trimmedDebounced.length > 0 ? (searchQuery.data ?? []) : [];
-  const highlightsFtsResults =
-    trimmedDebounced.length > 0 ? (highlightsSearchQuery.data ?? []) : [];
-  const bookmarksFtsResults =
-    trimmedDebounced.length > 0 ? (bookmarksSearchQuery.data ?? []) : [];
+  const searchPayload = trimmedDebounced.length > 0 ? searchQuery.data : undefined;
+  const ftsResults = searchPayload?.items ?? [];
+  const highlightsFtsResults = searchPayload?.highlights ?? [];
+  const bookmarksFtsResults = searchPayload?.bookmarks ?? [];
   const contentHits =
     trimmedDebounced.length >= MIN_CONTENT_FTS_CHARS
-      ? (contentSearchQuery.data?.hits ?? [])
+      ? (searchPayload?.book_content.hits ?? [])
       : [];
   const totalContentHits =
     trimmedDebounced.length >= MIN_CONTENT_FTS_CHARS
-      ? (contentSearchQuery.data?.totalHits ?? 0)
+      ? (searchPayload?.book_content.totalHits ?? 0)
       : 0;
   const hasAnyResults =
     ftsResults.length > 0 ||
@@ -592,12 +690,7 @@ function CommandPaletteContent({
         </div>
 
         <CommandList className="scrollbar-subtle max-h-[380px] p-1">
-          {!hasAnyResults &&
-          !isDebouncingFts &&
-          !searchQuery.isFetching &&
-          !contentSearchQuery.isFetching &&
-          !highlightsSearchQuery.isFetching &&
-          !bookmarksSearchQuery.isFetching ? (
+          {!hasAnyResults && !isDebouncingFts && !searchQuery.isFetching ? (
             <CommandEmpty className="py-8 text-center text-xs text-muted-foreground">
               Sin coincidencias para &ldquo;{query}&rdquo;.
             </CommandEmpty>

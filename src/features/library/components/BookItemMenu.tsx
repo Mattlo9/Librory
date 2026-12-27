@@ -41,6 +41,7 @@ import {
 
 export interface BookItemActions {
   onSelect: (id: string) => void;
+  onPrefetchItem?: (id: string, canReadLocally: boolean) => void;
   onOpenReader?: (id: string) => void;
   onOpenReaderInSplit?: (id: string) => void;
   onOpenExternally: (item: LibraryItemWithRelations) => void;

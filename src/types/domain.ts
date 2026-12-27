@@ -947,3 +947,33 @@ export interface StudyEvolutionSqlPayload {
   bestBucket: StudyEvolutionBucketRaw | null;
   bookBreakdown: StudyEvolutionStats['bookBreakdown'];
 }
+
+export interface LibraryBootstrapPayload {
+  shelves: ShelfWithCount[];
+  tags: TagWithCount[];
+  nav_counts: NavigationCounts;
+  has_sample: boolean;
+  items: LibraryItemWithRelations[];
+  counts_by_type: Record<ItemType | 'all', number>;
+  counts_by_status: Record<ItemStatus | 'all', number>;
+}
+
+export interface LibraryViewSnapshotPayload {
+  items: LibraryItemWithRelations[];
+  counts_by_type: Record<ItemType | 'all', number>;
+  counts_by_status: Record<ItemStatus | 'all', number>;
+}
+
+export interface CommandPaletteSearchPayload {
+  items: FtsSearchResult[];
+  highlights: HighlightWithItem[];
+  bookmarks: BookmarkWithItem[];
+  book_content: BookContentSearchResponse;
+}
+
+export interface StatsDashboardPayload {
+  reading: ReadingStatsSnapshot;
+  activity: ActivityStatsSqlPayload;
+  study_overview: StudyOverviewSqlPayload;
+  study_evolution: StudyEvolutionSqlPayload;
+}

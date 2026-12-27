@@ -8,17 +8,71 @@ import {
   isSafeStoredCoverPath,
 } from '@/lib/validation';
 import type {
+  CommandPaletteSearchPayload,
   CreateItemInput,
   FtsSearchResult,
   ItemFilter,
   ItemStatus,
   ItemType,
+  LibraryBootstrapPayload,
   LibraryItem,
   LibraryItemWithRelations,
+  LibraryViewSnapshotPayload,
   NavigationCounts,
   SaveReadingProgressInput,
   UpdateItemInput,
 } from '@/types/domain';
+
+export async function bootstrapLibrary(options: {
+  filter?: ItemFilter;
+  localDate?: string;
+  includeNotes?: boolean;
+} = {}): Promise<LibraryBootstrapPayload> {
+  return invokeCommand('db_bootstrap_library', {
+    filter: options.filter,
+    localDate: options.localDate ?? formatLocalDateKey(new Date()),
+    includeNotes: options.includeNotes ?? false,
+  });
+}
+
+export async function getLibraryViewSnapshot(options: {
+  filter?: ItemFilter;
+  includeNotes?: boolean;
+} = {}): Promise<LibraryViewSnapshotPayload> {
+  return invokeCommand('db_get_library_view_snapshot', {
+    filter: options.filter,
+    includeNotes: options.includeNotes ?? false,
+  });
+}
+
+export async function commandPaletteSearch(options: {
+  query: string;
+  itemsLimit?: number;
+  highlightsLimit?: number;
+  bookmarksLimit?: number;
+  contentLimit?: number;
+}): Promise<CommandPaletteSearchPayload> {
+  if (!sanitizeFtsQuery(options.query)) {
+    return {
+      items: [],
+      highlights: [],
+      bookmarks: [],
+      book_content: { hits: [], totalHits: 0, matchedBooks: 0 },
+    };
+  }
+  const safeLimit = (value: number | undefined, fallback: number): number =>
+    value !== undefined && Number.isFinite(value) && value >= 0
+      ? Math.min(200, Math.floor(value))
+      : fallback;
+
+  return invokeCommand('db_command_palette_search', {
+    query: options.query,
+    itemsLimit: safeLimit(options.itemsLimit, 25),
+    highlightsLimit: safeLimit(options.highlightsLimit, 8),
+    bookmarksLimit: safeLimit(options.bookmarksLimit, 8),
+    contentLimit: safeLimit(options.contentLimit, 6),
+  });
+}
 
 export async function listItems(filter: ItemFilter = {}): Promise<LibraryItem[]> {
   return invokeCommand('db_list_items', { filter });

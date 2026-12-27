@@ -8,8 +8,45 @@ export const FTS_GC_TIME = 30_000;
 
 export const queryKeys = {
   all: ['library'] as const,
+  libraryBootstrap: ['app', 'library-bootstrap'] as const,
   storageDirs: ['app', 'storage-dirs'] as const,
   storageUsage: ['app', 'storage-usage'] as const,
+
+  libraryViewSnapshotRoot: ['library', 'view-snapshot'] as const,
+  libraryViewSnapshot: (
+    sectionKey: string,
+    typeFilter: string,
+    statusFilter: string,
+    sortBy: string,
+    shelfIds?: readonly string[],
+  ) =>
+    [
+      'library',
+      'view-snapshot',
+      sectionKey,
+      typeFilter,
+      statusFilter,
+      sortBy,
+      shelfIds ?? [],
+    ] as const,
+
+  commandPaletteSearchRoot: ['library', 'command-palette-search'] as const,
+  commandPaletteSearch: (
+    query: string,
+    itemsLimit: number,
+    highlightsLimit: number,
+    bookmarksLimit: number,
+    contentLimit: number,
+  ) =>
+    [
+      'library',
+      'command-palette-search',
+      query,
+      itemsLimit,
+      highlightsLimit,
+      bookmarksLimit,
+      contentLimit,
+    ] as const,
 
   navCountsRoot: ['library', 'nav-counts'] as const,
   navCounts: (localDate: string) => ['library', 'nav-counts', localDate] as const,

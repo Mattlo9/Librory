@@ -2,14 +2,16 @@ import { describe, expect, test } from 'bun:test';
 import { resolveSmartCoverFit } from '@/components/ui/cover-image';
 import {
   buildEffectiveCoverPalette,
-  COVER_PRESET_PALETTES,
-  COVER_PRESET_STYLES,
-  FEATURED_COVER_PRESETS,
   formatCoverPreset,
   isValidCoverPreset,
   parseCoverPreset,
   resolveCoverPreset,
 } from '@/lib/coverPresets';
+import {
+  COVER_PRESET_PALETTES,
+  COVER_PRESET_STYLES,
+  FEATURED_COVER_PRESETS,
+} from '@/lib/coverPresetsCatalog';
 import { computeCoverDrawRect } from '@/lib/imageEncoding';
 import { parsePomodoroDurationInput } from '@/features/pomodoro/lib/formatTime';
 import { collectDescendantShelfIds } from '@/lib/shelfTree';
