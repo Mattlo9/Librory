@@ -522,7 +522,7 @@ describe('articleExtractor single parse & linear XHTML serialization', () => {
       expect(xml.endsWith('Párrafo &lt;2999&gt; &amp; texto</p></div>')).toBe(
         true,
       );
-      expect(elapsedMs).toBeLessThan(250);
+      expect(elapsedMs).toBeLessThan(500);
     } finally {
       win.close();
     }

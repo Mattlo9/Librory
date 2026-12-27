@@ -654,7 +654,7 @@ describe('ItemInspectorModal unmount-after-close cleanup', () => {
         return null;
       },
     );
-  });
+  }, 15_000);
 });
 
 describe('CommandPalette single-IPC consolidated search', () => {

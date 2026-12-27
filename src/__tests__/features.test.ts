@@ -411,32 +411,44 @@ describe('SQL-aggregated study & activity bucket decoration', () => {
   });
 });
 
-describe('Deduplicating lazy localStorage adapter (DATA-01)', () => {
-  function createCountingStorage() {
-    const backing = new Map<string, string>();
-    let setCalls = 0;
-    const storage: Storage = {
-      getItem: (k: string) => backing.get(k) ?? null,
-      setItem: (k: string, v: string) => {
-        setCalls += 1;
-        backing.set(k, v);
-      },
-      removeItem: (k: string) => {
-        backing.delete(k);
-      },
-      clear: () => backing.clear(),
-      key: (idx: number) => Array.from(backing.keys())[idx] ?? null,
-      get length() {
-        return backing.size;
-      },
-    };
-    return {
-      storage,
-      backing,
-      getSetCalls: () => setCalls,
-    };
-  }
+function createCountingStorage() {
+  const backing = new Map<string, string>();
+  let setCalls = 0;
+  const storage: Storage = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      setCalls += 1;
+      backing.set(k, v);
+    },
+    removeItem: (k: string) => {
+      backing.delete(k);
+    },
+    clear: () => backing.clear(),
+    key: (idx: number) => Array.from(backing.keys())[idx] ?? null,
+    get length() {
+      return backing.size;
+    },
+  };
+  return {
+    storage,
+    backing,
+    getSetCalls: () => setCalls,
+  };
+}
 
+function makeShelf(id: string, parent_id: string | null): Shelf {
+  return {
+    id,
+    name: id,
+    parent_id,
+    category: 'custom',
+    sort_order: 0,
+    created_at: '',
+    updated_at: '',
+  };
+}
+
+describe('Deduplicating lazy localStorage adapter (DATA-01)', () => {
   test('skips duplicate writes, isolates swapped mock storages, and syncs on remove/rehydrate', async () => {
     const g = globalThis as unknown as {
       localStorage?: Storage;
@@ -509,16 +521,6 @@ describe('Deduplicating lazy localStorage adapter (DATA-01)', () => {
 
 describe('Shelf descendant BFS (DATA-04)', () => {
   test('collectDescendantShelfIds traverses deep trees and cycles in O(N)', () => {
-    const makeShelf = (id: string, parent_id: string | null): Shelf => ({
-      id,
-      name: id,
-      parent_id,
-      category: 'custom',
-      sort_order: 0,
-      created_at: '',
-      updated_at: '',
-    });
-
     const shelves: Shelf[] = [
       makeShelf('root', null),
       makeShelf('a', 'root'),

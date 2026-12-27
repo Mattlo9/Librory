@@ -362,19 +362,21 @@ describe('Release latest.json deterministic manifest builder', () => {
     });
 
     expect(manifest.version).toBe('0.4.1');
-    expect(Object.keys(manifest.platforms).sort()).toEqual([
-      'darwin-aarch64',
-      'darwin-aarch64-app',
-      'darwin-x86_64',
-      'darwin-x86_64-app',
-      'linux-x86_64',
-      'linux-x86_64-appimage',
-      'linux-x86_64-deb',
-      'linux-x86_64-rpm',
-      'windows-x86_64',
-      'windows-x86_64-msi',
-      'windows-x86_64-nsis',
-    ]);
+    expect(new Set(Object.keys(manifest.platforms))).toEqual(
+      new Set([
+        'darwin-aarch64',
+        'darwin-aarch64-app',
+        'darwin-x86_64',
+        'darwin-x86_64-app',
+        'linux-x86_64',
+        'linux-x86_64-appimage',
+        'linux-x86_64-deb',
+        'linux-x86_64-rpm',
+        'windows-x86_64',
+        'windows-x86_64-msi',
+        'windows-x86_64-nsis',
+      ]),
+    );
     expect(manifest.platforms['windows-x86_64']).toEqual({
       signature: 'sig-win-msi',
       url: 'https://github.com/Mattlo9/Librory/releases/download/v0.4.1/Librory_0.4.1_x64_en-US.msi',
