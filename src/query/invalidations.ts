@@ -1,38 +1,227 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/query/keys';
+import type {
+  LibraryItemWithRelations,
+  LibraryViewSnapshotPayload,
+} from '@/types/domain';
+
+export function removeItemsFromCaches(
+  queryClient: QueryClient,
+  deletedIds: readonly string[],
+): void {
+  if (deletedIds.length === 0) return;
+  const deletedSet = new Set(deletedIds);
+
+  for (const id of deletedSet) {
+    queryClient.removeQueries({ queryKey: queryKeys.itemDetail(id) });
+    queryClient.removeQueries({ queryKey: queryKeys.itemHighlights(id) });
+    queryClient.removeQueries({ queryKey: queryKeys.itemBookmarks(id) });
+    queryClient.removeQueries({ queryKey: queryKeys.itemNotes(id) });
+    queryClient.removeQueries({ queryKey: queryKeys.itemNotesCount(id) });
+    queryClient.removeQueries({ queryKey: queryKeys.itemIndexStatus(id) });
+  }
+
+  queryClient.setQueriesData<LibraryItemWithRelations[]>(
+    { queryKey: queryKeys.itemsRoot },
+    (prev) => {
+      if (!prev) return prev;
+      let changed = false;
+      const next = prev.filter((entry) => {
+        if (deletedSet.has(entry.id)) {
+          changed = true;
+          return false;
+        }
+        return true;
+      });
+      return changed ? next : prev;
+    },
+  );
+
+  queryClient.setQueriesData<LibraryViewSnapshotPayload>(
+    { queryKey: queryKeys.libraryViewSnapshotRoot },
+    (prev) => {
+      if (!prev) return prev;
+      let changed = false;
+      const nextItems = prev.items.filter((entry) => {
+        if (deletedSet.has(entry.id)) {
+          changed = true;
+          return false;
+        }
+        return true;
+      });
+      return changed ? { ...prev, items: nextItems } : prev;
+    },
+  );
+}
 
 export function invalidateBookImport(queryClient: QueryClient): Promise<void[]> {
   return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.readingStats }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.activityStatsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.pomodoroBookOptions }),
     queryClient.invalidateQueries({ queryKey: queryKeys.shelves }),
     queryClient.invalidateQueries({ queryKey: queryKeys.hasSample }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.bookIndexSummary }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.searchBookOptions }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.readingStats,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.activityStatsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.pomodoroBookOptions,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.bookIndexSummary,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.searchBookOptions,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.commandPaletteSearchRoot,
+      refetchType: 'none',
+    }),
   ]);
 }
 
-export function invalidateItemsDelete(queryClient: QueryClient): Promise<void> {
-  return queryClient.invalidateQueries({ queryKey: queryKeys.all });
+export function invalidateItemsDelete(
+  queryClient: QueryClient,
+  deletedIds?: readonly string[],
+): Promise<void[]> {
+  if (deletedIds && deletedIds.length > 0) {
+    removeItemsFromCaches(queryClient, deletedIds);
+  }
+
+  return Promise.all([
+    // Active library aggregates & views
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.shelves }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.hasSample }),
+    // Stale-on-visit for secondary tabs (never trigger background refetch storms)
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.readingStats,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.activityStatsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.studyStatsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.pomodoroBookOptions,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.searchBookOptions,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.bookIndexSummary,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.bookContentSearchRoot,
+      refetchType: 'active',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.searchFtsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.commandPaletteSearchRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.highlights,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.searchHighlightsFtsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.bookmarks,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.searchBookmarksFtsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.notesMeta,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.notes,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.noteDetailRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.noteBacklinksRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.flashcardsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.dueFlashcardsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.flashcardStatsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.flashcardHighlightIds,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.searchFlashcardsFtsRoot,
+      refetchType: 'none',
+    }),
+  ]);
 }
 
 export function invalidateItemsBulkStatus(
   queryClient: QueryClient,
 ): Promise<void[]> {
   return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.itemDetailRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.readingStats }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.activityStatsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.pomodoroBookOptions }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.readingStats,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.activityStatsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.pomodoroBookOptions,
+      refetchType: 'none',
+    }),
   ]);
 }
 
@@ -42,10 +231,14 @@ export function invalidateShelfMutation(
 ): Promise<void[]> {
   const tasks = [
     queryClient.invalidateQueries({ queryKey: queryKeys.shelves }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.readingStats }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.readingStats,
+      refetchType: 'none',
+    }),
   ];
   if (options?.deletedShelf) {
     tasks.push(
@@ -61,10 +254,14 @@ export function invalidateShelfMembership(
 ): Promise<void[]> {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.shelves }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.readingStats }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.readingStats,
+      refetchType: 'none',
+    }),
     itemId
       ? queryClient.invalidateQueries({ queryKey: queryKeys.itemDetail(itemId) })
       : queryClient.invalidateQueries({ queryKey: queryKeys.itemDetailRoot }),
@@ -77,6 +274,7 @@ export function invalidateTagMutation(
 ): Promise<void[]> {
   const tasks = [
     queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
@@ -95,6 +293,7 @@ export function invalidateTagMembership(
 ): Promise<void[]> {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
@@ -115,11 +314,27 @@ export function invalidateCreateHighlight(
       queryKey: queryKeys.searchHighlightsFtsRoot,
       refetchType: 'active',
     }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.commandPaletteSearchRoot,
+      refetchType: 'none',
+    }),
     queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.readingStats }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.activityStatsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.flashcardsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.dueFlashcardsRoot }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.readingStats,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.activityStatsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.flashcardsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.dueFlashcardsRoot,
+      refetchType: 'none',
+    }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardHighlightIds,
     }),
@@ -139,11 +354,21 @@ export function invalidateUpdateHighlight(
       queryKey: queryKeys.searchHighlightsFtsRoot,
       refetchType: 'active',
     }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.flashcardsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.dueFlashcardsRoot }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.commandPaletteSearchRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.flashcardsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.dueFlashcardsRoot,
+      refetchType: 'none',
+    }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.searchFlashcardsFtsRoot,
-      refetchType: 'active',
+      refetchType: 'none',
     }),
   ]);
 }
@@ -158,18 +383,37 @@ export function invalidateDeleteHighlight(
       queryKey: queryKeys.searchHighlightsFtsRoot,
       refetchType: 'active',
     }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.commandPaletteSearchRoot,
+      refetchType: 'none',
+    }),
     queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.readingStats }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.activityStatsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.flashcardsRoot }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.dueFlashcardsRoot }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.readingStats,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.activityStatsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.flashcardsRoot,
+      refetchType: 'none',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.dueFlashcardsRoot,
+      refetchType: 'none',
+    }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardHighlightIds,
     }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.flashcardStatsRoot }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.flashcardStatsRoot,
+      refetchType: 'none',
+    }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.searchFlashcardsFtsRoot,
-      refetchType: 'active',
+      refetchType: 'none',
     }),
   ]);
 }
@@ -190,6 +434,10 @@ export function invalidateBookmarkMutation(
     queryClient.invalidateQueries({
       queryKey: queryKeys.searchBookmarksFtsRoot,
       refetchType: 'active',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.commandPaletteSearchRoot,
+      refetchType: 'none',
     }),
   ]);
 }
@@ -219,7 +467,10 @@ export function invalidateNoteMutation(
   if (options?.includeCounts) {
     tasks.push(
       queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.activityStatsRoot }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.activityStatsRoot,
+        refetchType: 'none',
+      }),
     );
   }
   return Promise.all(tasks);
@@ -247,12 +498,15 @@ export function invalidateFlashcardReview(
   queryClient: QueryClient,
 ): Promise<void[]> {
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.flashcardsRoot }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.flashcardsRoot,
+      refetchType: 'none',
+    }),
     queryClient.invalidateQueries({ queryKey: queryKeys.dueFlashcardsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.flashcardStatsRoot }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.searchFlashcardsFtsRoot,
-      refetchType: 'active',
+      refetchType: 'none',
     }),
     queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
   ]);
@@ -261,7 +515,9 @@ export function invalidateFlashcardReview(
 export function invalidateStudySessionMutation(
   queryClient: QueryClient,
 ): Promise<void> {
-  return queryClient.invalidateQueries({ queryKey: queryKeys.studyStatsRoot });
+  return queryClient.invalidateQueries({
+    queryKey: queryKeys.studyStatsRoot,
+  });
 }
 
 export function invalidateSampleLibraryMutation(
@@ -275,13 +531,20 @@ export function invalidateBookIndexed(
   itemId: string,
 ): Promise<void[]> {
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.bookIndexSummary }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.bookIndexSummary,
+      refetchType: 'none',
+    }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.itemIndexStatus(itemId),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.bookContentSearchRoot,
       refetchType: 'active',
+    }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.commandPaletteSearchRoot,
+      refetchType: 'none',
     }),
   ]);
 }

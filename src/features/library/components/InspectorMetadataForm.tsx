@@ -24,12 +24,14 @@ import {
 
 interface InspectorMetadataFormProps {
   item: LibraryItemWithRelations;
+  isHydratingNotes?: boolean;
   onClose: () => void;
   onPendingChange: (pending: boolean) => void;
 }
 
 export const InspectorMetadataForm = memo(function InspectorMetadataForm({
   item,
+  isHydratingNotes = false,
   onClose,
   onPendingChange,
 }: InspectorMetadataFormProps) {
@@ -146,7 +148,9 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
       );
     }
     if (item.notes !== prev.notes) {
-      setNotes((current) => (current === prev.notes ? item.notes : current));
+      setNotes((current) =>
+        isHydratingNotes || current === prev.notes ? item.notes : current,
+      );
     }
 
     lastSyncedRef.current = {
@@ -170,9 +174,11 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
     item.started_at,
     item.finished_at,
     item.notes,
+    isHydratingNotes,
   ]);
 
   const trimmedYear = publicationYear.trim();
+  const hasNotesChanges = !isHydratingNotes && notes !== item.notes;
   const hasMetadataChanges =
     title.trim() !== item.title ||
     author.trim() !== item.author ||
@@ -181,7 +187,7 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
     status !== item.status ||
     startedDate !== initialStartedKey ||
     finishedDate !== initialFinishedKey ||
-    notes !== item.notes;
+    hasNotesChanges;
 
   async function handleSaveMetadata(event: FormEvent) {
     event.preventDefault();
@@ -241,7 +247,7 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
           status,
           ...(startedPatch !== undefined ? { started_at: startedPatch } : {}),
           ...(finishedPatch !== undefined ? { finished_at: finishedPatch } : {}),
-          notes,
+          ...(hasNotesChanges ? { notes } : {}),
         },
       });
       setSavedNotice(true);
@@ -440,9 +446,14 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
           <Textarea
             id="inspector-notes"
             rows={3}
-            value={notes}
+            value={isHydratingNotes ? '' : notes}
+            disabled={isHydratingNotes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Resumen breve, ideas clave o contexto..."
+            placeholder={
+              isHydratingNotes
+                ? 'Cargando notas...'
+                : 'Resumen breve, ideas clave o contexto...'
+            }
             className="resize-none text-sm"
           />
         </div>

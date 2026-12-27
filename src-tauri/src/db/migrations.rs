@@ -1,7 +1,8 @@
 use crate::error::AppError;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use sha2::{Digest, Sha256, Sha384};
+use std::collections::HashMap;
 
 const INITIAL_SCHEMA_SQL: &str = include_str!("../../migrations/001_initial_schema.sql");
 const ADD_FAVORITES_SQL: &str = include_str!("../../migrations/002_add_favorites.sql");
@@ -23,9 +24,11 @@ const EXPAND_COVER_PRESET_SQL: &str = include_str!("../../migrations/013_expand_
 const ADD_SOURCE_URL_SQL: &str = include_str!("../../migrations/014_add_source_url.sql");
 const ADD_RATING_YEAR_STARTED_AT_SQL: &str =
     include_str!("../../migrations/015_add_rating_year_started_at.sql");
+const PERFORMANCE_REDESIGN_SQL: &str =
+    include_str!("../../migrations/016_performance_redesign.sql");
 
-pub const WRITER_STMT_CACHE_CAPACITY: usize = 96;
-pub const READER_STMT_CACHE_CAPACITY: usize = 64;
+pub const WRITER_STMT_CACHE_CAPACITY: usize = 128;
+pub const READER_STMT_CACHE_CAPACITY: usize = 128;
 
 pub struct MigrationSpec {
     pub version: i64,
@@ -109,6 +112,11 @@ pub fn migration_specs() -> Vec<MigrationSpec> {
             version: 15,
             description: "add_item_rating_year_started_at",
             sql: ADD_RATING_YEAR_STARTED_AT_SQL,
+        },
+        MigrationSpec {
+            version: 16,
+            description: "performance_redesign_indexes_and_note_links",
+            sql: PERFORMANCE_REDESIGN_SQL,
         },
     ]
 }
@@ -260,8 +268,8 @@ pub fn configure_readonly_connection(conn: &mut Connection) -> Result<(), AppErr
          PRAGMA foreign_keys = ON;
          PRAGMA trusted_schema = OFF;
          PRAGMA temp_store = MEMORY;
-         PRAGMA cache_size = -8192;
-         PRAGMA mmap_size = 67108864;",
+         PRAGMA cache_size = -16384;
+         PRAGMA mmap_size = 268435456;",
     )
     .map_err(|err| AppError::from_sqlite("Error configurando lector SQLite", err))?;
     conn.set_prepared_statement_cache_capacity(READER_STMT_CACHE_CAPACITY);
@@ -279,7 +287,9 @@ pub fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), App
          PRAGMA trusted_schema = OFF;
          PRAGMA temp_store = MEMORY;
          PRAGMA cache_size = -16384;
-         PRAGMA mmap_size = 67108864;",
+         PRAGMA mmap_size = 268435456;
+         PRAGMA wal_autocheckpoint = 4000;
+         PRAGMA journal_size_limit = 67108864;",
     )
     .map_err(|err| AppError::from_sqlite("Error configurando PRAGMAs de SQLite", err))?;
 
@@ -306,19 +316,28 @@ pub fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), App
     )
     .map_err(|err| AppError::from_sqlite("Error inicializando tabla de migraciones", err))?;
 
-    for spec in migration_specs() {
-        let existing_checksum: Option<Vec<u8>> = conn
-            .query_row(
-                "SELECT checksum FROM _sqlx_migrations WHERE version = ?1 AND success = 1 LIMIT 1",
-                params![spec.version],
-                |row| row.get(0),
+    let existing_migrations: HashMap<i64, Vec<u8>> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT version, checksum FROM _sqlx_migrations WHERE success = 1 ORDER BY version",
             )
-            .optional()
-            .map_err(|err| AppError::from_sqlite("Error verificando migración", err))?;
+            .map_err(|err| AppError::from_sqlite("Error verificando migraciones", err))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })
+            .map_err(|err| AppError::from_sqlite("Error leyendo migraciones", err))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| AppError::from_sqlite("Error iterando migraciones", err))?;
+        rows.into_iter().collect()
+    };
 
+    let mut applied_v10 = false;
+
+    for spec in migration_specs() {
         let canonical_checksum = sha256_lf_normalized(spec.sql);
-        if let Some(stored_checksum) = existing_checksum {
-            if !matches_known_migration_checksum(&stored_checksum, spec.sql, &canonical_checksum) {
+        if let Some(stored_checksum) = existing_migrations.get(&spec.version) {
+            if !matches_known_migration_checksum(stored_checksum, spec.sql, &canonical_checksum) {
                 return Err(AppError::database(format!(
                     "Checksum incompatible para migración {}.",
                     spec.version
@@ -334,6 +353,9 @@ pub fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), App
             })?;
         tx.execute_batch(spec.sql)
             .map_err(|err| AppError::from_sqlite("Error aplicando migración", err))?;
+        if spec.version == 16 {
+            backfill_note_links(&tx)?;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO _sqlx_migrations (version, description, success, checksum, execution_time)
              VALUES (?1, ?2, 1, ?3, 0)",
@@ -342,14 +364,20 @@ pub fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), App
         .map_err(|err| AppError::from_sqlite("Error registrando migración", err))?;
         tx.commit()
             .map_err(|err| AppError::from_sqlite("Error confirmando migración", err))?;
+        if spec.version == 10 {
+            applied_v10 = true;
+        }
     }
 
     // 4. Install SQLite authorizer blocking ATTACH / DETACH and tune prepared statement LRU.
     install_security_authorizer(conn)?;
     conn.set_prepared_statement_cache_capacity(WRITER_STMT_CACHE_CAPACITY);
 
-    // 5. Idempotently compress any legacy uncompressed book_content_sections rows into zstd.
-    compress_legacy_book_content_sections(conn)?;
+    // 5. Compress legacy uncompressed book_content_sections rows ONLY when migration 10 was just
+    //    applied during this open (avoiding O(DB size) full scans on routine cold starts).
+    if applied_v10 {
+        compress_legacy_book_content_sections(conn)?;
+    }
 
     conn.execute_batch("PRAGMA optimize = 0x10002;")
         .map_err(|err| AppError::from_sqlite("Error optimizando estadísticas SQLite", err))?;
@@ -357,7 +385,45 @@ pub fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), App
     Ok(())
 }
 
+fn backfill_note_links(tx: &Transaction<'_>) -> Result<(), AppError> {
+    let notes_with_links: Vec<(String, String)> = {
+        let mut stmt_sel = tx
+            .prepare("SELECT id, content FROM notes WHERE instr(content, '[[') > 0")
+            .map_err(|err| {
+                AppError::from_sqlite("Error preparando backfill de enlaces de notas", err)
+            })?;
+        let rows = stmt_sel
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|err| {
+                AppError::from_sqlite("Error consultando notas para backfill de enlaces", err)
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| AppError::from_sqlite("Error leyendo nota para enlaces", err))?;
+        rows
+    };
+
+    if notes_with_links.is_empty() {
+        return Ok(());
+    }
+
+    let mut stmt_ins = tx
+        .prepare(
+            "INSERT OR IGNORE INTO note_links (source_id, target_title_norm)
+             VALUES (?1, ?2)",
+        )
+        .map_err(|err| AppError::from_sqlite("Error preparando inserción de enlaces", err))?;
+    for (source_id, content) in notes_with_links {
+        for target in crate::db::repos::extract_wikilink_targets(&content) {
+            stmt_ins
+                .execute(params![&source_id, target])
+                .map_err(|err| AppError::from_sqlite("Error insertando enlace de nota", err))?;
+        }
+    }
+    Ok(())
+}
+
 fn compress_legacy_book_content_sections(conn: &mut Connection) -> Result<(), AppError> {
+    let mut compressor = crate::db::repos::book_content::new_section_compressor()?;
     let mut any_compressed = false;
     loop {
         let batch: Vec<(i64, String)> = {
@@ -399,7 +465,10 @@ fn compress_legacy_book_content_sections(conn: &mut Connection) -> Result<(), Ap
                 )
                 .map_err(|err| AppError::from_sqlite("Error preparando compresión", err))?;
             for (row_id, content) in batch {
-                let compressed = crate::db::repos::book_content::compress_section_text(&content)?;
+                let compressed = crate::db::repos::book_content::compress_section_text_with(
+                    &mut compressor,
+                    &content,
+                )?;
                 stmt_upd
                     .execute(params![compressed, row_id])
                     .map_err(|err| AppError::from_sqlite("Error comprimiendo sección", err))?;

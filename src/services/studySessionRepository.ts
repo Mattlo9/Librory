@@ -6,7 +6,9 @@ import type {
   StudyEvolutionBucket,
   StudyEvolutionBucketRaw,
   StudyEvolutionGranularity,
+  StudyEvolutionSqlPayload,
   StudyEvolutionStats,
+  StudyOverviewSqlPayload,
   StudyOverviewStats,
   StudySession,
   StudyStatsRange,
@@ -138,28 +140,19 @@ export async function listPomodoroBookOptions(): Promise<PomodoroBookOption[]> {
   return invokeCommand('db_list_pomodoro_book_options');
 }
 
-export async function getStudyOverviewStats(
-  range: StudyStatsRange,
-  localDate = formatLocalDateKey(new Date()),
-): Promise<StudyOverviewStats> {
-  const payload = await invokeCommand('db_get_study_overview_stats', {
-    range,
-    localDate,
-  });
+export function decorateStudyOverviewPayload(
+  payload: StudyOverviewSqlPayload,
+  localDate: string,
+): StudyOverviewStats {
   return {
     ...payload,
     rangeStartDate: computeRangeStartDate(payload.range, localDate),
   };
 }
 
-export async function getStudyEvolutionStats(
-  granularity: StudyEvolutionGranularity,
-  localDate = formatLocalDateKey(new Date()),
-): Promise<StudyEvolutionStats> {
-  const payload = await invokeCommand('db_get_study_evolution_stats', {
-    granularity,
-    localDate,
-  });
+export function decorateStudyEvolutionPayload(
+  payload: StudyEvolutionSqlPayload,
+): StudyEvolutionStats {
   return {
     granularity: payload.granularity,
     summaries: payload.summaries,
@@ -175,4 +168,26 @@ export async function getStudyEvolutionStats(
       : null,
     bookBreakdown: payload.bookBreakdown,
   };
+}
+
+export async function getStudyOverviewStats(
+  range: StudyStatsRange,
+  localDate = formatLocalDateKey(new Date()),
+): Promise<StudyOverviewStats> {
+  const payload = await invokeCommand('db_get_study_overview_stats', {
+    range,
+    localDate,
+  });
+  return decorateStudyOverviewPayload(payload, localDate);
+}
+
+export async function getStudyEvolutionStats(
+  granularity: StudyEvolutionGranularity,
+  localDate = formatLocalDateKey(new Date()),
+): Promise<StudyEvolutionStats> {
+  const payload = await invokeCommand('db_get_study_evolution_stats', {
+    granularity,
+    localDate,
+  });
+  return decorateStudyEvolutionPayload(payload);
 }

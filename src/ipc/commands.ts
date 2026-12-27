@@ -10,6 +10,7 @@ import type {
   Bookmark,
   BookmarkWithItem,
   BulkCreateFlashcardsInput,
+  CommandPaletteSearchPayload,
   CreateBookmarkInput,
   CreateFlashcardInput,
   CreateHighlightInput,
@@ -35,8 +36,10 @@ import type {
   ItemFilter,
   ItemStatus,
   ItemType,
+  LibraryBootstrapPayload,
   LibraryItem,
   LibraryItemWithRelations,
+  LibraryViewSnapshotPayload,
   NavigationCounts,
   NoteBacklink,
   NoteMetaWithItem,
@@ -53,6 +56,7 @@ import type {
   SaveWebArticleEpubInput,
   Shelf,
   ShelfWithCount,
+  StatsDashboardPayload,
   StorageDiagnostics,
   StorageUsageReport,
   StudyEvolutionGranularity,
@@ -144,6 +148,24 @@ export interface IpcCommandMap {
   };
 
   // Library Items
+  db_bootstrap_library: {
+    args: { filter?: ItemFilter; localDate?: string; includeNotes?: boolean };
+    result: LibraryBootstrapPayload;
+  };
+  db_get_library_view_snapshot: {
+    args: { filter?: ItemFilter; includeNotes?: boolean };
+    result: LibraryViewSnapshotPayload;
+  };
+  db_command_palette_search: {
+    args: {
+      query: string;
+      itemsLimit?: number;
+      highlightsLimit?: number;
+      bookmarksLimit?: number;
+      contentLimit?: number;
+    };
+    result: CommandPaletteSearchPayload;
+  };
   db_list_items: { args: { filter?: ItemFilter }; result: LibraryItem[] };
   db_list_items_with_relations: {
     args: { filter?: ItemFilter };
@@ -383,6 +405,15 @@ export interface IpcCommandMap {
   db_get_study_evolution_stats: {
     args: { granularity: StudyEvolutionGranularity; localDate: string };
     result: StudyEvolutionSqlPayload;
+  };
+  db_get_stats_dashboard: {
+    args: {
+      activityRange: ActivityRange;
+      studyRange: StudyStatsRange;
+      granularity: StudyEvolutionGranularity;
+      localDate: string;
+    };
+    result: StatsDashboardPayload;
   };
 
   // Book Content Search & Indexing

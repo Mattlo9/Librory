@@ -70,31 +70,66 @@ function upsertNoteInList<
   return next;
 }
 
+function shallowEqualTags(a: string[], b: string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function areMetaVisibleFieldsEqual(
+  prev: NoteMetaWithItem,
+  next: NoteMetaWithItem,
+): boolean {
+  return (
+    prev.is_pinned === next.is_pinned &&
+    prev.title === next.title &&
+    prev.snippet === next.snippet &&
+    prev.folder === next.folder &&
+    prev.item_id === next.item_id &&
+    prev.item_title === next.item_title &&
+    prev.item_author === next.item_author &&
+    prev.updated_at.slice(0, 10) === next.updated_at.slice(0, 10) &&
+    shallowEqualTags(prev.tags, next.tags)
+  );
+}
+
+function hasWikilinkDelimiters(text: string | undefined): boolean {
+  return Boolean(text && (text.includes('[[') || text.includes(']]')));
+}
+
 function patchNoteListInPlace<
   T extends { id: string; is_pinned: number; updated_at: string },
->(list: T[] | undefined, updated: T): T[] | undefined {
+>(
+  list: T[] | undefined,
+  updated: T,
+  isUnchanged?: (prev: T, next: T) => boolean,
+): T[] | undefined {
   if (!list) return list;
   const idx = list.findIndex((entry) => entry.id === updated.id);
   if (idx < 0) return list;
 
   const prev = list[idx]!;
+  const prevNeighbor = idx > 0 ? list[idx - 1] : undefined;
+  const nextNeighbor = idx < list.length - 1 ? list[idx + 1] : undefined;
+  const outOfOrder =
+    (prev.is_pinned !== updated.is_pinned ||
+      prev.updated_at !== updated.updated_at) &&
+    ((prevNeighbor !== undefined &&
+      compareNotesByOrder(prevNeighbor, updated) > 0) ||
+      (nextNeighbor !== undefined &&
+        compareNotesByOrder(updated, nextNeighbor) > 0));
+
+  if (!outOfOrder && isUnchanged?.(prev, updated)) {
+    return list;
+  }
+
   const next = list.slice();
   next[idx] = updated;
-
-  if (
-    prev.is_pinned !== updated.is_pinned ||
-    prev.updated_at !== updated.updated_at
-  ) {
-    const prevNeighbor = idx > 0 ? next[idx - 1] : undefined;
-    const nextNeighbor = idx < next.length - 1 ? next[idx + 1] : undefined;
-    const outOfOrder =
-      (prevNeighbor !== undefined &&
-        compareNotesByOrder(prevNeighbor, updated) > 0) ||
-      (nextNeighbor !== undefined &&
-        compareNotesByOrder(updated, nextNeighbor) > 0);
-    if (outOfOrder) {
-      next.sort(compareNotesByOrder);
-    }
+  if (outOfOrder) {
+    next.sort(compareNotesByOrder);
   }
 
   return next;
@@ -217,12 +252,33 @@ export function useCreateNote() {
             (prev) => (typeof prev === 'number' ? prev + 1 : prev),
           );
         }
+
+        const tasks: Array<Promise<unknown>> = [
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.navCountsRoot,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.activityStatsRoot,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.searchNotesFtsRoot,
+            refetchType: 'active',
+          }),
+        ];
+        if (hasWikilinkDelimiters(createdNote.content)) {
+          tasks.push(
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.noteBacklinksRoot,
+            }),
+          );
+        }
+        void Promise.all(tasks);
+        return;
       }
 
-      const targetItemId = createdNote?.item_id ?? variables.item_id ?? null;
+      const targetItemId = variables.item_id ?? null;
       const tasks: Array<Promise<unknown>> = [
         invalidateNoteMutation(queryClient, {
-          noteId: createdNote?.id,
           includeCounts: true,
         }),
       ];
@@ -255,10 +311,13 @@ export function useUpdateNote() {
       ];
 
       if (updatedNote) {
+        const prevDetail = queryClient.getQueryData<NoteWithItem | null>(
+          queryKeys.noteDetail(updatedNote.id),
+        );
         const meta = toNoteMeta(updatedNote);
         queryClient.setQueryData<NoteMetaWithItem[]>(
           queryKeys.notesMeta,
-          (prev) => patchNoteListInPlace(prev, meta),
+          (prev) => patchNoteListInPlace(prev, meta, areMetaVisibleFieldsEqual),
         );
         queryClient.setQueryData<NoteWithItem[]>(queryKeys.notes, (prev) =>
           patchNoteListInPlace(prev, updatedNote),
@@ -268,10 +327,15 @@ export function useUpdateNote() {
           updatedNote,
         );
 
-        if (
-          variables.patch.content !== undefined ||
-          variables.patch.title !== undefined
-        ) {
+        const titleChanged = variables.patch.title !== undefined;
+        const contentTouchedLinks =
+          variables.patch.content !== undefined &&
+          (hasWikilinkDelimiters(variables.patch.content) ||
+            (prevDetail !== undefined && prevDetail !== null
+              ? hasWikilinkDelimiters(prevDetail.content)
+              : true));
+
+        if (titleChanged || contentTouchedLinks) {
           invalidations.push(
             queryClient.invalidateQueries({
               queryKey: queryKeys.noteBacklinksRoot,

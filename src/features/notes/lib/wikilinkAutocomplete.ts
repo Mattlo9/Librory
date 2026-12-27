@@ -21,12 +21,74 @@ export interface WikilinkSuggestion {
 
 const DEFAULT_SUGGESTION_LIMIT = 12;
 
-function normalizeForMatch(value: string): string {
+interface NormalizedNoteEntry {
+  id: string;
+  title: string;
+  normalizedTitle: string;
+  subtitle: string | null;
+}
+
+interface NormalizedBookEntry {
+  id: string;
+  title: string;
+  normalizedTitle: string;
+  subtitle: string | null;
+}
+
+type NoteCandidateList = readonly Pick<NoteMetaWithItem, 'id' | 'title' | 'folder'>[];
+
+const noteIndexCache = new WeakMap<NoteCandidateList, NormalizedNoteEntry[]>();
+const bookIndexCache = new WeakMap<
+  readonly PomodoroBookOption[],
+  NormalizedBookEntry[]
+>();
+
+export function normalizeForMatch(value: string): string {
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+}
+
+function getNormalizedNotes(notes: NoteCandidateList): NormalizedNoteEntry[] {
+  const cached = noteIndexCache.get(notes);
+  if (cached) return cached;
+
+  const indexed: NormalizedNoteEntry[] = [];
+  for (const note of notes) {
+    const title = note.title.trim();
+    if (!title) continue;
+    indexed.push({
+      id: note.id,
+      title,
+      normalizedTitle: normalizeForMatch(title),
+      subtitle: note.folder.trim() || null,
+    });
+  }
+  noteIndexCache.set(notes, indexed);
+  return indexed;
+}
+
+function getNormalizedBooks(
+  books: readonly PomodoroBookOption[],
+): NormalizedBookEntry[] {
+  const cached = bookIndexCache.get(books);
+  if (cached) return cached;
+
+  const indexed: NormalizedBookEntry[] = [];
+  for (const book of books) {
+    const title = book.title.trim();
+    if (!title) continue;
+    indexed.push({
+      id: book.id,
+      title,
+      normalizedTitle: normalizeForMatch(title),
+      subtitle: book.author.trim() || null,
+    });
+  }
+  bookIndexCache.set(books, indexed);
+  return indexed;
 }
 
 /**
@@ -99,45 +161,41 @@ export function filterWikilinkSuggestions(params: {
     suggestion: WikilinkSuggestion;
   }> = [];
 
-  for (const note of notes) {
+  const normalizedNotes = getNormalizedNotes(notes);
+  for (const note of normalizedNotes) {
     if (excludeNoteId && note.id === excludeNoteId) continue;
-    const title = note.title.trim();
-    if (!title) continue;
-    const normalizedTitle = normalizeForMatch(title);
-    const score = getMatchScore(normalizedTitle, normalizedQuery);
+    const score = getMatchScore(note.normalizedTitle, normalizedQuery);
     if (score === -1) continue;
 
     ranked.push({
       score,
       kindRank: 0,
-      lowerTitle: normalizedTitle,
+      lowerTitle: note.normalizedTitle,
       suggestion: {
         key: `note:${note.id}`,
         kind: 'note',
         id: note.id,
-        title,
-        subtitle: note.folder.trim() || null,
+        title: note.title,
+        subtitle: note.subtitle,
       },
     });
   }
 
-  for (const book of books) {
-    const title = book.title.trim();
-    if (!title) continue;
-    const normalizedTitle = normalizeForMatch(title);
-    const score = getMatchScore(normalizedTitle, normalizedQuery);
+  const normalizedBooks = getNormalizedBooks(books);
+  for (const book of normalizedBooks) {
+    const score = getMatchScore(book.normalizedTitle, normalizedQuery);
     if (score === -1) continue;
 
     ranked.push({
       score,
       kindRank: 1,
-      lowerTitle: normalizedTitle,
+      lowerTitle: book.normalizedTitle,
       suggestion: {
         key: `book:${book.id}`,
         kind: 'book',
         id: book.id,
-        title,
-        subtitle: book.author.trim() || null,
+        title: book.title,
+        subtitle: book.subtitle,
       },
     });
   }

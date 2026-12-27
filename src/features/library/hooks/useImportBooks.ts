@@ -39,24 +39,38 @@ export function useImportBooks(enabled: boolean) {
       });
 
       try {
+        const preIndexedIds = new Set<string>();
         const { importLocalFiles } = await import('@/services/importService');
-        const result = await importLocalFiles(paths, (nextProgress) => {
-          setProgress(nextProgress);
-        });
+        const result = await importLocalFiles(
+          paths,
+          (nextProgress) => {
+            setProgress(nextProgress);
+          },
+          {
+            onItemPreIndexed: (itemId) => {
+              preIndexedIds.add(itemId);
+            },
+          },
+        );
         setSummary(result);
 
         if (result.imported.length > 0) {
-          const { enqueueBooks } = await import('@/services/bookIndexingService');
-          enqueueBooks(
-            result.imported.map((item) => ({
-              id: item.id,
-              title: item.title,
-              file_path: item.file_path,
-              file_format: item.file_format,
-              file_size: item.file_size,
-            })),
-            { resetNotice: true },
+          const pendingToIndex = result.imported.filter(
+            (item) => !preIndexedIds.has(item.id),
           );
+          if (pendingToIndex.length > 0) {
+            const { enqueueBooks } = await import('@/services/bookIndexingService');
+            enqueueBooks(
+              pendingToIndex.map((item) => ({
+                id: item.id,
+                title: item.title,
+                file_path: item.file_path,
+                file_format: item.file_format,
+                file_size: item.file_size,
+              })),
+              { resetNotice: true },
+            );
+          }
           void invalidateBookImport(queryClient);
         }
       } finally {

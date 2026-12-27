@@ -17,7 +17,10 @@ import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
 import { ActivityChartCard } from '@/features/stats/components/ActivityChartCard';
 import { StudyEvolutionCard } from '@/features/stats/components/StudyEvolutionCard';
 import { StudyOverviewCard } from '@/features/stats/components/StudyOverviewCard';
-import { useReadingStats } from '@/features/stats/hooks/useReadingStats';
+import {
+  useReadingStats,
+  useStatsDashboard,
+} from '@/features/stats/hooks/useReadingStats';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_LABELS } from '@/lib/text';
 import { cn } from '@/lib/utils';
@@ -125,8 +128,8 @@ const InProgressCard = memo(function InProgressCard({
         <div className="space-y-1">
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
             <div
-              className="h-full rounded-full bg-accent-brand transition-[width]"
-              style={{ width: `${pct}%` }}
+              className="h-full w-full origin-left rounded-full bg-accent-brand transition-transform"
+              style={{ transform: `scaleX(${pct / 100})` }}
             />
           </div>
           <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-muted-foreground">
@@ -200,7 +203,9 @@ export function StatsView({
   onNavigateSection,
   onImportFiles,
 }: StatsViewProps) {
-  const statsQuery = useReadingStats(true);
+  const { ready: statsReady } = useStatsDashboard(true);
+  const statsQuery = useReadingStats(statsReady);
+  const isReadingLoading = !statsReady || statsQuery.isLoading;
   const stats = statsQuery.data;
   const hasReadingStats = Boolean(stats && stats.totals.totalItems > 0);
 
@@ -216,13 +221,13 @@ export function StatsView({
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-6 py-6">
       {/* 0. Resumen de estudio Pomodoro y mapa de calor */}
-      <StudyOverviewCard onOpenItem={onOpenItem} />
+      <StudyOverviewCard onOpenItem={onOpenItem} enabled={statsReady} />
 
       {/* 0b. Tiempo acumulado y evolución temporal del Pomodoro */}
-      <StudyEvolutionCard onOpenItem={onOpenItem} />
+      <StudyEvolutionCard onOpenItem={onOpenItem} enabled={statsReady} />
 
       {/* 1-3. Resumen de lectura (skeleton inline sin bloquear las tarjetas de estudio ni actividad) */}
-      {statsQuery.isLoading ? (
+      {isReadingLoading ? (
         READING_STATS_TOP_SKELETON
       ) : hasReadingStats && stats && totals ? (
         <>
@@ -247,8 +252,8 @@ export function StatsView({
               <div className="mt-3 space-y-1">
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                   <div
-                    className="h-full rounded-full bg-emerald-500"
-                    style={{ width: `${totals.completionRate}%` }}
+                    className="h-full w-full origin-left rounded-full bg-emerald-500"
+                    style={{ transform: `scaleX(${totals.completionRate / 100})` }}
                   />
                 </div>
                 <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -275,8 +280,8 @@ export function StatsView({
               <div className="mt-3 space-y-1">
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                   <div
-                    className="h-full rounded-full bg-accent-brand"
-                    style={{ width: `${pagesPercent}%` }}
+                    className="h-full w-full origin-left rounded-full bg-accent-brand"
+                    style={{ transform: `scaleX(${pagesPercent / 100})` }}
                   />
                 </div>
                 <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -303,8 +308,10 @@ export function StatsView({
               <div className="mt-3 space-y-1">
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                   <div
-                    className="h-full rounded-full bg-accent-brand/80"
-                    style={{ width: `${totals.averageActiveProgress}%` }}
+                    className="h-full w-full origin-left rounded-full bg-accent-brand/80"
+                    style={{
+                      transform: `scaleX(${totals.averageActiveProgress / 100})`,
+                    }}
                   />
                 </div>
                 <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -402,10 +409,10 @@ export function StatsView({
                       <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
                         <div
                           className={cn(
-                            'h-full rounded-full transition-[width]',
+                            'h-full w-full origin-left rounded-full transition-transform',
                             STATUS_BAR_CLASS[status],
                           )}
-                          style={{ width: `${pct}%` }}
+                          style={{ transform: `scaleX(${pct / 100})` }}
                         />
                       </div>
                     </div>
@@ -458,8 +465,8 @@ export function StatsView({
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
                         <div
-                          className="h-full rounded-full bg-accent-brand/80 transition-[width]"
-                          style={{ width: `${pct}%` }}
+                          className="h-full w-full origin-left rounded-full bg-accent-brand/80 transition-transform"
+                          style={{ transform: `scaleX(${pct / 100})` }}
                         />
                       </div>
                     </div>
@@ -472,10 +479,10 @@ export function StatsView({
       ) : null}
 
       {/* 4. Actividad apilada por rango */}
-      <ActivityChartCard />
+      <ActivityChartCard enabled={statsReady} />
 
       {/* 5. Estanterías y terminados recientes (o estado vacío si no hay libros) */}
-      {statsQuery.isLoading ? (
+      {isReadingLoading ? (
         READING_STATS_BOTTOM_SKELETON
       ) : !hasReadingStats || !stats ? (
         <div className="py-8">
@@ -529,8 +536,8 @@ export function StatsView({
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                         <div
-                          className="h-full rounded-full bg-emerald-500 transition-[width]"
-                          style={{ width: `${pct}%` }}
+                          className="h-full w-full origin-left rounded-full bg-emerald-500 transition-transform"
+                          style={{ transform: `scaleX(${pct / 100})` }}
                         />
                       </div>
                     </button>

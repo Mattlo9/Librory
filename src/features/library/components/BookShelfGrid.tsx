@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import {
   memo,
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,7 +22,6 @@ import {
   shouldGroupByShelf,
   type ShelfGroup,
 } from '@/features/library/lib/libraryGrouping';
-import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import type {
   LibraryItemWithRelations,
@@ -76,15 +75,13 @@ export const BookShelfGrid = memo(function BookShelfGrid({
   scrollContainerRef,
 }: BookShelfGridProps) {
   const coverSize = usePreferencesStore((s) => s.coverSize);
-  const liveCoverSize = useNavigationStore((s) => s.liveCoverSize);
-  const effectiveCoverSize = liveCoverSize ?? coverSize;
 
   const isGrouped = shouldGroupByShelf(section, groupByShelf, shelves);
   const [contextMenu, setContextMenu] = useState<BookContextMenuState | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = wrapperRef.current;
     if (!el) return;
 
@@ -132,11 +129,9 @@ export const BookShelfGrid = memo(function BookShelfGrid({
     if (containerWidth <= 0) return 4;
     return Math.max(
       1,
-      Math.floor(
-        (containerWidth + GRID_GAP_X) / (effectiveCoverSize + GRID_GAP_X),
-      ),
+      Math.floor((containerWidth + GRID_GAP_X) / (coverSize + GRID_GAP_X)),
     );
-  }, [containerWidth, effectiveCoverSize]);
+  }, [containerWidth, coverSize]);
 
   const virtualEntries = useMemo<VirtualGridEntry[]>(() => {
     const rows: VirtualGridEntry[] = [];
@@ -168,15 +163,15 @@ export const BookShelfGrid = memo(function BookShelfGrid({
   const gridStyle = useMemo(
     () =>
       ({
-        '--cover-w': `var(--cover-w-live, ${effectiveCoverSize}px)`,
+        '--cover-w': `var(--cover-w-live, ${coverSize}px)`,
         gridTemplateColumns:
           'repeat(auto-fill, minmax(var(--cover-w), var(--cover-w)))',
       }) as CSSProperties,
-    [effectiveCoverSize],
+    [coverSize],
   );
 
   const estimatedCardRowHeight =
-    Math.round(effectiveCoverSize * 1.5 + 16) + ROW_TEXT_CHROME_PX;
+    Math.round(coverSize * 1.5 + 16) + ROW_TEXT_CHROME_PX;
 
   const virtualizer = useVirtualizer({
     count: virtualEntries.length,
@@ -192,8 +187,13 @@ export const BookShelfGrid = memo(function BookShelfGrid({
       }
       return estimatedCardRowHeight + entry.bottomPadding;
     },
-    overscan: 4,
+    overscan: 2,
   });
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-measure virtual rows when committed cover size or column count changes.
+  useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [columns, estimatedCardRowHeight, virtualizer]);
 
   const virtualItems = virtualizer.getVirtualItems();
 

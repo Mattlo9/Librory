@@ -207,18 +207,36 @@ function sanitizePositiveIntAttr(
   return String(parsed);
 }
 
+let sharedDomParser: DOMParser | null = null;
+let sharedDomParserCtor: typeof DOMParser | null = null;
+
+function getSharedDomParser(): DOMParser {
+  if (sharedDomParser !== null && sharedDomParserCtor === DOMParser) {
+    return sharedDomParser;
+  }
+  sharedDomParserCtor = DOMParser;
+  sharedDomParser = new DOMParser();
+  return sharedDomParser;
+}
+
 /**
- * Parses raw EPUB XHTML/HTML markup using a fresh DOMParser (XHTML first, HTML fallback).
+ * Parses raw EPUB XHTML/HTML markup reusing a single module-level DOMParser
+ * (XHTML first, HTML fallback). Callers may still pass an explicit parser
+ * instance (for example, from an isolated test Window).
  */
 export function parseChapterDocument(
   rawMarkup: string,
-  parser: DOMParser = new DOMParser(),
+  parser?: DOMParser,
 ): Document {
-  const xhtmlDoc = parser.parseFromString(rawMarkup, 'application/xhtml+xml');
+  const activeParser = parser ?? getSharedDomParser();
+  const xhtmlDoc = activeParser.parseFromString(
+    rawMarkup,
+    'application/xhtml+xml',
+  );
   if (xhtmlDoc.getElementsByTagName('parsererror').length === 0) {
     return xhtmlDoc;
   }
-  return parser.parseFromString(rawMarkup, 'text/html');
+  return activeParser.parseFromString(rawMarkup, 'text/html');
 }
 
 /**

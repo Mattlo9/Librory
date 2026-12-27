@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { invalidateBookIndexed } from '@/query/invalidations';
+import { queryKeys } from '@/query/keys';
 import { useNavigationStore } from '@/store/navigationStore';
 
 interface BookIndexingEngineProps {
@@ -34,7 +34,17 @@ export function BookIndexingEngine({ enabled }: BookIndexingEngineProps) {
       if (disposed) return;
 
       unsubIndexed = mod.onItemIndexed((itemId) => {
-        void invalidateBookIndexed(queryClient, itemId);
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.bookIndexSummary,
+        });
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.itemIndexStatus(itemId),
+        });
+        // Mark search results stale without forcing an active refetch that jumps scroll mid-read.
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.bookContentSearchRoot,
+          refetchType: 'none',
+        });
       });
 
       timer = window.setTimeout(() => {

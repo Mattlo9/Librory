@@ -1,8 +1,10 @@
-export const COVER_TARGET_WIDTH = 640;
-export const COVER_MAX_HEIGHT = 1280;
-export const NORMALIZED_COVER_WIDTH = 640;
-export const NORMALIZED_COVER_HEIGHT = 960;
-export const COVER_WEBP_QUALITY = 0.9;
+export const COVER_TARGET_WIDTH = 480;
+export const COVER_MAX_HEIGHT = 720;
+export const NORMALIZED_COVER_WIDTH = 480;
+export const NORMALIZED_COVER_HEIGHT = 720;
+export const COVER_WEBP_QUALITY = 0.84;
+const SMART_FILL_MIN_RATIO = 0.56;
+const SMART_FILL_MAX_RATIO = 0.82;
 const MAX_RASTER_COVER_BYTES = 15 * 1024 * 1024;
 const MAX_RASTER_COVER_PIXELS = 25_000_000;
 
@@ -29,6 +31,22 @@ export interface CoverDrawRect {
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
+}
+
+function isNearStandardCoverRatio(
+  sourceWidth: number,
+  sourceHeight: number,
+): boolean {
+  if (
+    !Number.isFinite(sourceWidth) ||
+    !Number.isFinite(sourceHeight) ||
+    sourceWidth <= 0 ||
+    sourceHeight <= 0
+  ) {
+    return true;
+  }
+  const ratio = sourceWidth / sourceHeight;
+  return ratio >= SMART_FILL_MIN_RATIO && ratio <= SMART_FILL_MAX_RATIO;
 }
 
 /**
@@ -79,16 +97,16 @@ export function computeCoverDrawRect(
 }
 
 /**
- * Renders a normalized 2:3 cover canvas (640x960 by default) shared between the live
- * interactive editor preview and final WebP export so preview and output match 1:1.
+ * Renders the blurred backdrop layer into its own cacheable canvas so interactive
+ * drag/pan redraws never re-execute Canvas 2D Gaussian blur filters on every frame.
  */
-export function renderNormalizedCoverCanvas(
+export function renderCoverBackdropCanvas(
   source: CanvasImageSource,
   sourceWidth: number,
   sourceHeight: number,
-  options: NormalizedCoverComposeOptions,
-  targetWidth = NORMALIZED_COVER_WIDTH,
-  targetHeight = NORMALIZED_COVER_HEIGHT,
+  options: Pick<NormalizedCoverComposeOptions, 'fitMode' | 'backdropMode' | 'backdropColor'>,
+  targetWidth: number,
+  targetHeight: number,
   existingCanvas?: HTMLCanvasElement | null,
 ): HTMLCanvasElement | null {
   const safeTargetW = Math.max(1, Math.round(targetWidth));
@@ -104,14 +122,6 @@ export function renderNormalizedCoverCanvas(
   ctx.clearRect(0, 0, safeTargetW, safeTargetH);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-
-  const drawRect = computeCoverDrawRect(
-    sourceWidth,
-    sourceHeight,
-    safeTargetW,
-    safeTargetH,
-    options,
-  );
 
   if (options.fitMode === 'contain') {
     if (options.backdropMode === 'solid') {
@@ -142,6 +152,58 @@ export function renderNormalizedCoverCanvas(
     ctx.fillStyle = '#09090b';
     ctx.fillRect(0, 0, safeTargetW, safeTargetH);
   }
+
+  ctx.restore();
+  return canvas;
+}
+
+/**
+ * Renders a normalized 2:3 cover canvas (480x720 by default) shared between the live
+ * interactive editor preview and final WebP export so preview and output match 1:1.
+ */
+export function renderNormalizedCoverCanvas(
+  source: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number,
+  options: NormalizedCoverComposeOptions,
+  targetWidth = NORMALIZED_COVER_WIDTH,
+  targetHeight = NORMALIZED_COVER_HEIGHT,
+  existingCanvas?: HTMLCanvasElement | null,
+): HTMLCanvasElement | null {
+  const safeTargetW = Math.max(1, Math.round(targetWidth));
+  const safeTargetH = Math.max(1, Math.round(targetHeight));
+  const canvas = existingCanvas ?? document.createElement('canvas');
+  if (canvas.width !== safeTargetW) canvas.width = safeTargetW;
+  if (canvas.height !== safeTargetH) canvas.height = safeTargetH;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const backdrop = renderCoverBackdropCanvas(
+    source,
+    sourceWidth,
+    sourceHeight,
+    options,
+    safeTargetW,
+    safeTargetH,
+  );
+  if (!backdrop) return null;
+
+  const drawRect = computeCoverDrawRect(
+    sourceWidth,
+    sourceHeight,
+    safeTargetW,
+    safeTargetH,
+    options,
+  );
+
+  ctx.save();
+  ctx.clearRect(0, 0, safeTargetW, safeTargetH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(backdrop, 0, 0, safeTargetW, safeTargetH);
+  backdrop.width = 0;
+  backdrop.height = 0;
 
   let scaledSource: HTMLCanvasElement | null = null;
   try {
@@ -191,7 +253,7 @@ export function renderNormalizedCoverCanvas(
 }
 
 /**
- * Decodes raster image bytes and composes them into an exact 640x960 (2:3) WebP cover.
+ * Decodes raster image bytes and composes them into an exact 480x720 (2:3) WebP cover.
  */
 export async function encodeNormalizedCoverToWebp(
   imageBytes: Uint8Array,
@@ -319,7 +381,8 @@ export async function canvasToWebpBytes(
 
 /**
  * Decodes an untrusted raster image buffer (JPEG/PNG/WebP/GIF/AVIF/BMP), bounds its
- * pixel dimensions, downscales cleanly via 2x halving, and re-encodes as WebP.
+ * pixel dimensions, downscales cleanly via 2x halving, pre-bakes a blurred backdrop
+ * for non-2:3 covers, and re-encodes as WebP (480x720 max, q=0.84).
  */
 export async function encodeRasterBytesToWebp(
   imageBytes: Uint8Array,
@@ -343,6 +406,26 @@ export async function encodeRasterBytesToWebp(
       bitmap.width * bitmap.height > MAX_RASTER_COVER_PIXELS
     ) {
       return null;
+    }
+
+    if (!isNearStandardCoverRatio(bitmap.width, bitmap.height)) {
+      canvas = renderNormalizedCoverCanvas(
+        bitmap,
+        bitmap.width,
+        bitmap.height,
+        {
+          fitMode: 'contain',
+          backdropMode: 'blur',
+          backdropColor: '#18181b',
+          zoom: 1,
+          offsetX: 0,
+          offsetY: 0,
+        },
+        NORMALIZED_COVER_WIDTH,
+        NORMALIZED_COVER_HEIGHT,
+      );
+      if (!canvas) return null;
+      return await canvasToWebpBytes(canvas);
     }
 
     const scale = Math.min(

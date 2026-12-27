@@ -97,6 +97,7 @@ export const CoverImage = memo(function CoverImage({
                 src={safeAssetUrl}
                 alt=""
                 aria-hidden="true"
+                loading="lazy"
                 decoding="async"
                 draggable={false}
                 className="pointer-events-none absolute inset-0 h-full w-full scale-115 select-none object-cover opacity-80 blur-md brightness-[0.65] saturate-110"

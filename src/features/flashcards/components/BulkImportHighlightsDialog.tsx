@@ -1,5 +1,6 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { Check, Layers } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,7 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   useBulkCreateFlashcardsFromHighlights,
   useFlashcardHighlightIds,
@@ -73,6 +73,7 @@ function BulkImportBody({
   );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const allHighlights = highlightsQuery.data ?? [];
 
@@ -100,6 +101,14 @@ function BulkImportBody({
     () => new Set(visibleHighlights.map((h) => h.id)),
     [visibleHighlights],
   );
+
+  const virtualizer = useVirtualizer({
+    count: visibleHighlights.length,
+    getScrollElement: () => scrollContainerRef.current,
+    getItemKey: (index) => visibleHighlights[index]!.id,
+    estimateSize: () => 82,
+    overscan: 6,
+  });
 
   const effectiveSelectedIds = useMemo(() => {
     const next: string[] = [];
@@ -219,7 +228,10 @@ function BulkImportBody({
         </div>
       </div>
 
-      <ScrollArea className="h-[300px] rounded-lg border border-border bg-background/50">
+      <div
+        ref={scrollContainerRef}
+        className="scrollbar-subtle h-[300px] overflow-y-auto rounded-lg border border-border bg-background/50"
+      >
         {highlightsQuery.isLoading ? (
           <div className="p-6 text-center text-xs text-muted-foreground">
             Cargando subrayados...
@@ -231,53 +243,73 @@ function BulkImportBody({
               : 'Todos los subrayados visibles ya forman parte de tu mazo.'}
           </div>
         ) : (
-          <div className="divide-y divide-border/60">
-            {visibleHighlights.map((hl) => {
+          <div
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              width: '100%',
+              position: 'relative',
+            }}
+          >
+            {virtualizer.getVirtualItems().map((virtualRow) => {
+              const hl = visibleHighlights[virtualRow.index];
+              if (!hl) return null;
               const checked = selectedIds.has(hl.id);
               const alreadyInDeck = convertedIds.has(hl.id);
               return (
-                <label
+                <div
                   key={hl.id}
-                  className={cn(
-                    'flex cursor-pointer items-start gap-3 border-l-2 px-3.5 py-2.5 transition-colors hover:bg-secondary/45',
-                    HIGHLIGHT_BORDER_CLASS[hl.color],
-                    checked && 'bg-accent-brand/8',
-                  )}
+                  data-index={virtualRow.index}
+                  ref={virtualizer.measureElement}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
                 >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleId(hl.id)}
-                    className="mt-1 size-3.5 shrink-0 accent-accent-brand"
-                  />
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="line-clamp-2 font-serif text-[13.5px] leading-snug text-foreground">
-                      &ldquo;{hl.quote_text}&rdquo;
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                      <span className="truncate">{hl.item_title}</span>
-                      {hl.page_number ? (
-                        <span className="font-mono text-[10.5px]">
-                          {hl.item_file_format === 'epub' ? 'cap.' : 'pág.'}{' '}
-                          {hl.page_number}
-                        </span>
-                      ) : null}
-                      {alreadyInDeck ? (
-                        <Badge
-                          variant="secondary"
-                          className="h-4 px-1.5 text-[10px]"
-                        >
-                          En mazo
-                        </Badge>
-                      ) : null}
+                  <label
+                    className={cn(
+                      'flex cursor-pointer items-start gap-3 border-b border-l-2 border-b-border/60 px-3.5 py-2.5 transition-colors hover:bg-secondary/45',
+                      HIGHLIGHT_BORDER_CLASS[hl.color],
+                      checked && 'bg-accent-brand/8',
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleId(hl.id)}
+                      className="mt-1 size-3.5 shrink-0 accent-accent-brand"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="line-clamp-2 font-serif text-[13.5px] leading-snug text-foreground">
+                        &ldquo;{hl.quote_text}&rdquo;
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                        <span className="truncate">{hl.item_title}</span>
+                        {hl.page_number ? (
+                          <span className="font-mono text-[10.5px]">
+                            {hl.item_file_format === 'epub' ? 'cap.' : 'pág.'}{' '}
+                            {hl.page_number}
+                          </span>
+                        ) : null}
+                        {alreadyInDeck ? (
+                          <Badge
+                            variant="secondary"
+                            className="h-4 px-1.5 text-[10px]"
+                          >
+                            En mazo
+                          </Badge>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                </label>
+                  </label>
+                </div>
               );
             })}
           </div>
         )}
-      </ScrollArea>
+      </div>
 
       {errorMessage ? (
         <p role="alert" className="text-xs text-destructive">

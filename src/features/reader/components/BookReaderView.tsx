@@ -1,10 +1,15 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, BookOpen } from 'lucide-react';
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
+import {
+  findCachedItemById,
+  useItemDetail,
+} from '@/features/library/hooks/useLibraryQueries';
 import type { ReaderSelectionPromptState } from '@/features/reader/components/ReaderShell';
+import { warmupSharedPdfEngine } from '@/features/reader/lib/pdfEnginePool';
 import { usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
 
 const LazyPdfReaderView = lazy(() =>
@@ -66,8 +71,20 @@ export function BookReaderView({
   onSendSelectionToSplitNote,
   onClose,
 }: BookReaderViewProps) {
+  const queryClient = useQueryClient();
   const detailQuery = useItemDetail(itemId);
-  const item = detailQuery.data ?? null;
+  const cachedItem = useMemo(
+    () => findCachedItemById(queryClient, itemId) ?? null,
+    [queryClient, itemId],
+  );
+  const item = detailQuery.data ?? cachedItem;
+  const itemFormat = item?.file_format ?? null;
+
+  useEffect(() => {
+    if (itemFormat === 'pdf') {
+      warmupSharedPdfEngine();
+    }
+  }, [itemFormat]);
 
   useEffect(() => {
     if (embedded) return;
@@ -87,7 +104,7 @@ export function BookReaderView({
     };
   }, [embedded]);
 
-  if (detailQuery.isLoading) {
+  if (!item && detailQuery.isLoading) {
     return READER_FALLBACK;
   }
 

@@ -93,6 +93,35 @@ pub fn get_note_by_id(conn: &Connection, id: &str) -> Result<Option<NoteWithItem
         .map_err(|err| AppError::from_sqlite("Error leyendo nota", err))
 }
 
+fn sync_note_links(
+    tx: &Transaction<'_>,
+    source_id: &str,
+    content: &str,
+    is_new: bool,
+) -> Result<(), AppError> {
+    if !is_new {
+        tx.prepare_cached("DELETE FROM note_links WHERE source_id = ?1")
+            .map_err(|err| AppError::from_sqlite("Error limpiando enlaces de nota", err))?
+            .execute(params![source_id])
+            .map_err(|err| AppError::from_sqlite("Error limpiando enlaces de nota", err))?;
+    }
+
+    let targets = extract_wikilink_targets(content);
+    if !targets.is_empty() {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT OR IGNORE INTO note_links (source_id, target_title_norm)
+                 VALUES (?1, ?2)",
+            )
+            .map_err(|err| AppError::from_sqlite("Error preparando enlaces de nota", err))?;
+        for target in targets {
+            stmt.execute(params![source_id, target])
+                .map_err(|err| AppError::from_sqlite("Error guardando enlace de nota", err))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn list_note_backlinks(
     conn: &Connection,
     exclude_id: &str,
@@ -105,34 +134,23 @@ pub fn list_note_backlinks(
 
     let mut stmt = conn
         .prepare_cached(
-            "SELECT id, title, content
-             FROM notes
-             WHERE id != ?1 AND instr(content, '[[') > 0
-             ORDER BY is_pinned DESC, updated_at DESC",
+            "SELECT n.id, n.title
+             FROM note_links nl
+             INNER JOIN notes n ON n.id = nl.source_id
+             WHERE nl.target_title_norm = ?1 AND n.id != ?2
+             ORDER BY n.is_pinned DESC, n.updated_at DESC",
         )
         .map_err(|err| AppError::from_sqlite("Error buscando retroenlaces de notas", err))?;
     let rows = stmt
-        .query_map(params![exclude_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
+        .query_map(params![normalized_title, exclude_id], |r| {
+            Ok(NoteBacklink {
+                id: r.get(0)?,
+                title: r.get(1)?,
+            })
         })
         .map_err(|err| AppError::from_sqlite("Error consultando retroenlaces de notas", err))?;
-
-    let mut backlinks = Vec::new();
-    for row in rows {
-        let (id, note_title, content) =
-            row.map_err(|err| AppError::from_sqlite("Error leyendo retroenlace de nota", err))?;
-        if extract_wikilink_targets(&content).contains(&normalized_title) {
-            backlinks.push(NoteBacklink {
-                id,
-                title: note_title,
-            });
-        }
-    }
-    Ok(backlinks)
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|err| AppError::from_sqlite("Error leyendo retroenlace de nota", err))
 }
 
 pub fn search_notes_fts(
@@ -283,6 +301,7 @@ pub fn insert_prepared_note(
         )
         .map_err(|err| AppError::from_sqlite("Error creando nota", err))?
     };
+    sync_note_links(tx, &note.id, &note.content, true)?;
     attach_note_item_meta(tx, &mut note)?;
     Ok(note)
 }
@@ -294,6 +313,7 @@ pub fn update_note(
 ) -> Result<Option<NoteWithItem>, AppError> {
     let mut assignments = Vec::new();
     let mut values: Vec<Value> = Vec::new();
+    let content_changed = patch.content.is_some();
 
     if let Some(title) = patch.title {
         let trimmed = clean_bounded_text(title.trim(), MAX_TITLE_LEN);
@@ -358,6 +378,9 @@ pub fn update_note(
     };
 
     if let Some(mut note) = updated {
+        if content_changed {
+            sync_note_links(tx, &note.id, &note.content, false)?;
+        }
         attach_note_item_meta(tx, &mut note)?;
         Ok(Some(note))
     } else {
@@ -431,6 +454,79 @@ mod tests {
             let backlinks = list_note_backlinks(conn, &target_id, "  Arquitectura Local ").unwrap();
             assert_eq!(backlinks.len(), 1);
             assert_eq!(backlinks[0].id, source_id);
+            Ok(())
+        })
+        .unwrap();
+
+        // Verify note_links sync on update and CASCADE cleanup on delete
+        let second_target_id = pool
+            .with_write_tx(|tx| {
+                let n2 = insert_prepared_note(
+                    tx,
+                    prepare_note_insert(CreateNoteInput {
+                        title: "Diseño".to_string(),
+                        content: Some("Otro tema".to_string()),
+                        folder: None,
+                        tags: None,
+                        item_id: None,
+                        is_pinned: Some(false),
+                    }),
+                )?;
+                update_note(
+                    tx,
+                    &source_id,
+                    UpdateNoteInput {
+                        content: Some("Ahora enlaza a [[DISEÑO]] y ya no al anterior.".to_string()),
+                        ..Default::default()
+                    },
+                )?;
+                Ok(n2.id)
+            })
+            .unwrap();
+
+        pool.with_read(|conn| {
+            let old_backlinks = list_note_backlinks(conn, &target_id, "Arquitectura Local")?;
+            assert!(old_backlinks.is_empty());
+            let new_backlinks = list_note_backlinks(conn, &second_target_id, "Diseño")?;
+            assert_eq!(new_backlinks.len(), 1);
+            assert_eq!(new_backlinks[0].id, source_id);
+
+            // Confirm query plan uses idx_note_links_target
+            let mut plan_stmt = conn
+                .prepare(
+                    "EXPLAIN QUERY PLAN
+                 SELECT n.id, n.title
+                 FROM note_links nl
+                 INNER JOIN notes n ON n.id = nl.source_id
+                 WHERE nl.target_title_norm = 'diseño' AND n.id != 'x'
+                 ORDER BY n.is_pinned DESC, n.updated_at DESC",
+                )
+                .unwrap();
+            let details: Vec<String> = plan_stmt
+                .query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(
+                details.iter().any(|d| d.contains("idx_note_links_target")),
+                "expected idx_note_links_target in query plan, got: {details:?}"
+            );
+            Ok(())
+        })
+        .unwrap();
+
+        pool.with_write(|conn| delete_note(conn, &source_id))
+            .unwrap();
+        pool.with_read(|conn| {
+            let remaining: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM note_links WHERE source_id = ?1",
+                    params![source_id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(remaining, 0);
+            assert!(list_note_backlinks(conn, &second_target_id, "Diseño")?.is_empty());
             Ok(())
         })
         .unwrap();

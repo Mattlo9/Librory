@@ -24,6 +24,12 @@ export function useReaderProgress({
 }: UseReaderProgressOptions) {
   const saveReadingProgress = useSaveReadingProgress();
 
+  const itemId = item?.id ?? null;
+  const itemStatus = item?.status ?? null;
+  const itemLastOpenedAt = item?.last_opened_at ?? null;
+  const itemPageCount = item?.page_count ?? 0;
+  const itemCurrentPage = item?.current_page ?? 0;
+
   const saveMutateRef = useRef(saveReadingProgress.mutate);
   const saveTimerRef = useRef<number | null>(null);
   const pendingProgressRef = useRef<SaveReadingProgressInput | null>(null);
@@ -32,11 +38,11 @@ export function useReaderProgress({
     page: number;
     pageCount: number;
   } | null>(
-    item && item.last_opened_at !== null && item.page_count > 0
+    itemId !== null && itemLastOpenedAt !== null && itemPageCount > 0
       ? {
-          itemId: item.id,
-          page: item.current_page,
-          pageCount: item.page_count,
+          itemId,
+          page: itemCurrentPage,
+          pageCount: itemPageCount,
         }
       : null,
   );
@@ -47,19 +53,19 @@ export function useReaderProgress({
 
   useEffect(() => {
     if (
-      item &&
-      item.last_opened_at !== null &&
-      item.page_count > 0 &&
+      itemId !== null &&
+      itemLastOpenedAt !== null &&
+      itemPageCount > 0 &&
       (persistedProgressRef.current === null ||
-        persistedProgressRef.current.itemId !== item.id)
+        persistedProgressRef.current.itemId !== itemId)
     ) {
       persistedProgressRef.current = {
-        itemId: item.id,
-        page: item.current_page,
-        pageCount: item.page_count,
+        itemId,
+        page: itemCurrentPage,
+        pageCount: itemPageCount,
       };
     }
-  }, [item]);
+  }, [itemId, itemLastOpenedAt, itemPageCount, itemCurrentPage]);
 
   const clearTimer = useCallback(() => {
     if (saveTimerRef.current !== null) {
@@ -82,18 +88,18 @@ export function useReaderProgress({
   }, [clearTimer, pageCount]);
 
   useEffect(() => {
-    if (!item || !enabled || !ready || pageCount <= 0) {
+    if (itemId === null || !enabled || !ready || pageCount <= 0) {
       return;
     }
 
     const needsImmediateSync =
-      item.last_opened_at === null ||
-      item.page_count !== pageCount ||
-      item.status === 'inbox' ||
-      item.status === 'to_read';
+      itemLastOpenedAt === null ||
+      itemPageCount !== pageCount ||
+      itemStatus === 'inbox' ||
+      itemStatus === 'to_read';
 
     const payload: SaveReadingProgressInput = {
-      itemId: item.id,
+      itemId,
       currentPage,
       pageCount,
     };
@@ -101,7 +107,7 @@ export function useReaderProgress({
     const persisted = persistedProgressRef.current;
     const alreadySaved =
       persisted !== null &&
-      persisted.itemId === item.id &&
+      persisted.itemId === itemId &&
       persisted.page === currentPage &&
       persisted.pageCount === pageCount &&
       !needsImmediateSync;
@@ -126,7 +132,10 @@ export function useReaderProgress({
 
     return clearTimer;
   }, [
-    item,
+    itemId,
+    itemStatus,
+    itemLastOpenedAt,
+    itemPageCount,
     enabled,
     ready,
     pageCount,
@@ -147,21 +156,21 @@ export function useReaderProgress({
   }, [flushPendingProgress]);
 
   const toggleFinished = useCallback(() => {
-    if (!item || pageCount <= 0) return;
+    if (itemId === null || pageCount <= 0) return;
     clearTimer();
     pendingProgressRef.current = null;
     persistedProgressRef.current = {
-      itemId: item.id,
+      itemId,
       page: currentPage,
       pageCount,
     };
     saveMutateRef.current({
-      itemId: item.id,
+      itemId,
       currentPage,
       pageCount,
-      markFinished: item.status !== 'finished',
+      markFinished: itemStatus !== 'finished',
     });
-  }, [item, pageCount, currentPage, clearTimer]);
+  }, [itemId, itemStatus, pageCount, currentPage, clearTimer]);
 
   return {
     isSavingProgress: saveReadingProgress.isPending,

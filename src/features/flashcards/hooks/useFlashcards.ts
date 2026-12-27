@@ -8,10 +8,7 @@ import { useMemo } from 'react';
 import { isTauriRuntime } from '@/ipc/client';
 import { formatLocalDateKey } from '@/lib/date';
 import { sanitizeFtsQuery } from '@/lib/text';
-import {
-  invalidateFlashcardMutation,
-  invalidateFlashcardReview,
-} from '@/query/invalidations';
+import { invalidateFlashcardMutation } from '@/query/invalidations';
 import { FTS_GC_TIME, queryKeys } from '@/query/keys';
 import {
   bulkCreateFlashcardsFromHighlights,
@@ -30,9 +27,74 @@ import {
 import type {
   BulkCreateFlashcardsInput,
   CreateFlashcardInput,
+  FlashcardStatsSummary,
+  FlashcardWithItem,
+  NavigationCounts,
   ReviewFlashcardInput,
   UpdateFlashcardInput,
 } from '@/types/domain';
+
+function addDaysToLocalDate(localDate: string, days: number): string {
+  const [y, m, d] = localDate.split('-').map((n) => Number.parseInt(n, 10));
+  if (!y || !m || !d) return localDate;
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function replaceCardInList(
+  list: FlashcardWithItem[] | undefined,
+  updated: FlashcardWithItem,
+): FlashcardWithItem[] | undefined {
+  if (!list) return list;
+  const idx = list.findIndex((entry) => entry.id === updated.id);
+  if (idx < 0) return list;
+  const next = list.slice();
+  next[idx] = updated;
+  return next;
+}
+
+function reconcileStatsForCardTransition(
+  prev: FlashcardStatsSummary,
+  prevCard: FlashcardWithItem,
+  nextCard: FlashcardWithItem,
+  localDate: string,
+): FlashcardStatsSummary {
+  const tomorrow = addDaysToLocalDate(localDate, 1);
+  const wasLearning =
+    prevCard.state === 'learning' || prevCard.state === 'relearning';
+  const isLearning =
+    nextCard.state === 'learning' || nextCard.state === 'relearning';
+  const wasMature = prevCard.state === 'review' && prevCard.interval_days >= 21;
+  const isMature = nextCard.state === 'review' && nextCard.interval_days >= 21;
+  const wasDueTomorrow = prevCard.due_date === tomorrow;
+  const isDueTomorrow = nextCard.due_date === tomorrow;
+
+  return {
+    ...prev,
+    newCards: Math.max(
+      0,
+      prev.newCards -
+        (prevCard.state === 'new' ? 1 : 0) +
+        (nextCard.state === 'new' ? 1 : 0),
+    ),
+    learningCards: Math.max(
+      0,
+      prev.learningCards - (wasLearning ? 1 : 0) + (isLearning ? 1 : 0),
+    ),
+    matureCards: Math.max(
+      0,
+      prev.matureCards - (wasMature ? 1 : 0) + (isMature ? 1 : 0),
+    ),
+    dueTomorrow: Math.max(
+      0,
+      prev.dueTomorrow - (wasDueTomorrow ? 1 : 0) + (isDueTomorrow ? 1 : 0),
+    ),
+    reviewStreakDays: prev.reviewStreakDays > 0 ? prev.reviewStreakDays : 1,
+  };
+}
 
 const EMPTY_STRING_ARRAY: string[] = [];
 
@@ -185,8 +247,135 @@ export function useReviewFlashcard() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: ReviewFlashcardInput) => reviewFlashcard(input),
-    onSuccess: () => {
-      void invalidateFlashcardReview(queryClient);
+    onMutate: (variables) => {
+      const statsKey = queryKeys.flashcardStats(variables.local_date);
+      const navCountsKey = queryKeys.navCounts(variables.local_date);
+
+      const previousStats =
+        queryClient.getQueryData<FlashcardStatsSummary>(statsKey);
+      const previousNavCounts =
+        queryClient.getQueryData<NavigationCounts>(navCountsKey);
+      const previousFlashcards = queryClient.getQueryData<FlashcardWithItem[]>(
+        queryKeys.flashcards,
+      );
+      const previousDueQueries = queryClient.getQueriesData<
+        FlashcardWithItem[]
+      >({
+        queryKey: queryKeys.dueFlashcardsRoot,
+      });
+
+      let prevCard: FlashcardWithItem | undefined = previousFlashcards?.find(
+        (c) => c.id === variables.id,
+      );
+      if (!prevCard) {
+        for (const [, cards] of previousDueQueries) {
+          const hit = cards?.find((c) => c.id === variables.id);
+          if (hit) {
+            prevCard = hit;
+            break;
+          }
+        }
+      }
+
+      const passed = variables.rating !== 1;
+      if (previousStats) {
+        queryClient.setQueryData<FlashcardStatsSummary>(statsKey, {
+          ...previousStats,
+          reviewedToday: previousStats.reviewedToday + 1,
+          dueToday: passed
+            ? Math.max(0, previousStats.dueToday - 1)
+            : previousStats.dueToday,
+          reviewStreakDays:
+            previousStats.reviewStreakDays > 0
+              ? previousStats.reviewStreakDays
+              : 1,
+        });
+      }
+
+      if (previousNavCounts && passed) {
+        queryClient.setQueryData<NavigationCounts>(navCountsKey, {
+          ...previousNavCounts,
+          due_flashcards: Math.max(0, previousNavCounts.due_flashcards - 1),
+        });
+      }
+
+      if (passed) {
+        queryClient.setQueriesData<FlashcardWithItem[]>(
+          { queryKey: queryKeys.dueFlashcardsRoot },
+          (prev) => prev?.filter((entry) => entry.id !== variables.id),
+        );
+      }
+
+      return {
+        previousStats,
+        previousNavCounts,
+        previousFlashcards,
+        previousDueQueries,
+        prevCard,
+      };
+    },
+    onSuccess: (result, variables, context) => {
+      const updatedCard = result.card;
+      queryClient.setQueryData<FlashcardWithItem[]>(
+        queryKeys.flashcards,
+        (prev) => replaceCardInList(prev, updatedCard),
+      );
+
+      if (result.nextDueDate > variables.local_date) {
+        queryClient.setQueriesData<FlashcardWithItem[]>(
+          { queryKey: queryKeys.dueFlashcardsRoot },
+          (prev) => prev?.filter((entry) => entry.id !== variables.id),
+        );
+      } else {
+        queryClient.setQueriesData<FlashcardWithItem[]>(
+          { queryKey: queryKeys.dueFlashcardsRoot },
+          (prev) => replaceCardInList(prev, updatedCard),
+        );
+      }
+
+      const prevCard = context?.prevCard;
+      if (prevCard) {
+        const statsKey = queryKeys.flashcardStats(variables.local_date);
+        queryClient.setQueryData<FlashcardStatsSummary>(statsKey, (prev) =>
+          prev
+            ? reconcileStatsForCardTransition(
+                prev,
+                prevCard,
+                updatedCard,
+                variables.local_date,
+              )
+            : prev,
+        );
+      }
+
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.searchFlashcardsFtsRoot,
+        refetchType: 'active',
+      });
+    },
+    onError: (_err, variables, context) => {
+      if (!context) return;
+      if (context.previousStats !== undefined) {
+        queryClient.setQueryData(
+          queryKeys.flashcardStats(variables.local_date),
+          context.previousStats,
+        );
+      }
+      if (context.previousNavCounts !== undefined) {
+        queryClient.setQueryData(
+          queryKeys.navCounts(variables.local_date),
+          context.previousNavCounts,
+        );
+      }
+      if (context.previousFlashcards !== undefined) {
+        queryClient.setQueryData(
+          queryKeys.flashcards,
+          context.previousFlashcards,
+        );
+      }
+      for (const [key, data] of context.previousDueQueries) {
+        queryClient.setQueryData(key, data);
+      }
     },
   });
 }

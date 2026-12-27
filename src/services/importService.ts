@@ -1,6 +1,7 @@
 import type { LocalEngine } from '@embedpdf/engine';
 import { encodeRasterBytesToWebp } from '@/lib/imageEncoding';
 import { cleanMetadataString, isSafeStoredBookPath } from '@/lib/validation';
+import { replaceBookContentIndex } from '@/services/bookContentRepository';
 import {
   bulkDeleteItems,
   createItem,
@@ -16,6 +17,7 @@ import {
   revealStoredBook,
   writeCoverWebp,
 } from '@/services/fileService';
+import type { ProcessPdfForImportResult } from '@/services/pdfProcessor';
 import type {
   ExtractedDocumentMeta,
   FileFormat,
@@ -28,7 +30,15 @@ import type {
 const MAX_METADATA_TITLE_LEN = 512;
 const MAX_METADATA_AUTHOR_LEN = 256;
 const MAX_METADATA_EXTRACT_BYTES = 128 * 1024 * 1024; // 128 MiB cap for in-WebView cover extraction
-const IMPORT_BATCH_CONCURRENCY = 2;
+const EPUB_IMPORT_CONCURRENCY = 4;
+const PDF_IMPORT_CONCURRENCY = 2;
+
+export interface ImportLocalFilesOptions {
+  /** Called with item IDs whose full-text index was already committed inline during import. */
+  onItemPreIndexed?: (itemId: string) => void;
+  /** When true (default), extracts and commits PDF FTS5 text sections in the same open-doc pass. */
+  inlinePdfIndexing?: boolean;
+}
 
 async function runWithConcurrency<T>(
   items: readonly T[],
@@ -159,6 +169,7 @@ async function extractDocumentMetadata(
 export async function importLocalFiles(
   sourcePaths: string[],
   onProgress?: (progress: ImportBatchProgress) => void,
+  options?: ImportLocalFilesOptions,
 ): Promise<ImportBatchSummary> {
   const summary: ImportBatchSummary = {
     imported: [],
@@ -171,168 +182,234 @@ export async function importLocalFiles(
     return summary;
   }
 
+  const inlinePdfIndexing = options?.inlinePdfIndexing !== false;
   const batchHashes = new Set<string>();
+  let batchHashesArray: string[] = [];
+  let batchHashesDirty = false;
+  const getBatchHashesSnapshot = (): string[] => {
+    if (batchHashesDirty) {
+      batchHashesArray = Array.from(batchHashes);
+      batchHashesDirty = false;
+    }
+    return batchHashesArray;
+  };
+
   const total = sourcePaths.length;
   let startedCount = 0;
 
+  const epubPaths: string[] = [];
+  const pdfPaths: string[] = [];
+
+  for (const sourcePath of sourcePaths) {
+    if (!sourcePath) continue;
+    const filename = basenameFromPath(sourcePath);
+    const ext = getSupportedExtension(filename);
+    if (!ext) {
+      startedCount += 1;
+      onProgress?.({
+        active: true,
+        current: Math.min(total, startedCount),
+        total,
+        currentFilename: filename,
+      });
+      summary.unsupported.push(filename);
+      continue;
+    }
+    if (ext === 'epub') {
+      epubPaths.push(sourcePath);
+    } else {
+      pdfPaths.push(sourcePath);
+    }
+  }
+
   const pdfEngineState: {
-    promise: Promise<LocalEngine> | null;
+    promise: Promise<{
+      engine: LocalEngine;
+      processPdfForImport: typeof import('@/services/pdfProcessor')['processPdfForImport'];
+      release: (engine: LocalEngine | null | undefined) => void;
+    }> | null;
     engine: LocalEngine | null;
-    destroy: ((engine: LocalEngine | null | undefined) => void) | null;
+    release: ((engine: LocalEngine | null | undefined) => void) | null;
   } = {
     promise: null,
     engine: null,
-    destroy: null,
+    release: null,
   };
 
-  const getSharedPdfEngine = (): Promise<LocalEngine> => {
+  const getSharedPdfProcessor = () => {
     if (!pdfEngineState.promise) {
-      pdfEngineState.promise = import('@/services/pdfProcessor').then(
-        (mod) => {
-          pdfEngineState.destroy = mod.destroyPdfEngine;
-          pdfEngineState.engine = mod.createPdfEngine();
-          return pdfEngineState.engine;
-        },
-      );
+      pdfEngineState.promise = import('@/services/pdfProcessor').then((mod) => {
+        pdfEngineState.release = mod.releasePooledPdfEngine;
+        pdfEngineState.engine = mod.acquirePooledPdfEngine();
+        return {
+          engine: pdfEngineState.engine,
+          processPdfForImport: mod.processPdfForImport,
+          release: mod.releasePooledPdfEngine,
+        };
+      });
     }
     return pdfEngineState.promise;
   };
 
-  try {
-    await runWithConcurrency(
-      sourcePaths,
-      IMPORT_BATCH_CONCURRENCY,
-      async (sourcePath) => {
-        if (!sourcePath) return;
+  const processSinglePath = async (sourcePath: string): Promise<void> => {
+    const filename = basenameFromPath(sourcePath);
+    startedCount += 1;
+    onProgress?.({
+      active: true,
+      current: Math.min(total, startedCount),
+      total,
+      currentFilename: filename,
+    });
 
-        const filename = basenameFromPath(sourcePath);
-        startedCount += 1;
-        onProgress?.({
-          active: true,
-          current: Math.min(total, startedCount),
-          total,
-          currentFilename: filename,
-        });
+    const itemId = crypto.randomUUID();
+    let copiedFilePath: string | null = null;
+    let savedCoverPath: string | null = null;
 
-        if (!getSupportedExtension(filename)) {
-          summary.unsupported.push(filename);
-          return;
-        }
+    try {
+      const report = await copyExternalBookToLibrary(
+        sourcePath,
+        itemId,
+        getBatchHashesSnapshot(),
+      );
 
-        const itemId = crypto.randomUUID();
-        let copiedFilePath: string | null = null;
-        let savedCoverPath: string | null = null;
+      if (report.status === 'duplicate') {
+        summary.duplicates.push(report.originalFilename);
+        return;
+      }
 
+      // Guard against two concurrent workers hashing identical files in the same batch.
+      if (batchHashes.has(report.fileHash)) {
+        await removeStoredFile(report.filePath);
+        summary.duplicates.push(report.originalFilename);
+        return;
+      }
+
+      copiedFilePath = report.filePath;
+      batchHashes.add(report.fileHash);
+      batchHashesDirty = true;
+
+      const fallbackMeta = parseFilenameMetadata(report.originalFilename);
+      let extracted: ExtractedDocumentMeta = {
+        title: null,
+        author: null,
+        publicationYear: null,
+        pageCount: 0,
+        coverWebpBytes: null,
+      };
+      let preExtractedPdf: ProcessPdfForImportResult | null = null;
+
+      if (report.fileSize <= MAX_METADATA_EXTRACT_BYTES) {
         try {
-          const report = await copyExternalBookToLibrary(
-            sourcePath,
-            itemId,
-            Array.from(batchHashes),
-          );
-
-          if (report.status === 'duplicate') {
-            summary.duplicates.push(report.originalFilename);
-            return;
-          }
-
-          // Guard against two concurrent workers hashing identical files in the same batch.
-          if (batchHashes.has(report.fileHash)) {
-            await removeStoredFile(report.filePath);
-            summary.duplicates.push(report.originalFilename);
-            return;
-          }
-
-          copiedFilePath = report.filePath;
-          batchHashes.add(report.fileHash);
-
-          const fallbackMeta = parseFilenameMetadata(report.originalFilename);
-          let extracted: ExtractedDocumentMeta = {
-            title: null,
-            author: null,
-            publicationYear: null,
-            pageCount: 0,
-            coverWebpBytes: null,
-          };
-
-          if (report.fileSize <= MAX_METADATA_EXTRACT_BYTES) {
-            try {
-              const pdfEngine =
-                report.fileFormat === 'pdf'
-                  ? await getSharedPdfEngine()
-                  : undefined;
-              extracted = await extractDocumentMetadata(
-                report.filePath,
-                report.fileFormat,
-                pdfEngine,
-              );
-            } catch (metaError) {
-              // Reject structural archive bombs cleanly; allow benign cover-thumbnail failures to fall back.
-              const msg = metaError instanceof Error ? metaError.message : '';
-              if (
-                msg.includes('límite') ||
-                msg.includes('descompresión') ||
-                msg.includes('ZIP')
-              ) {
-                throw metaError;
-              }
-            }
-          }
-
-          if (extracted.coverWebpBytes) {
-            try {
-              savedCoverPath = await writeCoverWebp(
-                itemId,
-                extracted.coverWebpBytes,
-              );
-            } catch {
-              savedCoverPath = null;
-            }
-          }
-
-          const resolvedTitle =
-            cleanMetadataString(extracted.title, MAX_METADATA_TITLE_LEN) ??
-            fallbackMeta.title;
-          const resolvedAuthor =
-            cleanMetadataString(extracted.author, MAX_METADATA_AUTHOR_LEN) ??
-            fallbackMeta.author;
-
-          const item = await createItem({
-            id: itemId,
-            title: resolvedTitle,
-            author: resolvedAuthor,
-            type: inferInitialItemType(
+          if (report.fileFormat === 'pdf') {
+            const [bytes, pdfHelpers] = await Promise.all([
+              readStoredFileBytes(report.filePath),
+              getSharedPdfProcessor(),
+            ]);
+            // Single-pass: open PDF once for metadata, cover, and full-text FTS5 sections.
+            const pdfResult = await pdfHelpers.processPdfForImport(bytes, {
+              engine: pdfHelpers.engine,
+              transferData: true,
+              extractText: inlinePdfIndexing,
+            });
+            preExtractedPdf = pdfResult;
+            extracted = pdfResult;
+          } else {
+            extracted = await extractDocumentMetadata(
+              report.filePath,
               report.fileFormat,
-              extracted.pageCount,
-              report.originalFilename,
-            ),
-            status: 'inbox',
-            file_path: report.filePath,
-            cover_path: savedCoverPath,
-            file_format: report.fileFormat,
-            file_hash: report.fileHash,
-            file_size: report.fileSize,
-            page_count: extracted.pageCount,
-            publication_year: extracted.publicationYear ?? null,
-          });
-
-          summary.imported.push(item);
-        } catch (error) {
-          await Promise.all([
-            removeStoredFile(copiedFilePath),
-            removeStoredFile(savedCoverPath),
-          ]);
-          summary.errors.push({
-            filename,
-            reason: error instanceof Error ? error.message : String(error),
-          });
+            );
+          }
+        } catch (metaError) {
+          // Reject structural archive bombs cleanly; allow benign cover-thumbnail failures to fall back.
+          const msg = metaError instanceof Error ? metaError.message : '';
+          if (
+            msg.includes('límite') ||
+            msg.includes('descompresión') ||
+            msg.includes('ZIP')
+          ) {
+            throw metaError;
+          }
         }
-      },
-    );
+      }
+
+      if (extracted.coverWebpBytes) {
+        try {
+          savedCoverPath = await writeCoverWebp(
+            itemId,
+            extracted.coverWebpBytes,
+          );
+        } catch {
+          savedCoverPath = null;
+        }
+      }
+
+      const resolvedTitle =
+        cleanMetadataString(extracted.title, MAX_METADATA_TITLE_LEN) ??
+        fallbackMeta.title;
+      const resolvedAuthor =
+        cleanMetadataString(extracted.author, MAX_METADATA_AUTHOR_LEN) ??
+        fallbackMeta.author;
+
+      const item = await createItem({
+        id: itemId,
+        title: resolvedTitle,
+        author: resolvedAuthor,
+        type: inferInitialItemType(
+          report.fileFormat,
+          extracted.pageCount,
+          report.originalFilename,
+        ),
+        status: 'inbox',
+        file_path: report.filePath,
+        cover_path: savedCoverPath,
+        file_format: report.fileFormat,
+        file_hash: report.fileHash,
+        file_size: report.fileSize,
+        page_count: extracted.pageCount,
+        publication_year: extracted.publicationYear ?? null,
+      });
+
+      if (
+        inlinePdfIndexing &&
+        preExtractedPdf &&
+        preExtractedPdf.textExtractionError === null
+      ) {
+        try {
+          await replaceBookContentIndex({
+            item_id: item.id,
+            sections: preExtractedPdf.sections,
+            status: 'indexed',
+          });
+          options?.onItemPreIndexed?.(item.id);
+        } catch {
+          // Leave out of onItemPreIndexed so background indexing retries cleanly.
+        }
+      }
+
+      summary.imported.push(item);
+    } catch (error) {
+      await Promise.all([
+        removeStoredFile(copiedFilePath),
+        removeStoredFile(savedCoverPath),
+      ]);
+      summary.errors.push({
+        filename,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  try {
+    // Separate pools so fast Rust EPUB imports never stall behind heavy PDF WASM imports.
+    await Promise.all([
+      runWithConcurrency(epubPaths, EPUB_IMPORT_CONCURRENCY, processSinglePath),
+      runWithConcurrency(pdfPaths, PDF_IMPORT_CONCURRENCY, processSinglePath),
+    ]);
   } finally {
     if (pdfEngineState.promise) {
       await pdfEngineState.promise.catch(() => null);
     }
-    pdfEngineState.destroy?.(pdfEngineState.engine);
+    pdfEngineState.release?.(pdfEngineState.engine);
     pdfEngineState.engine = null;
   }
 

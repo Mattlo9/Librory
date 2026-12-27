@@ -37,10 +37,8 @@ export type CoverPresetTitleSize = 'sm' | 'md' | 'lg' | 'xl';
 export type CoverPresetAlign = 'left' | 'center' | 'right';
 export type CoverPresetPattern = 'none' | 'dots' | 'lines' | 'grid' | 'diagonal';
 
-export interface CoverPresetStyleSpec {
+export interface CoverPresetStyleRuntimeSpec {
   id: CoverPresetStyle;
-  label: string;
-  description: string;
   defaultAlign: CoverPresetAlign;
   defaultFont: CoverPresetFont;
   defaultPattern: CoverPresetPattern;
@@ -48,7 +46,6 @@ export interface CoverPresetStyleSpec {
 
 export interface CoverPresetPaletteSpec {
   id: CoverPresetPalette;
-  label: string;
   isLight: boolean;
   bg: string;
   surface: string;
@@ -92,243 +89,27 @@ export interface ResolvedCoverPreset {
   showBadge: boolean;
 }
 
-export const COVER_PRESET_FONTS: ReadonlyArray<{
-  id: CoverPresetFont;
-  label: string;
-}> = [
-  { id: 'serif', label: 'Serif' },
-  { id: 'sans', label: 'Sans' },
-  { id: 'mono', label: 'Mono' },
+export const COVER_PRESET_STYLE_SPECS: readonly CoverPresetStyleRuntimeSpec[] = [
+  { id: 'orbit', defaultAlign: 'left', defaultFont: 'sans', defaultPattern: 'none' },
+  { id: 'manifesto', defaultAlign: 'left', defaultFont: 'sans', defaultPattern: 'diagonal' },
+  { id: 'collage', defaultAlign: 'left', defaultFont: 'serif', defaultPattern: 'none' },
+  { id: 'compass', defaultAlign: 'center', defaultFont: 'serif', defaultPattern: 'none' },
+  { id: 'horizon', defaultAlign: 'left', defaultFont: 'serif', defaultPattern: 'none' },
+  { id: 'arc', defaultAlign: 'left', defaultFont: 'sans', defaultPattern: 'none' },
+  { id: 'bauhaus', defaultAlign: 'left', defaultFont: 'sans', defaultPattern: 'none' },
+  { id: 'network', defaultAlign: 'left', defaultFont: 'sans', defaultPattern: 'none' },
+  { id: 'editorial', defaultAlign: 'left', defaultFont: 'serif', defaultPattern: 'none' },
+  { id: 'minimal', defaultAlign: 'center', defaultFont: 'serif', defaultPattern: 'none' },
+  { id: 'framed', defaultAlign: 'center', defaultFont: 'serif', defaultPattern: 'none' },
+  { id: 'grid', defaultAlign: 'left', defaultFont: 'sans', defaultPattern: 'dots' },
+  { id: 'paper', defaultAlign: 'left', defaultFont: 'serif', defaultPattern: 'none' },
+  { id: 'gradient', defaultAlign: 'left', defaultFont: 'serif', defaultPattern: 'none' },
+  { id: 'swiss', defaultAlign: 'left', defaultFont: 'sans', defaultPattern: 'none' },
 ] as const;
 
-export const COVER_PRESET_SIZES: ReadonlyArray<{
-  id: CoverPresetTitleSize;
-  label: string;
-  shortLabel: string;
-}> = [
-  { id: 'sm', label: 'Compacto', shortLabel: 'S' },
-  { id: 'md', label: 'Normal', shortLabel: 'M' },
-  { id: 'lg', label: 'Grande', shortLabel: 'L' },
-  { id: 'xl', label: 'Muy grande', shortLabel: 'XL' },
-] as const;
-
-export const COVER_PRESET_ALIGNS: ReadonlyArray<{
-  id: CoverPresetAlign;
-  label: string;
-}> = [
-  { id: 'left', label: 'Izquierda' },
-  { id: 'center', label: 'Centrado' },
-  { id: 'right', label: 'Derecha' },
-] as const;
-
-export const COVER_PRESET_PATTERNS: ReadonlyArray<{
-  id: CoverPresetPattern;
-  label: string;
-}> = [
-  { id: 'none', label: 'Lisa' },
-  { id: 'dots', label: 'Puntos' },
-  { id: 'lines', label: 'Líneas' },
-  { id: 'grid', label: 'Malla' },
-  { id: 'diagonal', label: 'Diagonal' },
-] as const;
-
-export const COVER_PRESET_STYLES: readonly CoverPresetStyleSpec[] = [
-  {
-    id: 'orbit',
-    label: 'Órbita',
-    description: 'Anillos geométricos entrelazados en dos tonos con titular audaz.',
-    defaultAlign: 'left',
-    defaultFont: 'sans',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'manifesto',
-    label: 'Manifiesto',
-    description: 'Póster tipográfico de alto impacto con líneas diagonales y barra de acento.',
-    defaultAlign: 'left',
-    defaultFont: 'sans',
-    defaultPattern: 'diagonal',
-  },
-  {
-    id: 'collage',
-    label: 'Galería',
-    description: 'Lámina artística geométrica mid-century enmarcada con acento editorial.',
-    defaultAlign: 'left',
-    defaultFont: 'serif',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'compass',
-    label: 'Brújula',
-    description: 'Astrolabio dorado centrado sobre constelación geométrica punteada.',
-    defaultAlign: 'center',
-    defaultFont: 'serif',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'horizon',
-    label: 'Horizonte',
-    description: 'Escalera arquitectónica ascendente y sol naciente minimalista.',
-    defaultAlign: 'left',
-    defaultFont: 'serif',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'arc',
-    label: 'Escena',
-    description: 'Haces luminosos con curva narrativa y tarjeta inferior de título.',
-    defaultAlign: 'left',
-    defaultFont: 'sans',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'bauhaus',
-    label: 'Bauhaus',
-    description: 'Mosaico geométrico modernista de formas primarias y pastilla superior.',
-    defaultAlign: 'left',
-    defaultFont: 'sans',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'network',
-    label: 'Grafo',
-    description: 'Diagrama limpio de red distribuida y nodos conectados para papers y guías.',
-    defaultAlign: 'left',
-    defaultFont: 'sans',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'editorial',
-    label: 'Editorial',
-    description: 'Lomo lateral y tipografía clásica con filete de acento.',
-    defaultAlign: 'left',
-    defaultFont: 'serif',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'minimal',
-    label: 'Minimalista',
-    description: 'Composición limpia y amplia jerarquía centrada en el título.',
-    defaultAlign: 'center',
-    defaultFont: 'serif',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'framed',
-    label: 'Enmarcado',
-    description: 'Doble marco interior de colección clásica con blasón tipográfico.',
-    defaultAlign: 'center',
-    defaultFont: 'serif',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'grid',
-    label: 'Cuadrícula',
-    description: 'Trama técnica con banda de color y tarjeta de título.',
-    defaultAlign: 'left',
-    defaultFont: 'sans',
-    defaultPattern: 'dots',
-  },
-  {
-    id: 'paper',
-    label: 'Académica',
-    description: 'Esquina doblada y líneas simuladas de artículo o monografía.',
-    defaultAlign: 'left',
-    defaultFont: 'serif',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'gradient',
-    label: 'Gradiente',
-    description: 'Degradado atmosférico con halo de acento y gran protagonismo tipográfico.',
-    defaultAlign: 'left',
-    defaultFont: 'serif',
-    defaultPattern: 'none',
-  },
-  {
-    id: 'swiss',
-    label: 'Suizo',
-    description: 'Diseño tipográfico suizo asimétrico con cabecera de color bold.',
-    defaultAlign: 'left',
-    defaultFont: 'sans',
-    defaultPattern: 'none',
-  },
-] as const;
-
-export interface FeaturedCoverPreset {
-  id: string;
-  label: string;
-  style: CoverPresetStyle;
-  palette: CoverPresetPalette;
-  options?: CoverPresetOptions;
-}
-
-/**
- * Curated signature cover designs showcased as one-click miniature previews in the cover editor.
- */
-export const FEATURED_COVER_PRESETS: readonly FeaturedCoverPreset[] = [
-  {
-    id: 'feat-orbit',
-    label: 'Órbita',
-    style: 'orbit',
-    palette: 'sand',
-    options: { bg: '#f3efe4', accent: '#c2410c' },
-  },
-  {
-    id: 'feat-manifesto',
-    label: 'Manifiesto',
-    style: 'manifesto',
-    palette: 'obsidian',
-    options: { bg: '#191b1f', accent: '#dc2626' },
-  },
-  {
-    id: 'feat-collage',
-    label: 'Galería',
-    style: 'collage',
-    palette: 'sand',
-    options: { bg: '#f4efe3', accent: '#d97706' },
-  },
-  {
-    id: 'feat-compass',
-    label: 'Brújula',
-    style: 'compass',
-    palette: 'cobalt',
-    options: { bg: '#12203f', accent: '#eab308' },
-  },
-  {
-    id: 'feat-horizon',
-    label: 'Horizonte',
-    style: 'horizon',
-    palette: 'forest',
-    options: { bg: '#123526', accent: '#e7d9b0' },
-  },
-  {
-    id: 'feat-arc',
-    label: 'Escena',
-    style: 'arc',
-    palette: 'plum',
-    options: { bg: '#22143d', accent: '#f59e0b' },
-  },
-  {
-    id: 'feat-bauhaus',
-    label: 'Bauhaus',
-    style: 'bauhaus',
-    palette: 'ivory',
-    options: { bg: '#f6f3eb', accent: '#dc2626' },
-  },
-  {
-    id: 'feat-network',
-    label: 'Grafo',
-    style: 'network',
-    palette: 'ivory',
-    options: { bg: '#f8fafc', accent: '#2563eb' },
-  },
-] as const;
-
-export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
+export const COVER_PRESET_PALETTE_SPECS: readonly CoverPresetPaletteSpec[] = [
   {
     id: 'indigo',
-    label: 'Índigo',
     isLight: false,
     bg: '#182032',
     surface: '#212b42',
@@ -344,7 +125,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'emerald',
-    label: 'Esmeralda',
     isLight: false,
     bg: '#142620',
     surface: '#1b332b',
@@ -360,7 +140,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'plum',
-    label: 'Ciruela',
     isLight: false,
     bg: '#261a2b',
     surface: '#322238',
@@ -376,7 +155,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'terracotta',
-    label: 'Terracota',
     isLight: false,
     bg: '#2e1d19',
     surface: '#3b2621',
@@ -392,7 +170,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'crimson',
-    label: 'Carmesí',
     isLight: false,
     bg: '#2d151b',
     surface: '#3b1c24',
@@ -408,7 +185,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'ocean',
-    label: 'Océano',
     isLight: false,
     bg: '#10242f',
     surface: '#163140',
@@ -424,7 +200,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'slate',
-    label: 'Pizarra',
     isLight: false,
     bg: '#1f2229',
     surface: '#2a2e38',
@@ -440,7 +215,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'ivory',
-    label: 'Marfil',
     isLight: true,
     bg: '#f2eee6',
     surface: '#e4ddd0',
@@ -456,7 +230,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'sage',
-    label: 'Salvia',
     isLight: true,
     bg: '#e5ece7',
     surface: '#d3dfd7',
@@ -472,7 +245,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'amber',
-    label: 'Ámbar',
     isLight: false,
     bg: '#241e14',
     surface: '#30281a',
@@ -488,7 +260,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'obsidian',
-    label: 'Obsidiana',
     isLight: false,
     bg: '#111114',
     surface: '#1c1c22',
@@ -504,7 +275,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'cobalt',
-    label: 'Cobalto',
     isLight: false,
     bg: '#132247',
     surface: '#1b3063',
@@ -520,7 +290,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'forest',
-    label: 'Bosque',
     isLight: false,
     bg: '#112218',
     surface: '#193123',
@@ -536,7 +305,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'sand',
-    label: 'Arena',
     isLight: true,
     bg: '#ede6d6',
     surface: '#dfd5bf',
@@ -552,7 +320,6 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
   {
     id: 'blush',
-    label: 'Rosa',
     isLight: true,
     bg: '#f3e8ec',
     surface: '#e5d4db',
@@ -568,12 +335,12 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteSpec[] = [
   },
 ] as const;
 
-const STYLE_MAP = new Map<string, CoverPresetStyleSpec>(
-  COVER_PRESET_STYLES.map((style) => [style.id, style]),
+const STYLE_MAP = new Map<string, CoverPresetStyleRuntimeSpec>(
+  COVER_PRESET_STYLE_SPECS.map((style) => [style.id, style]),
 );
 
 const PALETTE_MAP = new Map<string, CoverPresetPaletteSpec>(
-  COVER_PRESET_PALETTES.map((palette) => [palette.id, palette]),
+  COVER_PRESET_PALETTE_SPECS.map((palette) => [palette.id, palette]),
 );
 
 const FONT_SET = new Set<string>(['serif', 'sans', 'mono']);
@@ -596,6 +363,25 @@ const V2_ALLOWED_KEYS = new Set<string>([
   'showBadge',
 ]);
 
+const MAX_PRESET_CACHE_ENTRIES = 512;
+const resolvedPresetCache = new Map<string, ResolvedCoverPreset | null>();
+const effectivePaletteCache = new Map<string, CoverPresetPaletteSpec>();
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V): void {
+  if (map.size >= MAX_PRESET_CACHE_ENTRIES && !map.has(key)) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+}
+
+export function __clearCoverPresetCachesForTest(): void {
+  resolvedPresetCache.clear();
+  effectivePaletteCache.clear();
+}
+
 export function isValidHexColor(raw: unknown): raw is string {
   return typeof raw === 'string' && HEX_COLOR_RE.test(raw);
 }
@@ -611,11 +397,7 @@ function parseHexRgb(hex: string): [number, number, number] {
   return [r, g, b];
 }
 
-function mixHex(
-  hexA: string,
-  hexB: string,
-  weightB: number,
-): string {
+function mixHex(hexA: string, hexB: string, weightB: number): string {
   const [r1, g1, b1] = parseHexRgb(hexA);
   const [r2, g2, b2] = parseHexRgb(hexB);
   const w = Math.min(1, Math.max(0, weightB));
@@ -642,8 +424,8 @@ export function isLightHexColor(hex: string): boolean {
 }
 
 /**
- * Computes a cohesive palette from a curated base palette with optional custom hex overrides
- * for background and accent colors, automatically picking high-contrast text and borders.
+ * Computes (and memoizes in a bounded cache) a cohesive palette from a curated base palette
+ * with optional custom hex overrides for background and accent colors.
  */
 export function buildEffectiveCoverPalette(
   paletteId: CoverPresetPalette,
@@ -657,8 +439,16 @@ export function buildEffectiveCoverPalette(
     return base;
   }
 
-  const bg = hasBg ? normalizeHex(customBg) : base.bg;
-  const accent = hasAccent ? normalizeHex(customAccent) : base.accent;
+  const normalizedBg = hasBg ? normalizeHex(customBg) : '';
+  const normalizedAccent = hasAccent ? normalizeHex(customAccent) : '';
+  const cacheKey = `${paletteId}|${normalizedBg}|${normalizedAccent}`;
+  const cached = effectivePaletteCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const bg = hasBg ? normalizedBg : base.bg;
+  const accent = hasAccent ? normalizedAccent : base.accent;
   const isLight = hasBg ? isLightHexColor(bg) : base.isLight;
 
   const surface = hasBg
@@ -672,11 +462,12 @@ export function buildEffectiveCoverPalette(
       ? mixHex('#17171b', bg, 0.35)
       : mixHex('#f6f7fa', bg, 0.35)
     : base.muted;
-  const border = hasBg || hasAccent
-    ? isLight
-      ? hexToRgba('#17171b', 0.17)
-      : hexToRgba(accent, 0.28)
-    : base.border;
+  const border =
+    hasBg || hasAccent
+      ? isLight
+        ? hexToRgba('#17171b', 0.17)
+        : hexToRgba(accent, 0.28)
+      : base.border;
   const spine = hasBg
     ? isLight
       ? 'rgba(0, 0, 0, 0.09)'
@@ -698,7 +489,7 @@ export function buildEffectiveCoverPalette(
       ? 'rgba(23, 23, 27, 0.15)'
       : base.dotGrid;
 
-  return {
+  const derived: CoverPresetPaletteSpec = {
     ...base,
     isLight,
     bg,
@@ -713,6 +504,8 @@ export function buildEffectiveCoverPalette(
     cardInk,
     dotGrid,
   };
+  setBoundedMap(effectivePaletteCache, cacheKey, derived);
+  return derived;
 }
 
 export function formatCoverPreset(
@@ -872,10 +665,20 @@ export function parseCoverPreset(
 export function resolveCoverPreset(
   raw: string | null | undefined,
 ): ResolvedCoverPreset | null {
+  if (!raw || typeof raw !== 'string') {
+    return null;
+  }
+  if (resolvedPresetCache.has(raw)) {
+    return resolvedPresetCache.get(raw) ?? null;
+  }
+
   const parsed = parseCoverPreset(raw);
-  if (!parsed) return null;
+  if (!parsed) {
+    setBoundedMap(resolvedPresetCache, raw, null);
+    return null;
+  }
   const styleSpec = getCoverPresetStyle(parsed.style);
-  return {
+  const resolved: ResolvedCoverPreset = {
     style: parsed.style,
     palette: parsed.palette,
     font: parsed.font ?? styleSpec.defaultFont,
@@ -887,6 +690,8 @@ export function resolveCoverPreset(
     showAuthor: parsed.showAuthor ?? true,
     showBadge: parsed.showBadge ?? true,
   };
+  setBoundedMap(resolvedPresetCache, raw, resolved);
+  return resolved;
 }
 
 export function isValidCoverPreset(raw: string | null | undefined): boolean {
@@ -895,14 +700,12 @@ export function isValidCoverPreset(raw: string | null | undefined): boolean {
 
 export function getCoverPresetStyle(
   id: CoverPresetStyle,
-): CoverPresetStyleSpec {
+): CoverPresetStyleRuntimeSpec {
   const found = STYLE_MAP.get(id);
   if (found) return found;
   return (
-    COVER_PRESET_STYLES[0] ?? {
+    COVER_PRESET_STYLE_SPECS[0] ?? {
       id: 'editorial',
-      label: 'Editorial',
-      description: 'Lomo lateral y tipografía clásica con filete de acento.',
       defaultAlign: 'left',
       defaultFont: 'serif',
       defaultPattern: 'none',
@@ -915,12 +718,11 @@ export function getCoverPresetPalette(
 ): CoverPresetPaletteSpec {
   const found = PALETTE_MAP.get(id);
   if (found) return found;
-  return COVER_PRESET_PALETTES[0] ?? FALLBACK_PALETTE;
+  return COVER_PRESET_PALETTE_SPECS[0] ?? FALLBACK_PALETTE;
 }
 
 const FALLBACK_PALETTE: CoverPresetPaletteSpec = {
   id: 'indigo',
-  label: 'Índigo',
   isLight: false,
   bg: '#182032',
   surface: '#212b42',

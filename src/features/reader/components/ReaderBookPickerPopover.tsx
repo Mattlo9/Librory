@@ -14,15 +14,23 @@ import { isItemReadableLocally } from '@/lib/itemGuards';
 import { normalizeForSearch } from '@/lib/text';
 import { queryKeys } from '@/query/keys';
 import { listItems } from '@/services/bookRepository';
-import type { LibraryItem } from '@/types/domain';
+import type { FileFormat, LibraryItem } from '@/types/domain';
 
 interface ReaderBookPickerPopoverProps {
   trigger: ReactNode;
   openItemIds?: readonly string[];
-  sameDocumentOption?: { itemId: string; title: string } | null;
+  sameDocumentOption?: {
+    itemId: string;
+    title: string;
+    fileFormat?: FileFormat;
+  } | null;
   heading?: string;
   align?: 'start' | 'center' | 'end';
-  onSelect: (item: { id: string; title: string }) => void;
+  onSelect: (item: {
+    id: string;
+    title: string;
+    file_format?: FileFormat;
+  }) => void;
 }
 
 const EMPTY_ITEMS: LibraryItem[] = [];

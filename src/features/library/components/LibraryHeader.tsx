@@ -54,6 +54,7 @@ interface LibraryHeaderProps {
   onImportFiles?: () => void;
   onSaveWebArticle?: () => void;
   onPreloadCommandPalette?: () => void;
+  onPreloadListView?: () => void;
 }
 
 const SORT_OPTIONS: SortOption[] = [
@@ -89,8 +90,6 @@ const CoverSizeControl = memo(function CoverSizeControl() {
   const setCoverSize = usePreferencesStore((s) => s.setCoverSize);
   const listCoverSize = usePreferencesStore((s) => s.listCoverSize);
   const setListCoverSize = usePreferencesStore((s) => s.setListCoverSize);
-  const setLiveCoverSize = useNavigationStore((s) => s.setLiveCoverSize);
-  const setLiveListCoverSize = useNavigationStore((s) => s.setLiveListCoverSize);
 
   const isListMode = viewMode === 'list';
   const committedSize = isListMode ? listCoverSize : coverSize;
@@ -99,15 +98,11 @@ const CoverSizeControl = memo(function CoverSizeControl() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reset transient slider drag state when view mode switches.
   useEffect(() => {
     setDragSize(null);
-    setLiveCoverSize(null);
-    setLiveListCoverSize(null);
     clearLiveCoverVars();
     return () => {
-      setLiveCoverSize(null);
-      setLiveListCoverSize(null);
       clearLiveCoverVars();
     };
-  }, [isListMode, setLiveCoverSize, setLiveListCoverSize]);
+  }, [isListMode]);
 
   const activeSize = dragSize ?? committedSize;
   const sliderValue = useMemo(() => [activeSize], [activeSize]);
@@ -117,14 +112,10 @@ const CoverSizeControl = memo(function CoverSizeControl() {
       const next = values[0];
       if (typeof next !== 'number') return;
       setDragSize(next);
+      // Drive live drag strictly through CSS custom properties — zero grid/list re-renders mid-drag.
       applyLiveCoverVar(isListMode, next);
-      if (isListMode) {
-        setLiveListCoverSize(next);
-      } else {
-        setLiveCoverSize(next);
-      }
     },
-    [isListMode, setLiveCoverSize, setLiveListCoverSize],
+    [isListMode],
   );
 
   const handleValueCommit = useCallback(
@@ -132,11 +123,6 @@ const CoverSizeControl = memo(function CoverSizeControl() {
       const next = values[0];
       setDragSize(null);
       clearLiveCoverVars();
-      if (isListMode) {
-        setLiveListCoverSize(null);
-      } else {
-        setLiveCoverSize(null);
-      }
       if (typeof next !== 'number') return;
       if (isListMode) {
         setListCoverSize(next);
@@ -144,13 +130,7 @@ const CoverSizeControl = memo(function CoverSizeControl() {
         setCoverSize(next);
       }
     },
-    [
-      isListMode,
-      setCoverSize,
-      setListCoverSize,
-      setLiveCoverSize,
-      setLiveListCoverSize,
-    ],
+    [isListMode, setCoverSize, setListCoverSize],
   );
 
   const label = isListMode
@@ -226,6 +206,7 @@ export const LibraryHeader = memo(function LibraryHeader({
   onImportFiles,
   onSaveWebArticle,
   onPreloadCommandPalette,
+  onPreloadListView,
 }: LibraryHeaderProps) {
   const historyIndex = useNavigationStore((s) => s.historyIndex);
   const historyLength = useNavigationStore((s) => s.history.length);
@@ -328,6 +309,8 @@ export const LibraryHeader = memo(function LibraryHeader({
               <ToggleGroupItem
                 value="list"
                 aria-label="Vista lista"
+                onMouseEnter={onPreloadListView}
+                onFocus={onPreloadListView}
                 className="px-2.5"
               >
                 <List className="size-3.5" />

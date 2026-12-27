@@ -72,6 +72,8 @@ interface HighlightsViewProps {
   scrollContainerRef?: RefObject<HTMLDivElement | null>;
 }
 
+const EMPTY_HIGHLIGHTS: HighlightWithItem[] = [];
+
 const RESOURCE_TITLE_COLLATOR = new Intl.Collator('es', {
   sensitivity: 'base',
 });
@@ -120,7 +122,7 @@ const HighlightItemCard = memo(function HighlightItemCard({
   return (
     <article
       className={cn(
-        'rounded-xl border border-border border-l-2 bg-card p-5 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_190px] hover:border-border/80',
+        'rounded-xl border border-border border-l-2 bg-card p-5 transition-colors hover:border-border/80',
         HIGHLIGHT_BORDER_CLASS[entry.color],
       )}
     >
@@ -271,7 +273,7 @@ export function HighlightsView({
   const [flashcardSource, setFlashcardSource] =
     useState<FlashcardHighlightSource | null>(null);
 
-  const allHighlightsQuery = useHighlightsList(true);
+  const allHighlightsQuery = useHighlightsList(!isFtsActive);
   const ftsHighlightsQuery = useSearchHighlightsFts(trimmedQuery, isFtsActive, {
     color: colorFilter,
     itemId: itemFilter,
@@ -298,7 +300,13 @@ export function HighlightsView({
     };
   }, []);
 
-  const allHighlights = allHighlightsQuery.data ?? [];
+  const lastLoadedHighlightsRef = useRef<HighlightWithItem[]>(EMPTY_HIGHLIGHTS);
+  if (allHighlightsQuery.data) {
+    lastLoadedHighlightsRef.current = allHighlightsQuery.data;
+  }
+  const allHighlights = isFtsActive
+    ? lastLoadedHighlightsRef.current
+    : (allHighlightsQuery.data ?? EMPTY_HIGHLIGHTS);
 
   const resourceOptions = useMemo(() => {
     const byId = new Map<string, { id: string; title: string }>();
@@ -313,7 +321,7 @@ export function HighlightsView({
   }, [allHighlights]);
 
   const activeSourceList = isFtsActive
-    ? (ftsHighlightsQuery.data ?? [])
+    ? (ftsHighlightsQuery.data ?? EMPTY_HIGHLIGHTS)
     : allHighlights;
 
   const filteredHighlights = useMemo(() => {
@@ -392,11 +400,11 @@ export function HighlightsView({
     });
   }, []);
 
-  if (allHighlightsQuery.isLoading) {
+  if (!isFtsActive && allHighlightsQuery.isLoading) {
     return HIGHLIGHTS_LOADING_SKELETON;
   }
 
-  if (allHighlights.length === 0) {
+  if (!isFtsActive && allHighlights.length === 0) {
     return (
       <div className="px-6 py-16">
         <EmptyState
@@ -694,10 +702,7 @@ function VirtualizedHighlightsList({
         '.overflow-y-auto',
       ) as HTMLElement | null) ??
       null,
-    getItemKey: (index) =>
-      editingId === entries[index]?.id
-        ? `edit:${entries[index]!.id}`
-        : entries[index]!.id,
+    getItemKey: (index) => entries[index]?.id ?? index,
     estimateSize: () => 185,
     overscan: 5,
   });

@@ -2,7 +2,7 @@ use crate::db::dto::{
     SeedSampleContentSectionPayload, SeedSampleFlashcardPayload, SeedSampleHighlightPayload,
     SeedSampleItemPayload, SeedSampleLibraryPayload, SeedSampleShelfPayload, SeedSampleTagPayload,
 };
-use crate::db::repos::book_content::compress_section_text;
+use crate::db::repos::book_content::{compress_section_text_with, new_section_compressor};
 use crate::db::repos::{
     clean_book_content_text, validate_file_format, validate_flashcard_type,
     validate_highlight_color, validate_item_status, validate_item_type, validate_shelf_category,
@@ -758,6 +758,7 @@ pub fn seed_sample_library(
             )
             .map_err(|err| AppError::from_sqlite("Error preparando estado demo", err))?;
 
+        let mut compressor = new_section_compressor()?;
         let mut stats_by_item: HashMap<String, (i64, i64)> = HashMap::new();
         for sec in &payload.content_sections {
             if let Some(item_id) = item_id_by_slug.get(&sec.item_slug) {
@@ -768,7 +769,7 @@ pub fn seed_sample_library(
                 if body_trimmed.is_empty() {
                     continue;
                 }
-                let compressed = compress_section_text(body_trimmed)?;
+                let compressed = compress_section_text_with(&mut compressor, body_trimmed)?;
                 let words = body_trimmed.split_whitespace().count() as i64;
                 stmt_insert_sec
                     .execute(params![item_id, sec.page_number, clean_title, compressed])

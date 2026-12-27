@@ -11,7 +11,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -24,11 +26,16 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { MarkdownPreview } from '@/components/ui/markdown-preview';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { HighlightEditorForm } from '@/features/highlights/components/HighlightEditorForm';
-import {
-  FlashcardEditorDialog,
-  type FlashcardHighlightSource,
-} from '@/features/flashcards/components/FlashcardEditorDialog';
+import type { FlashcardHighlightSource } from '@/features/flashcards/components/FlashcardEditorDialog';
 import { useFlashcardHighlightIds } from '@/features/flashcards/hooks/useFlashcards';
+
+const LazyFlashcardEditorDialog = lazy(() =>
+  import('@/features/flashcards/components/FlashcardEditorDialog').then(
+    (m) => ({
+      default: m.FlashcardEditorDialog,
+    }),
+  ),
+);
 import {
   useCreateHighlight,
   useDeleteHighlight,
@@ -75,6 +82,7 @@ interface ReaderHighlightsPanelProps {
   onJumpToHighlight?: (entry: Highlight) => void;
   onClose: () => void;
   embedded?: boolean;
+  isActive?: boolean;
 }
 
 interface ReaderHighlightCardProps {
@@ -227,11 +235,12 @@ export function ReaderHighlightsPanel({
   onJumpToHighlight,
   onClose,
   embedded = false,
+  isActive = true,
 }: ReaderHighlightsPanelProps) {
   const createHighlight = useCreateHighlight();
   const updateHighlight = useUpdateHighlight();
   const deleteHighlight = useDeleteHighlight();
-  const { idSet: flashcardHighlightIds } = useFlashcardHighlightIds(true);
+  const { idSet: flashcardHighlightIds } = useFlashcardHighlightIds(isActive);
   const {
     compileToNote,
     isPending: isCompilingNote,
@@ -621,13 +630,17 @@ export function ReaderHighlightsPanel({
         }}
       />
 
-      <FlashcardEditorDialog
-        open={Boolean(flashcardSource)}
-        onOpenChange={(open) => {
-          if (!open) setFlashcardSource(null);
-        }}
-        sourceHighlight={flashcardSource}
-      />
+      {flashcardSource ? (
+        <Suspense fallback={null}>
+          <LazyFlashcardEditorDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setFlashcardSource(null);
+            }}
+            sourceHighlight={flashcardSource}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 

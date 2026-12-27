@@ -1,4 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashMap;
 
 pub fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
@@ -922,6 +923,48 @@ pub struct GcReport {
     pub failed_files: u64,
 }
 
+// ============================================================================
+// Consolidated Snapshot IPC Payloads
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LibraryBootstrapPayload {
+    pub shelves: Vec<ShelfWithCount>,
+    pub tags: Vec<TagWithCount>,
+    pub nav_counts: NavigationCounts,
+    pub has_sample: bool,
+    pub items: Vec<LibraryItemWithRelations>,
+    pub counts_by_type: HashMap<String, i64>,
+    pub counts_by_status: HashMap<String, i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LibraryViewSnapshotPayload {
+    pub items: Vec<LibraryItemWithRelations>,
+    pub counts_by_type: HashMap<String, i64>,
+    pub counts_by_status: HashMap<String, i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CommandPaletteSearchPayload {
+    pub items: Vec<FtsSearchResult>,
+    pub highlights: Vec<HighlightWithItem>,
+    pub bookmarks: Vec<BookmarkWithItem>,
+    pub book_content: BookContentSearchResponse,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct StatsDashboardPayload {
+    pub reading: ReadingStatsSnapshot,
+    pub activity: ActivityStatsSqlPayload,
+    pub study_overview: StudyOverviewStats,
+    pub study_evolution: StudyEvolutionSqlPayload,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -952,6 +995,10 @@ mod tests {
             BookContentSearchResponse::decl(&cfg),
             SeedSampleLibraryPayload::decl(&cfg),
             GcReport::decl(&cfg),
+            LibraryBootstrapPayload::decl(&cfg),
+            LibraryViewSnapshotPayload::decl(&cfg),
+            CommandPaletteSearchPayload::decl(&cfg),
+            StatsDashboardPayload::decl(&cfg),
         ];
         for decl in &decls {
             assert!(!decl.is_empty());

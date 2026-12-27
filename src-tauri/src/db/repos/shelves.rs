@@ -89,6 +89,34 @@ pub fn aggregate_shelf_counts(
         .collect()
 }
 
+pub fn expand_shelf_descendants(shelves: &[Shelf], root_id: &str) -> Vec<String> {
+    let mut children_by_parent: HashMap<&str, Vec<&str>> = HashMap::new();
+    for shelf in shelves {
+        if let Some(ref pid) = shelf.parent_id {
+            children_by_parent
+                .entry(pid.as_str())
+                .or_default()
+                .push(shelf.id.as_str());
+        }
+    }
+
+    let mut result = Vec::new();
+    let mut visited = HashSet::new();
+    let mut stack = vec![root_id];
+    visited.insert(root_id);
+    while let Some(current) = stack.pop() {
+        result.push(current.to_string());
+        if let Some(children) = children_by_parent.get(current) {
+            for &child in children {
+                if visited.insert(child) {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    result
+}
+
 pub type ItemShelfLink = (String, String);
 
 pub fn list_shelves_raw(

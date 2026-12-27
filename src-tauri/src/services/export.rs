@@ -234,6 +234,21 @@ pub fn rewrite_wikilinks_for_export(
     out
 }
 
+fn pre_populate_used_keys_for_dir(
+    target_dir: &Path,
+    scanned_dirs: &mut HashSet<PathBuf>,
+    used_keys: &mut HashSet<String>,
+) {
+    if !scanned_dirs.insert(target_dir.to_path_buf()) {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(target_dir) {
+        for entry in entries.flatten() {
+            used_keys.insert(normalized_key(&entry.path()));
+        }
+    }
+}
+
 fn allocate_unique_vault_path(
     target_dir: &Path,
     filename: &str,
@@ -250,15 +265,9 @@ fn allocate_unique_vault_path(
         };
         let candidate = target_dir.join(format!("{stem}.md"));
         let key = normalized_key(&candidate);
-        if used_keys.contains(&key) {
+        if !used_keys.insert(key) {
             continue;
         }
-        ensure_not_symlink(&candidate)?;
-        if candidate.exists() {
-            used_keys.insert(key);
-            continue;
-        }
-        used_keys.insert(key);
         return Ok((candidate, stem));
     }
 
@@ -490,6 +499,7 @@ pub fn export_obsidian_vault_from_db(
     validated_dirs.insert(Vec::new(), canonical_root.clone());
 
     let mut used_keys = HashSet::new();
+    let mut scanned_dirs: HashSet<PathBuf> = HashSet::new();
     let mut planned_paths: Vec<(PathBuf, usize)> = Vec::with_capacity(notes.len());
     let mut stem_by_lower_title: HashMap<String, String> = HashMap::with_capacity(notes.len());
 
@@ -498,6 +508,7 @@ pub fn export_obsidian_vault_from_db(
         let segments = sanitize_folder_segments(&note.folder);
         let target_dir = resolve_validated_dir(&canonical_root, &segments, &mut validated_dirs)
             .map_err(AppError::io)?;
+        pre_populate_used_keys_for_dir(&target_dir, &mut scanned_dirs, &mut used_keys);
         let (candidate_path, resolved_stem) =
             allocate_unique_vault_path(&target_dir, &note.title, &mut used_keys)
                 .map_err(AppError::io)?;

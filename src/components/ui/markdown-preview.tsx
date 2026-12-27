@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react';
+import { memo, type ReactNode, useMemo } from 'react';
 import { isSafeHttpUrl } from '@/lib/validation';
 import { cn } from '@/lib/utils';
 import { openExternalUrl } from '@/services/fileService';
@@ -12,9 +12,9 @@ interface MarkdownPreviewProps {
   onToggleChecklist?: (lineIndex: number, checked: boolean) => void;
 }
 
-// Excludes `[` inside bracketed spans so unclosed `[[[` runs fail in O(1) without ReDoS backtracking.
-const INLINE_TOKEN_REGEX =
-  /(\[\[[^[\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^[\]\n]+\]\((?:[^\s()]+|\([^\s()]*\))+\)|#[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9/_-]{0,40})/g;
+// Excludes `[` inside bracketed spans and keeps link-destination alternation disjoint so unclosed `[[[` or `(((` run in O(N).
+export const INLINE_TOKEN_REGEX =
+  /(\[\[[^[\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^[\]\n]+\]\((?:\([^\s()]*\)|[^\s()])+\)|#[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9/_-]{0,40})/g;
 
 interface InlineOptions {
   variant: 'compact' | 'document';
@@ -343,29 +343,22 @@ function renderListNode(
   );
 }
 
-/**
- * Pure React Markdown renderer with zero HTML injection for highlight notes and Obsidian-style documents.
- */
-export const MarkdownPreview = memo(function MarkdownPreview({
-  content,
-  className,
-  variant = 'compact',
-  onWikilinkClick,
-  existingNoteTitles,
-  onToggleChecklist,
-}: MarkdownPreviewProps) {
+type MarkdownBlockData =
+  | { kind: 'code'; lang: string; text: string; startLine: number }
+  | { kind: 'hr'; lang: ''; text: ''; startLine: number }
+  | { kind: 'h1' | 'h2' | 'h3' | 'h4'; lang: ''; text: string; startLine: number }
+  | { kind: 'blockquote'; lang: ''; text: string; startLine: number }
+  | { kind: 'checklist'; lang: ''; text: string; startLine: number }
+  | { kind: 'list'; lang: ''; text: string; startLine: number }
+  | { kind: 'p'; lang: ''; text: string; startLine: number };
+
+function parseMarkdownBlocks(content: string): MarkdownBlockData[] {
   if (!content.trim()) {
-    return null;
+    return [];
   }
 
-  const inlineOpts: InlineOptions = {
-    variant,
-    onWikilinkClick,
-    existingNoteTitles,
-  };
-
   const lines = content.split(LINE_BREAK_REGEX);
-  const blocks: ReactNode[] = [];
+  const blocks: MarkdownBlockData[] = [];
   let i = 0;
 
   while (i < lines.length) {
@@ -389,92 +382,61 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       if (i < lines.length && (lines[i] ?? '').trim().startsWith('```')) {
         i += 1;
       }
-      blocks.push(
-        <div
-          key={`code-${start}`}
-          className="overflow-hidden rounded-lg border border-border bg-secondary/45"
-        >
-          {lang ? (
-            <div className="border-b border-border/60 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              {lang}
-            </div>
-          ) : null}
-          <pre className="scrollbar-subtle overflow-x-auto p-3 font-mono text-xs leading-relaxed text-foreground">
-            <code>{codeLines.join('\n')}</code>
-          </pre>
-        </div>,
-      );
+      blocks.push({
+        kind: 'code',
+        lang,
+        text: codeLines.join('\n'),
+        startLine: start,
+      });
       continue;
     }
 
     if (HR_REGEX.test(trimmedLine)) {
-      blocks.push(<hr key={`hr-${i}`} className="my-3 border-border" />);
+      blocks.push({ kind: 'hr', lang: '', text: '', startLine: i });
       i += 1;
       continue;
     }
 
     if (trimmedLine.startsWith('#### ')) {
-      blocks.push(
-        <h6
-          key={`h4-${i}`}
-          className={cn(
-            'font-semibold tracking-tight text-foreground',
-            variant === 'document' ? 'pt-2 text-sm' : 'text-xs',
-          )}
-        >
-          {renderInline(trimmedLine.slice(5), inlineOpts)}
-        </h6>,
-      );
+      blocks.push({
+        kind: 'h4',
+        lang: '',
+        text: trimmedLine.slice(5),
+        startLine: i,
+      });
       i += 1;
       continue;
     }
 
     if (trimmedLine.startsWith('### ')) {
-      blocks.push(
-        <h5
-          key={`h3-${i}`}
-          className={cn(
-            'font-semibold tracking-tight text-foreground',
-            variant === 'document' ? 'pt-2.5 text-[15px]' : 'text-xs',
-          )}
-        >
-          {renderInline(trimmedLine.slice(4), inlineOpts)}
-        </h5>,
-      );
+      blocks.push({
+        kind: 'h3',
+        lang: '',
+        text: trimmedLine.slice(4),
+        startLine: i,
+      });
       i += 1;
       continue;
     }
 
     if (trimmedLine.startsWith('## ')) {
-      blocks.push(
-        <h4
-          key={`h2-${i}`}
-          className={cn(
-            'font-semibold tracking-tight text-foreground',
-            variant === 'document' ? 'pt-3 text-base' : 'text-[13px]',
-          )}
-        >
-          {renderInline(trimmedLine.slice(3), inlineOpts)}
-        </h4>,
-      );
+      blocks.push({
+        kind: 'h2',
+        lang: '',
+        text: trimmedLine.slice(3),
+        startLine: i,
+      });
       i += 1;
       continue;
     }
 
     if (trimmedLine.startsWith('# ')) {
-      blocks.push(
-        <h3
-          key={`h1-${i}`}
-          className={cn(
-            'font-semibold tracking-tight text-foreground',
-            variant === 'document'
-              ? 'border-b border-border/50 pb-1.5 pt-2 text-lg'
-              : 'text-sm',
-          )}
-        >
-          {renderInline(trimmedLine.slice(2), inlineOpts)}
-        </h3>,
-      );
+      blocks.push({
+        kind: 'h1',
+        lang: '',
+        text: trimmedLine.slice(2),
+        startLine: i,
+      });
       i += 1;
       continue;
     }
@@ -483,74 +445,35 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       const quoteLines: string[] = [];
       const start = i;
       while (i < lines.length && (lines[i] ?? '').trim().startsWith('>')) {
-        quoteLines.push((lines[i] ?? '').trim().replace(BLOCKQUOTE_PREFIX_REGEX, ''));
+        quoteLines.push(
+          (lines[i] ?? '').trim().replace(BLOCKQUOTE_PREFIX_REGEX, ''),
+        );
         i += 1;
       }
-      blocks.push(
-        <blockquote
-          key={`quote-${start}`}
-          className={cn(
-            'border-l-2 border-accent-brand/60 pl-3 font-serif italic text-foreground/85',
-            variant === 'document' ? 'text-[15px] leading-relaxed' : 'text-[13px]',
-          )}
-        >
-          {quoteLines.map((qLine, idx) =>
-            qLine ? (
-              <p key={idx}>{renderInline(qLine, inlineOpts)}</p>
-            ) : (
-              <div key={idx} className="h-1.5" />
-            ),
-          )}
-        </blockquote>,
-      );
+      blocks.push({
+        kind: 'blockquote',
+        lang: '',
+        text: quoteLines.join('\n'),
+        startLine: start,
+      });
       continue;
     }
 
     if (CHECKLIST_REGEX.test(trimmedLine)) {
-      const items: Array<{ lineIndex: number; checked: boolean; text: string }> =
-        [];
+      const rawItems: string[] = [];
       const start = i;
       while (i < lines.length) {
-        const match = CHECKLIST_REGEX.exec((lines[i] ?? '').trim());
-        if (!match) break;
-        items.push({
-          lineIndex: i,
-          checked: (match[1] ?? '').toLowerCase() === 'x',
-          text: match[2] ?? '',
-        });
+        const candidate = (lines[i] ?? '').trim();
+        if (!CHECKLIST_REGEX.test(candidate)) break;
+        rawItems.push(candidate);
         i += 1;
       }
-      blocks.push(
-        <ul key={`chk-${start}`} className="list-none space-y-1.5 pl-0">
-          {items.map((item) => (
-            <li key={item.lineIndex} className="flex items-start gap-2">
-              <input
-                type="checkbox"
-                checked={item.checked}
-                disabled={!onToggleChecklist}
-                aria-label={
-                  item.text
-                    ? `${item.checked ? 'Marcar como pendiente' : 'Marcar como completada'}: ${item.text}`
-                    : item.checked
-                      ? 'Tarea completada'
-                      : 'Tarea pendiente'
-                }
-                onChange={(e) =>
-                  onToggleChecklist?.(item.lineIndex, e.target.checked)
-                }
-                className="mt-1 size-3.5 shrink-0 cursor-pointer accent-accent-brand disabled:cursor-default"
-              />
-              <span
-                className={cn(
-                  item.checked && 'text-muted-foreground line-through',
-                )}
-              >
-                {renderInline(item.text, inlineOpts)}
-              </span>
-            </li>
-          ))}
-        </ul>,
-      );
+      blocks.push({
+        kind: 'checklist',
+        lang: '',
+        text: rawItems.join('\n'),
+        startLine: start,
+      });
       continue;
     }
 
@@ -559,26 +482,24 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       ORDERED_LIST_PREFIX_REGEX.test(trimmedLine)
     ) {
       const start = i;
-      const entries: ParsedListLine[] = [];
+      const rawListLines: string[] = [];
       let scan = i;
       while (scan < lines.length) {
-        const parsed = parseListLine(lines[scan] ?? '');
-        if (!parsed) {
+        const rawLine = lines[scan] ?? '';
+        if (!parseListLine(rawLine)) {
           break;
         }
-        entries.push(parsed);
+        rawListLines.push(rawLine);
         scan += 1;
       }
-      const first = entries[0];
-      if (first) {
-        const { list, nextIdx } = buildListTree(
-          entries,
-          0,
-          first.ordered,
-          first.indent,
-        );
-        blocks.push(renderListNode(list, `list-${start}`, inlineOpts));
-        i = start + nextIdx;
+      if (rawListLines.length > 0) {
+        blocks.push({
+          kind: 'list',
+          lang: '',
+          text: rawListLines.join('\n'),
+          startLine: start,
+        });
+        i = scan;
         continue;
       }
     }
@@ -594,11 +515,206 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       i += 1;
     }
 
-    blocks.push(
-      <p key={`p-${start}`} className="leading-relaxed">
-        {renderInline(paragraphLines.join(' '), inlineOpts)}
-      </p>,
-    );
+    blocks.push({
+      kind: 'p',
+      lang: '',
+      text: paragraphLines.join(' '),
+      startLine: start,
+    });
+  }
+
+  return blocks;
+}
+
+interface MarkdownBlockProps {
+  kind: MarkdownBlockData['kind'];
+  lang: string;
+  text: string;
+  startLine: number;
+  variant: 'compact' | 'document';
+  onWikilinkClick?: (target: string) => void;
+  existingNoteTitles?: ReadonlySet<string>;
+  onToggleChecklist?: (lineIndex: number, checked: boolean) => void;
+}
+
+const MarkdownBlock = memo(function MarkdownBlock({
+  kind,
+  lang,
+  text,
+  startLine,
+  variant,
+  onWikilinkClick,
+  existingNoteTitles,
+  onToggleChecklist,
+}: MarkdownBlockProps) {
+  const inlineOpts: InlineOptions = {
+    variant,
+    onWikilinkClick,
+    existingNoteTitles,
+  };
+
+  switch (kind) {
+    case 'code':
+      return (
+        <div className="overflow-hidden rounded-lg border border-border bg-secondary/45">
+          {lang ? (
+            <div className="border-b border-border/60 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              {lang}
+            </div>
+          ) : null}
+          <pre className="scrollbar-subtle overflow-x-auto p-3 font-mono text-xs leading-relaxed text-foreground">
+            <code>{text}</code>
+          </pre>
+        </div>
+      );
+
+    case 'hr':
+      return <hr className="my-3 border-border" />;
+
+    case 'h4':
+      return (
+        <h6
+          className={cn(
+            'font-semibold tracking-tight text-foreground',
+            variant === 'document' ? 'pt-2 text-sm' : 'text-xs',
+          )}
+        >
+          {renderInline(text, inlineOpts)}
+        </h6>
+      );
+
+    case 'h3':
+      return (
+        <h5
+          className={cn(
+            'font-semibold tracking-tight text-foreground',
+            variant === 'document' ? 'pt-2.5 text-[15px]' : 'text-xs',
+          )}
+        >
+          {renderInline(text, inlineOpts)}
+        </h5>
+      );
+
+    case 'h2':
+      return (
+        <h4
+          className={cn(
+            'font-semibold tracking-tight text-foreground',
+            variant === 'document' ? 'pt-3 text-base' : 'text-[13px]',
+          )}
+        >
+          {renderInline(text, inlineOpts)}
+        </h4>
+      );
+
+    case 'h1':
+      return (
+        <h3
+          className={cn(
+            'font-semibold tracking-tight text-foreground',
+            variant === 'document'
+              ? 'border-b border-border/50 pb-1.5 pt-2 text-lg'
+              : 'text-sm',
+          )}
+        >
+          {renderInline(text, inlineOpts)}
+        </h3>
+      );
+
+    case 'blockquote': {
+      const quoteLines = text.split('\n');
+      return (
+        <blockquote
+          className={cn(
+            'border-l-2 border-accent-brand/60 pl-3 font-serif italic text-foreground/85',
+            variant === 'document' ? 'text-[15px] leading-relaxed' : 'text-[13px]',
+          )}
+        >
+          {quoteLines.map((qLine, idx) =>
+            qLine ? (
+              <p key={idx}>{renderInline(qLine, inlineOpts)}</p>
+            ) : (
+              <div key={idx} className="h-1.5" />
+            ),
+          )}
+        </blockquote>
+      );
+    }
+
+    case 'checklist': {
+      const rawItems = text.split('\n');
+      return (
+        <ul className="list-none space-y-1.5 pl-0">
+          {rawItems.map((rawItem, offset) => {
+            const match = CHECKLIST_REGEX.exec(rawItem);
+            if (!match) return null;
+            const lineIndex = startLine + offset;
+            const checked = (match[1] ?? '').toLowerCase() === 'x';
+            const itemText = match[2] ?? '';
+            return (
+              <li key={lineIndex} className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={!onToggleChecklist}
+                  aria-label={
+                    itemText
+                      ? `${checked ? 'Marcar como pendiente' : 'Marcar como completada'}: ${itemText}`
+                      : checked
+                        ? 'Tarea completada'
+                        : 'Tarea pendiente'
+                  }
+                  onChange={(e) =>
+                    onToggleChecklist?.(lineIndex, e.target.checked)
+                  }
+                  className="mt-1 size-3.5 shrink-0 cursor-pointer accent-accent-brand disabled:cursor-default"
+                />
+                <span
+                  className={cn(checked && 'text-muted-foreground line-through')}
+                >
+                  {renderInline(itemText, inlineOpts)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      );
+    }
+
+    case 'list': {
+      const entries: ParsedListLine[] = [];
+      for (const rawLine of text.split('\n')) {
+        const parsed = parseListLine(rawLine);
+        if (parsed) entries.push(parsed);
+      }
+      const first = entries[0];
+      if (!first) return null;
+      const { list } = buildListTree(entries, 0, first.ordered, first.indent);
+      return renderListNode(list, `list-${startLine}`, inlineOpts);
+    }
+
+    case 'p':
+      return (
+        <p className="leading-relaxed">{renderInline(text, inlineOpts)}</p>
+      );
+  }
+});
+
+/**
+ * Pure React Markdown renderer with zero HTML injection for highlight notes and Obsidian-style documents.
+ */
+export const MarkdownPreview = memo(function MarkdownPreview({
+  content,
+  className,
+  variant = 'compact',
+  onWikilinkClick,
+  existingNoteTitles,
+  onToggleChecklist,
+}: MarkdownPreviewProps) {
+  const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
+
+  if (blocks.length === 0) {
+    return null;
   }
 
   return (
@@ -610,7 +726,19 @@ export const MarkdownPreview = memo(function MarkdownPreview({
         className,
       )}
     >
-      {blocks}
+      {blocks.map((block, idx) => (
+        <MarkdownBlock
+          key={`${block.kind}-${idx}`}
+          kind={block.kind}
+          lang={block.lang}
+          text={block.text}
+          startLine={block.kind === 'checklist' ? block.startLine : 0}
+          variant={variant}
+          onWikilinkClick={onWikilinkClick}
+          existingNoteTitles={existingNoteTitles}
+          onToggleChecklist={onToggleChecklist}
+        />
+      ))}
     </div>
   );
 });
