@@ -1,7 +1,8 @@
 use crate::db::dto::{GcReport, ItemFilePathsRow};
 use crate::db::{repos, DbPool};
 use crate::error::AppError;
-use crate::services::storage;
+use crate::services::{book_protocol, epub, storage};
+use crate::validation::validate_book_relative_path;
 use std::path::Path;
 
 /// Atomically deletes items from SQLite inside a transaction, then cleans up
@@ -14,8 +15,14 @@ pub fn delete_items_with_files(
     ids: Vec<String>,
 ) -> Result<Vec<ItemFilePathsRow>, AppError> {
     let deleted = db.with_write_tx(|tx| repos::items::bulk_delete_items(tx, ids))?;
+    let books_dir = app_data.join("books");
     for row in &deleted {
         if row.file_path.starts_with("books/") {
+            if let Ok((stem, ext)) = validate_book_relative_path(&row.file_path) {
+                let book_path = books_dir.join(format!("{stem}.{ext}"));
+                epub::evict_cached_book(&book_path);
+                book_protocol::evict_cached_book(&book_path);
+            }
             let _ = storage::remove_stored_file_checked(app_data, &row.file_path);
         }
         if let Some(ref cover_path) = row.cover_path {

@@ -146,6 +146,26 @@ pub fn ensure_local_storage(app: &tauri::AppHandle) -> Result<(), Box<dyn std::e
     Ok(())
 }
 
+/// Normalizes a filesystem path into a consistent cache key for handle/session LRU lookup and eviction.
+pub(crate) fn normalize_path_cache_key(path: &Path) -> String {
+    let stripped = strip_windows_verbatim_prefix(path);
+    #[cfg(windows)]
+    {
+        stripped.replace('/', "\\").to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        stripped
+    }
+}
+
+pub(crate) fn file_mtime_nanos(meta: &fs::Metadata) -> Option<u128> {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+}
+
 fn sum_dir_regular_files(dir: &Path) -> (u64, u64) {
     if !dir.is_dir() {
         return (0, 0);
@@ -156,14 +176,17 @@ fn sum_dir_regular_files(dir: &Path) -> (u64, u64) {
     let mut count = 0u64;
     let mut bytes = 0u64;
     for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        let Ok(file_type) = entry.file_type() else {
             continue;
         };
-        if meta.is_file() && !meta.file_type().is_symlink() {
-            count = count.saturating_add(1);
-            bytes = bytes.saturating_add(meta.len());
+        if file_type.is_symlink() || !file_type.is_file() {
+            continue;
         }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        count = count.saturating_add(1);
+        bytes = bytes.saturating_add(meta.len());
     }
     (count, bytes)
 }
@@ -495,19 +518,22 @@ pub fn gc_orphan_files_in_dir(
         if !dir.is_dir() {
             continue;
         }
+        let Ok(canonical_dir) = fs::canonicalize(&dir) else {
+            continue;
+        };
         let entries = match fs::read_dir(&dir) {
             Ok(iter) => iter,
             Err(_) => continue,
         };
         for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
+            let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            if meta.file_type().is_symlink() || !meta.is_file() {
+            if file_type.is_symlink() || !file_type.is_file() {
                 continue;
             }
-            let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+            let file_name_os = entry.file_name();
+            let Some(file_name) = file_name_os.to_str() else {
                 continue;
             };
             report.scanned_files = report.scanned_files.saturating_add(1);
@@ -518,19 +544,29 @@ pub fn gc_orphan_files_in_dir(
             }
 
             // Respect grace period so in-flight imports or cover writes are never collected.
+            let mut cached_len: Option<u64> = None;
             if min_age_secs > 0 {
-                if let Ok(modified) = meta.modified() {
-                    if now.duration_since(modified).unwrap_or_default() < min_age {
-                        continue;
+                if let Ok(meta) = entry.metadata() {
+                    cached_len = Some(meta.len());
+                    if let Ok(modified) = meta.modified() {
+                        if now.duration_since(modified).unwrap_or_default() < min_age {
+                            continue;
+                        }
                     }
                 }
             }
 
-            if ensure_within_dir(&dir, &path).is_err() {
+            let path = entry.path();
+            let Ok(canonical_path) = fs::canonicalize(&path) else {
+                continue;
+            };
+            if !canonical_path.starts_with(&canonical_dir) {
                 continue;
             }
-            let file_len = meta.len();
-            match retry_fs_op(|| fs::remove_file(&path)) {
+            let file_len = cached_len
+                .or_else(|| entry.metadata().ok().map(|m| m.len()))
+                .unwrap_or(0);
+            match retry_fs_op(|| fs::remove_file(&canonical_path)) {
                 Ok(()) => {
                     report.removed_files = report.removed_files.saturating_add(1);
                     report.freed_bytes = report.freed_bytes.saturating_add(file_len);

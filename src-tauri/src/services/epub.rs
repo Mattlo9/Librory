@@ -4,6 +4,9 @@ use crate::db::repos::{
     MAX_BOOK_CONTENT_TOTAL_BYTES,
 };
 use crate::error::AppError;
+use crate::services::storage::{
+    file_mtime_nanos, normalize_path_cache_key, validate_stored_book_for_open,
+};
 use crate::validation::{
     ensure_not_symlink, ensure_within_dir, validate_book_relative_path, validate_epub_magic,
 };
@@ -13,9 +16,10 @@ use quick_xml::reader::Reader;
 use quick_xml::XmlVersion;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Seek};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use zip::ZipArchive;
 
 pub const MAX_EPUB_ZIP_ENTRIES: usize = 4_000;
@@ -27,6 +31,9 @@ pub const MAX_EPUB_TOC_DEPTH: usize = 16;
 pub const MAX_EPUB_TOC_ENTRIES: usize = 5_000;
 const MAX_EPUB_DECOMPRESSION_RATIO: u64 = 120;
 const RATIO_EXEMPT_BYTES: u64 = 64 * 1024;
+const EPUB_SESSION_CACHE_CAPACITY: usize = 6;
+const MAX_EPUB_ASSET_CACHE_BYTES: usize = 24 * 1024 * 1024; // 24 MiB
+const COVER_MIME_PROBE_BYTES: usize = 16;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +112,14 @@ struct ParsedSpineChapter {
     media_type: String,
     is_html: bool,
     title: String,
+    has_toc_title: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ParsePackageOptions {
+    probe_cover_mime: bool,
+    load_toc: bool,
+    scan_chapter_headings: bool,
 }
 
 struct ParsedEpubPackage {
@@ -115,6 +130,259 @@ struct ParsedEpubPackage {
     toc: Vec<EpubTocEntry>,
     cover_zip_path: Option<String>,
     cover_mime_type: Option<String>,
+}
+
+struct CachedEpubSession {
+    canonical_key: String,
+    file_len: u64,
+    mtime_nanos: Option<u128>,
+    lookup: HashMap<String, String>,
+    archive: Mutex<ZipArchive<File>>,
+    package: Mutex<Option<Arc<ParsedEpubPackage>>>,
+}
+
+impl CachedEpubSession {
+    fn get_or_parse_package(&self) -> Result<Arc<ParsedEpubPackage>, AppError> {
+        {
+            let guard = self.package.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(ref pkg) = *guard {
+                return Ok(Arc::clone(pkg));
+            }
+        }
+        let parsed = {
+            let mut archive = self.archive.lock().unwrap_or_else(|p| p.into_inner());
+            Arc::new(parse_epub_package(
+                &mut archive,
+                &self.lookup,
+                ParsePackageOptions {
+                    probe_cover_mime: false,
+                    load_toc: true,
+                    scan_chapter_headings: true,
+                },
+            )?)
+        };
+        let mut guard = self.package.lock().unwrap_or_else(|p| p.into_inner());
+        let entry = guard.get_or_insert(parsed);
+        Ok(Arc::clone(entry))
+    }
+}
+
+struct AssetCacheEntry {
+    file_len: u64,
+    mtime_nanos: Option<u128>,
+    mime: &'static str,
+    bytes: Arc<[u8]>,
+    last_used: u64,
+}
+
+struct AssetByteCache {
+    max_bytes: usize,
+    total_bytes: usize,
+    tick: u64,
+    entries: HashMap<(String, String), AssetCacheEntry>,
+}
+
+impl AssetByteCache {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            total_bytes: 0,
+            tick: 0,
+            entries: HashMap::new(),
+        }
+    }
+
+    fn get(
+        &mut self,
+        session_key: &str,
+        zip_key: &str,
+        file_len: u64,
+        mtime_nanos: Option<u128>,
+    ) -> Option<(Arc<[u8]>, &'static str)> {
+        let key = (session_key.to_string(), zip_key.to_string());
+        let entry = self.entries.get_mut(&key)?;
+        if entry.file_len != file_len || entry.mtime_nanos != mtime_nanos {
+            let removed = self.entries.remove(&key)?;
+            self.total_bytes = self.total_bytes.saturating_sub(removed.bytes.len());
+            return None;
+        }
+        self.tick = self.tick.wrapping_add(1);
+        entry.last_used = self.tick;
+        Some((Arc::clone(&entry.bytes), entry.mime))
+    }
+
+    fn insert(
+        &mut self,
+        session_key: &str,
+        zip_key: &str,
+        file_len: u64,
+        mtime_nanos: Option<u128>,
+        mime: &'static str,
+        bytes: Arc<[u8]>,
+    ) {
+        let len = bytes.len();
+        if len > self.max_bytes {
+            return;
+        }
+        let key = (session_key.to_string(), zip_key.to_string());
+        if let Some(prev) = self.entries.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.bytes.len());
+        }
+        while self.total_bytes.saturating_add(len) > self.max_bytes {
+            let Some(lru_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, v)| v.last_used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(evicted) = self.entries.remove(&lru_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(evicted.bytes.len());
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.total_bytes = self.total_bytes.saturating_add(len);
+        self.entries.insert(
+            key,
+            AssetCacheEntry {
+                file_len,
+                mtime_nanos,
+                mime,
+                bytes,
+                last_used: self.tick,
+            },
+        );
+    }
+
+    fn purge_session(&mut self, session_key: &str) {
+        let mut freed = 0usize;
+        self.entries.retain(|(sk, _), v| {
+            if sk == session_key {
+                freed = freed.saturating_add(v.bytes.len());
+                false
+            } else {
+                true
+            }
+        });
+        self.total_bytes = self.total_bytes.saturating_sub(freed);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.total_bytes = 0;
+    }
+}
+
+struct EpubSessionCache {
+    sessions: Vec<Arc<CachedEpubSession>>,
+    assets: AssetByteCache,
+}
+
+impl EpubSessionCache {
+    fn new() -> Self {
+        Self {
+            sessions: Vec::with_capacity(EPUB_SESSION_CACHE_CAPACITY),
+            assets: AssetByteCache::new(MAX_EPUB_ASSET_CACHE_BYTES),
+        }
+    }
+
+    fn get_session(
+        &mut self,
+        canonical_key: &str,
+        file_len: u64,
+        mtime_nanos: Option<u128>,
+    ) -> Option<Arc<CachedEpubSession>> {
+        let pos = self
+            .sessions
+            .iter()
+            .position(|s| s.canonical_key == canonical_key)?;
+        let matches = {
+            let s = &self.sessions[pos];
+            s.file_len == file_len && s.mtime_nanos == mtime_nanos
+        };
+        if !matches {
+            let removed = self.sessions.remove(pos);
+            self.assets.purge_session(&removed.canonical_key);
+            return None;
+        }
+        let session = self.sessions.remove(pos);
+        let cloned = Arc::clone(&session);
+        self.sessions.push(session);
+        Some(cloned)
+    }
+
+    fn insert_session(&mut self, session: Arc<CachedEpubSession>) {
+        if let Some(pos) = self
+            .sessions
+            .iter()
+            .position(|s| s.canonical_key == session.canonical_key)
+        {
+            let prev = self.sessions.remove(pos);
+            if prev.file_len != session.file_len || prev.mtime_nanos != session.mtime_nanos {
+                self.assets.purge_session(&prev.canonical_key);
+            }
+        }
+        while self.sessions.len() >= EPUB_SESSION_CACHE_CAPACITY {
+            let evicted = self.sessions.remove(0);
+            self.assets.purge_session(&evicted.canonical_key);
+        }
+        self.sessions.push(session);
+    }
+
+    fn evict_matching(&mut self, raw_key: &str, canonical_key: Option<&str>) {
+        let mut evicted_keys: Vec<String> = Vec::new();
+        self.sessions.retain(|s| {
+            let hit =
+                s.canonical_key == raw_key || canonical_key.is_some_and(|ck| s.canonical_key == ck);
+            if hit {
+                evicted_keys.push(s.canonical_key.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for k in evicted_keys {
+            self.assets.purge_session(&k);
+        }
+        self.assets.purge_session(raw_key);
+        if let Some(ck) = canonical_key {
+            if ck != raw_key {
+                self.assets.purge_session(ck);
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.sessions.clear();
+        self.assets.clear();
+    }
+}
+
+static EPUB_SESSION_CACHE: OnceLock<Mutex<EpubSessionCache>> = OnceLock::new();
+
+fn epub_session_cache() -> &'static Mutex<EpubSessionCache> {
+    EPUB_SESSION_CACHE.get_or_init(|| Mutex::new(EpubSessionCache::new()))
+}
+
+/// Evicts any cached EPUB archive handle and raster assets for `path` (call before delete/rename on Windows).
+pub fn evict_cached_book(path: &Path) {
+    let raw_key = normalize_path_cache_key(path);
+    let canonical_key = fs::canonicalize(path)
+        .ok()
+        .map(|p| normalize_path_cache_key(&p));
+    let mut cache = epub_session_cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    cache.evict_matching(&raw_key, canonical_key.as_deref());
+}
+
+/// Evicts all cached EPUB archive handles and raster assets (call before full-library restore swaps).
+pub fn evict_all_cached_books() {
+    let mut cache = epub_session_cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    cache.clear();
 }
 
 fn extract_year_from_date_str(raw: &str) -> Option<i64> {
@@ -327,6 +595,46 @@ fn read_zip_entry_bounded(
     Ok(Some(bytes))
 }
 
+fn read_zip_entry_prefix_bounded(
+    archive: &mut ZipArchive<File>,
+    lookup: &HashMap<String, String>,
+    zip_path: &str,
+    max_uncompressed_bytes: usize,
+    prefix_len: usize,
+) -> Result<Option<Vec<u8>>, AppError> {
+    let key = normalize_zip_key(zip_path);
+    let Some(actual_name) = lookup.get(&key) else {
+        return Ok(None);
+    };
+
+    let mut file = archive
+        .by_name(actual_name)
+        .map_err(|_| AppError::io("Error abriendo entrada interna del EPUB."))?;
+
+    let declared_uncompressed = file.size();
+    let compressed = file.compressed_size();
+    if declared_uncompressed > max_uncompressed_bytes as u64 {
+        return Err(AppError::validation(
+            "Una entrada interna del EPUB excede el límite de tamaño seguro.",
+        ));
+    }
+    if declared_uncompressed > RATIO_EXEMPT_BYTES {
+        let denom = compressed.max(1);
+        if declared_uncompressed / denom > MAX_EPUB_DECOMPRESSION_RATIO {
+            return Err(AppError::validation(
+                "Relación de compresión sospechosa detectada en el archivo EPUB.",
+            ));
+        }
+    }
+
+    let mut bytes = Vec::with_capacity(prefix_len);
+    file.by_ref()
+        .take(prefix_len as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| AppError::io("Error descomprimiendo cabecera de portada del EPUB."))?;
+    Ok(Some(bytes))
+}
+
 fn is_raster_extension_or_mime(path: &str, media_type: &str) -> bool {
     let mt = media_type.to_ascii_lowercase();
     let lower = path.to_ascii_lowercase();
@@ -432,23 +740,21 @@ fn collapse_whitespace(raw: &str, max_chars: usize) -> String {
     out
 }
 
-fn open_validated_epub_archive(
-    books_dir: &Path,
-    relative_path: &str,
-) -> Result<(ZipArchive<File>, HashMap<String, String>), AppError> {
-    let (_stem, ext) = validate_book_relative_path(relative_path).map_err(AppError::validation)?;
-    if ext != "epub" {
-        return Err(AppError::validation("El recurso solicitado no es un EPUB."));
-    }
-    let candidate = books_dir.join(
-        relative_path
-            .strip_prefix("books/")
-            .unwrap_or(relative_path),
-    );
-    ensure_not_symlink(&candidate).map_err(AppError::validation)?;
-    let canonical = ensure_within_dir(books_dir, &candidate).map_err(AppError::validation)?;
+struct OpenedEpubArchive {
+    archive: ZipArchive<File>,
+    lookup: HashMap<String, String>,
+    file_len: u64,
+    mtime_nanos: Option<u128>,
+}
+
+fn open_epub_archive_from_canonical(canonical: &Path) -> Result<OpenedEpubArchive, AppError> {
     let mut file =
-        File::open(&canonical).map_err(|_| AppError::not_found("Archivo EPUB no encontrado."))?;
+        File::open(canonical).map_err(|_| AppError::not_found("Archivo EPUB no encontrado."))?;
+    let meta = file
+        .metadata()
+        .map_err(|_| AppError::io("No se pudo inspeccionar el archivo EPUB."))?;
+    let file_len = meta.len();
+    let mtime_nanos = file_mtime_nanos(&meta);
 
     let mut header = [0u8; 4];
     file.read_exact(&mut header)
@@ -463,7 +769,112 @@ fn open_validated_epub_archive(
     let mut archive = ZipArchive::new(file)
         .map_err(|_| AppError::validation("El archivo EPUB no es un contenedor ZIP válido."))?;
     let lookup = build_zip_lookup(&mut archive)?;
-    Ok((archive, lookup))
+    Ok(OpenedEpubArchive {
+        archive,
+        lookup,
+        file_len,
+        mtime_nanos,
+    })
+}
+
+fn resolve_validated_epub_canonical(
+    books_dir: &Path,
+    relative_path: &str,
+) -> Result<PathBuf, AppError> {
+    let (_stem, ext) = validate_book_relative_path(relative_path).map_err(AppError::validation)?;
+    if ext != "epub" {
+        return Err(AppError::validation("El recurso solicitado no es un EPUB."));
+    }
+    let candidate = books_dir.join(
+        relative_path
+            .strip_prefix("books/")
+            .unwrap_or(relative_path),
+    );
+    ensure_not_symlink(&candidate).map_err(AppError::validation)?;
+    ensure_within_dir(books_dir, &candidate).map_err(AppError::validation)
+}
+
+fn open_validated_epub_archive(
+    books_dir: &Path,
+    relative_path: &str,
+) -> Result<(ZipArchive<File>, HashMap<String, String>), AppError> {
+    let canonical = resolve_validated_epub_canonical(books_dir, relative_path)?;
+    let opened = open_epub_archive_from_canonical(&canonical)?;
+    Ok((opened.archive, opened.lookup))
+}
+
+fn get_or_open_cached_session_canonical(
+    canonical: &Path,
+) -> Result<Arc<CachedEpubSession>, AppError> {
+    let canonical_key = normalize_path_cache_key(canonical);
+    let meta =
+        fs::symlink_metadata(canonical).map_err(|_| AppError::not_found("EPUB no encontrado."))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        evict_cached_book(canonical);
+        return Err(AppError::validation("Ruta de EPUB no válida."));
+    }
+    let file_len = meta.len();
+    let mtime_nanos = file_mtime_nanos(&meta);
+
+    {
+        let mut cache = epub_session_cache()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(session) = cache.get_session(&canonical_key, file_len, mtime_nanos) {
+            return Ok(session);
+        }
+    }
+
+    let opened = open_epub_archive_from_canonical(canonical)?;
+    let session = Arc::new(CachedEpubSession {
+        canonical_key,
+        file_len: opened.file_len,
+        mtime_nanos: opened.mtime_nanos,
+        lookup: opened.lookup,
+        archive: Mutex::new(opened.archive),
+        package: Mutex::new(None),
+    });
+
+    let mut cache = epub_session_cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    cache.insert_session(Arc::clone(&session));
+    Ok(session)
+}
+
+fn get_or_open_cached_session_in_books_dir(
+    books_dir: &Path,
+    relative_path: &str,
+) -> Result<Arc<CachedEpubSession>, AppError> {
+    let (stem, ext) = validate_book_relative_path(relative_path).map_err(AppError::validation)?;
+    if ext != "epub" {
+        return Err(AppError::validation("El recurso solicitado no es un EPUB."));
+    }
+    let candidate = books_dir.join(format!("{stem}.epub"));
+    let meta = fs::symlink_metadata(&candidate)
+        .map_err(|_| AppError::not_found("Archivo EPUB no encontrado."))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        evict_cached_book(&candidate);
+        return Err(AppError::validation(
+            "No se permiten enlaces simbólicos en esta operación.",
+        ));
+    }
+    let candidate_key = normalize_path_cache_key(&candidate);
+    let file_len = meta.len();
+    let mtime_nanos = file_mtime_nanos(&meta);
+
+    {
+        let mut cache = epub_session_cache()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(session) = cache.get_session(&candidate_key, file_len, mtime_nanos) {
+            return Ok(session);
+        }
+    }
+
+    let canonical =
+        validate_stored_book_for_open(books_dir, relative_path).map_err(AppError::not_found)?;
+    get_or_open_cached_session_canonical(&canonical)
 }
 
 fn find_opf_path(
@@ -980,7 +1391,7 @@ fn handle_opf_attrs(
 fn parse_epub_package(
     archive: &mut ZipArchive<File>,
     lookup: &HashMap<String, String>,
-    enrich_titles_and_toc: bool,
+    options: ParsePackageOptions,
 ) -> Result<ParsedEpubPackage, AppError> {
     let opf_path = find_opf_path(archive, lookup)?;
     let opf_bytes = read_zip_entry_bounded(archive, lookup, &opf_path, MAX_EPUB_XML_BYTES)?
@@ -1120,6 +1531,7 @@ fn parse_epub_package(
             media_type: item.media_type.clone(),
             is_html,
             title: format!("Capítulo {}", index + 1),
+            has_toc_title: false,
         });
     }
 
@@ -1135,6 +1547,7 @@ fn parse_epub_package(
                     media_type: item.media_type.clone(),
                     is_html: true,
                     title: format!("Capítulo {}", index + 1),
+                    has_toc_title: false,
                 });
                 if chapters.len() >= MAX_EPUB_SPINE_CHAPTERS {
                     break;
@@ -1164,19 +1577,27 @@ fn parse_epub_package(
     let mut cover_mime_type: Option<String> = None;
     if let Some(cov) = cover_candidate {
         if is_raster_extension_or_mime(&cov.zip_path, &cov.media_type) {
-            if let Ok(Some(bytes)) =
-                read_zip_entry_bounded(archive, lookup, &cov.zip_path, MAX_EPUB_ASSET_BYTES)
-            {
-                if let Some(detected_mime) = detect_raster_mime_from_bytes(&bytes) {
-                    cover_zip_path = Some(cov.zip_path.clone());
-                    cover_mime_type = Some(detected_mime.to_string());
+            if options.probe_cover_mime {
+                if let Ok(Some(prefix)) = read_zip_entry_prefix_bounded(
+                    archive,
+                    lookup,
+                    &cov.zip_path,
+                    MAX_EPUB_ASSET_BYTES,
+                    COVER_MIME_PROBE_BYTES,
+                ) {
+                    if let Some(detected_mime) = detect_raster_mime_from_bytes(&prefix) {
+                        cover_zip_path = Some(cov.zip_path.clone());
+                        cover_mime_type = Some(detected_mime.to_string());
+                    }
                 }
+            } else {
+                cover_zip_path = Some(cov.zip_path.clone());
             }
         }
     }
 
     let mut toc: Vec<EpubTocEntry> = Vec::new();
-    if enrich_titles_and_toc {
+    if options.load_toc {
         if let Some(ref nav) = nav_item {
             if let Ok(Some(bytes)) =
                 read_zip_entry_bounded(archive, lookup, &nav.zip_path, MAX_EPUB_XML_BYTES)
@@ -1207,44 +1628,52 @@ fn parse_epub_package(
                 .or_insert_with(|| entry.label.clone());
         }
 
-        let mut head_cache: HashMap<String, String> = HashMap::new();
         for ch in &mut chapters {
             if let Some(t) = toc_title_by_ch.get(&ch.index) {
                 ch.title = t.clone();
-                continue;
+                ch.has_toc_title = true;
             }
-            if !ch.is_html {
-                continue;
-            }
-            let key = normalize_zip_key(&ch.zip_path);
-            if let Some(cached) = head_cache.get(&key) {
-                if !cached.is_empty() {
-                    ch.title = cached.clone();
+        }
+
+        if options.scan_chapter_headings {
+            let mut head_cache: HashMap<String, String> = HashMap::new();
+            for ch in &mut chapters {
+                if ch.has_toc_title || !ch.is_html {
+                    continue;
                 }
-                continue;
-            }
-            let extracted =
-                match read_zip_entry_bounded(archive, lookup, &ch.zip_path, MAX_EPUB_CHAPTER_BYTES)
-                {
+                let key = normalize_zip_key(&ch.zip_path);
+                if let Some(cached) = head_cache.get(&key) {
+                    if !cached.is_empty() {
+                        ch.title = cached.clone();
+                    }
+                    continue;
+                }
+                let extracted = match read_zip_entry_bounded(
+                    archive,
+                    lookup,
+                    &ch.zip_path,
+                    MAX_EPUB_CHAPTER_BYTES,
+                ) {
                     Ok(Some(bytes)) => {
                         let s = String::from_utf8_lossy(&bytes);
                         extract_heading_title_from_html(&s, &ch.title)
                     }
                     _ => ch.title.clone(),
                 };
-            head_cache.insert(key, extracted.clone());
-            ch.title = extracted;
-        }
+                head_cache.insert(key, extracted.clone());
+                ch.title = extracted;
+            }
 
-        if toc.is_empty() {
-            for ch in &chapters {
-                toc.push(EpubTocEntry {
-                    id: format!("toc-{}", ch.index),
-                    label: ch.title.clone(),
-                    chapter_index: ch.index,
-                    anchor_id: None,
-                    depth: 0,
-                });
+            if toc.is_empty() {
+                for ch in &chapters {
+                    toc.push(EpubTocEntry {
+                        id: format!("toc-{}", ch.index),
+                        label: ch.title.clone(),
+                        chapter_index: ch.index,
+                        anchor_id: None,
+                        depth: 0,
+                    });
+                }
             }
         }
     }
@@ -1265,7 +1694,15 @@ pub fn extract_epub_metadata(
     relative_path: &str,
 ) -> Result<EpubMetadataReport, AppError> {
     let (mut archive, lookup) = open_validated_epub_archive(books_dir, relative_path)?;
-    let pkg = parse_epub_package(&mut archive, &lookup, false)?;
+    let pkg = parse_epub_package(
+        &mut archive,
+        &lookup,
+        ParsePackageOptions {
+            probe_cover_mime: true,
+            load_toc: false,
+            scan_chapter_headings: false,
+        },
+    )?;
     Ok(EpubMetadataReport {
         title: pkg.title,
         author: pkg.author,
@@ -1281,8 +1718,16 @@ pub fn read_epub_cover_image(
     relative_path: &str,
 ) -> Result<Option<(Vec<u8>, String)>, AppError> {
     let (mut archive, lookup) = open_validated_epub_archive(books_dir, relative_path)?;
-    let pkg = parse_epub_package(&mut archive, &lookup, false)?;
-    let (Some(zip_path), Some(mime)) = (pkg.cover_zip_path, pkg.cover_mime_type) else {
+    let pkg = parse_epub_package(
+        &mut archive,
+        &lookup,
+        ParsePackageOptions {
+            probe_cover_mime: false,
+            load_toc: false,
+            scan_chapter_headings: false,
+        },
+    )?;
+    let Some(zip_path) = pkg.cover_zip_path else {
         return Ok(None);
     };
     let Some(bytes) =
@@ -1290,12 +1735,15 @@ pub fn read_epub_cover_image(
     else {
         return Ok(None);
     };
-    Ok(Some((bytes, mime)))
+    let Some(mime) = detect_raster_mime_from_bytes(&bytes) else {
+        return Ok(None);
+    };
+    Ok(Some((bytes, mime.to_string())))
 }
 
 pub fn open_epub_book(books_dir: &Path, relative_path: &str) -> Result<EpubBookManifest, AppError> {
-    let (mut archive, lookup) = open_validated_epub_archive(books_dir, relative_path)?;
-    let pkg = parse_epub_package(&mut archive, &lookup, true)?;
+    let session = get_or_open_cached_session_in_books_dir(books_dir, relative_path)?;
+    let pkg = session.get_or_parse_package()?;
     if pkg.chapters.is_empty() {
         return Err(AppError::validation(
             "Este EPUB no contiene capítulos legibles en su spine.",
@@ -1303,20 +1751,23 @@ pub fn open_epub_book(books_dir: &Path, relative_path: &str) -> Result<EpubBookM
     }
     let chapters = pkg
         .chapters
-        .into_iter()
+        .iter()
         .map(|c| EpubChapterSummary {
             index: c.index,
-            zip_path: c.zip_path,
-            title: c.title,
+            zip_path: c.zip_path.clone(),
+            title: c.title.clone(),
             is_html: c.is_html,
         })
         .collect::<Vec<_>>();
     Ok(EpubBookManifest {
-        title: pkg.title.unwrap_or_else(|| "Libro EPUB".to_string()),
-        author: pkg.author,
+        title: pkg
+            .title
+            .clone()
+            .unwrap_or_else(|| "Libro EPUB".to_string()),
+        author: pkg.author.clone(),
         chapter_count: chapters.len() as i64,
         chapters,
-        toc: pkg.toc,
+        toc: pkg.toc.clone(),
     })
 }
 
@@ -1328,36 +1779,39 @@ pub fn read_epub_chapter(
     if chapter_index < 0 {
         return Err(AppError::validation("Índice de capítulo inválido."));
     }
-    let (mut archive, lookup) = open_validated_epub_archive(books_dir, relative_path)?;
-    let pkg = parse_epub_package(&mut archive, &lookup, true)?;
+    let session = get_or_open_cached_session_in_books_dir(books_dir, relative_path)?;
+    let pkg = session.get_or_parse_package()?;
     let Some(ch) = pkg.chapters.get(chapter_index as usize) else {
         return Err(AppError::not_found("Capítulo de EPUB no encontrado."));
     };
 
-    let raw_markup = if !ch.is_html
-        && ch.media_type.starts_with("image/")
-        && ch.media_type != "image/svg+xml"
-    {
-        let file_name = ch
-            .zip_path
-            .rsplit('/')
-            .next()
-            .unwrap_or(&ch.zip_path)
-            .replace('&', "&amp;")
-            .replace('"', "&quot;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        format!("<p><img src=\"{file_name}\" alt=\"Ilustración\" /></p>")
-    } else {
-        let Some(bytes) =
-            read_zip_entry_bounded(&mut archive, &lookup, &ch.zip_path, MAX_EPUB_CHAPTER_BYTES)?
-        else {
-            return Err(AppError::not_found(
-                "No se pudo leer el contenido del capítulo EPUB.",
-            ));
+    let raw_markup =
+        if !ch.is_html && ch.media_type.starts_with("image/") && ch.media_type != "image/svg+xml" {
+            let file_name = ch
+                .zip_path
+                .rsplit('/')
+                .next()
+                .unwrap_or(&ch.zip_path)
+                .replace('&', "&amp;")
+                .replace('"', "&quot;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            format!("<p><img src=\"{file_name}\" alt=\"Ilustración\" /></p>")
+        } else {
+            let mut archive = session.archive.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(bytes) = read_zip_entry_bounded(
+                &mut archive,
+                &session.lookup,
+                &ch.zip_path,
+                MAX_EPUB_CHAPTER_BYTES,
+            )?
+            else {
+                return Err(AppError::not_found(
+                    "No se pudo leer el contenido del capítulo EPUB.",
+                ));
+            };
+            String::from_utf8_lossy(&bytes).into_owned()
         };
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
 
     Ok(EpubChapterPayload {
         index: ch.index,
@@ -1368,28 +1822,38 @@ pub fn read_epub_chapter(
     })
 }
 
-pub fn read_epub_raster_asset(
-    epub_file_path: &Path,
-    zip_path: &str,
+fn read_raster_asset_from_session(
+    session: &Arc<CachedEpubSession>,
+    clean_zip_path: &str,
 ) -> Result<(Vec<u8>, &'static str), AppError> {
-    let clean_zip_path = validate_direct_zip_path(zip_path)?;
-    if clean_zip_path.to_ascii_lowercase().ends_with(".svg")
-        || clean_zip_path.to_ascii_lowercase().ends_with(".svgz")
+    let zip_key = normalize_zip_key(clean_zip_path);
     {
-        return Err(AppError::validation(
-            "Los recursos SVG dentro de EPUB están bloqueados por seguridad.",
-        ));
+        let mut cache = epub_session_cache()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some((shared, mime)) = cache.assets.get(
+            &session.canonical_key,
+            &zip_key,
+            session.file_len,
+            session.mtime_nanos,
+        ) {
+            drop(cache);
+            return Ok((shared.to_vec(), mime));
+        }
     }
 
-    let file =
-        File::open(epub_file_path).map_err(|_| AppError::not_found("EPUB no encontrado."))?;
-    let mut archive = ZipArchive::new(file)
-        .map_err(|_| AppError::validation("Archivo EPUB corrupto o inválido."))?;
-    let lookup = build_zip_lookup(&mut archive)?;
-    let Some(bytes) =
-        read_zip_entry_bounded(&mut archive, &lookup, &clean_zip_path, MAX_EPUB_ASSET_BYTES)?
-    else {
-        return Err(AppError::not_found("Imagen interna no encontrada en EPUB."));
+    let bytes = {
+        let mut archive = session.archive.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(bytes) = read_zip_entry_bounded(
+            &mut archive,
+            &session.lookup,
+            clean_zip_path,
+            MAX_EPUB_ASSET_BYTES,
+        )?
+        else {
+            return Err(AppError::not_found("Imagen interna no encontrada en EPUB."));
+        };
+        bytes
     };
 
     let Some(mime) = detect_raster_mime_from_bytes(&bytes) else {
@@ -1398,7 +1862,80 @@ pub fn read_epub_raster_asset(
         ));
     };
 
+    if bytes.len() <= MAX_EPUB_ASSET_CACHE_BYTES {
+        let shared: Arc<[u8]> = Arc::from(bytes.as_slice());
+        let mut cache = epub_session_cache()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        cache.assets.insert(
+            &session.canonical_key,
+            &zip_key,
+            session.file_len,
+            session.mtime_nanos,
+            mime,
+            shared,
+        );
+    }
+
     Ok((bytes, mime))
+}
+
+pub(crate) fn read_epub_raster_asset_from_books_dir(
+    books_dir: &Path,
+    relative_epub: &str,
+    zip_path: &str,
+) -> Result<(Vec<u8>, &'static str), AppError> {
+    let clean_zip_path = validate_direct_zip_path(zip_path)?;
+    let lower = clean_zip_path.to_ascii_lowercase();
+    if lower.ends_with(".svg") || lower.ends_with(".svgz") {
+        return Err(AppError::validation(
+            "Los recursos SVG dentro de EPUB están bloqueados por seguridad.",
+        ));
+    }
+
+    let session = get_or_open_cached_session_in_books_dir(books_dir, relative_epub)?;
+    read_raster_asset_from_session(&session, &clean_zip_path)
+}
+
+#[cfg(test)]
+pub fn read_epub_raster_asset(
+    epub_file_path: &Path,
+    zip_path: &str,
+) -> Result<(Vec<u8>, &'static str), AppError> {
+    let clean_zip_path = validate_direct_zip_path(zip_path)?;
+    let lower = clean_zip_path.to_ascii_lowercase();
+    if lower.ends_with(".svg") || lower.ends_with(".svgz") {
+        return Err(AppError::validation(
+            "Los recursos SVG dentro de EPUB están bloqueados por seguridad.",
+        ));
+    }
+
+    let meta = fs::symlink_metadata(epub_file_path)
+        .map_err(|_| AppError::not_found("EPUB no encontrado."))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        evict_cached_book(epub_file_path);
+        return Err(AppError::validation("Ruta de EPUB no válida."));
+    }
+    let raw_key = normalize_path_cache_key(epub_file_path);
+    let file_len = meta.len();
+    let mtime_nanos = file_mtime_nanos(&meta);
+
+    let cached_session = {
+        let mut cache = epub_session_cache()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        cache.get_session(&raw_key, file_len, mtime_nanos)
+    };
+    let session = match cached_session {
+        Some(s) => s,
+        None => {
+            let canonical = fs::canonicalize(epub_file_path)
+                .map_err(|_| AppError::not_found("EPUB no encontrado."))?;
+            get_or_open_cached_session_canonical(&canonical)?
+        }
+    };
+
+    read_raster_asset_from_session(&session, &clean_zip_path)
 }
 
 fn is_skip_text_tag(tag: &str) -> bool {
@@ -1505,15 +2042,25 @@ pub fn extract_html_plain_text(markup: &str, max_chars: usize) -> String {
 
 /// Extracts search sections directly from the EPUB using the EXACT same 0-based spine order
 /// as `open_epub_book`: `page_number = chapter.index + 1` eliminates any off-by-one mismatch.
+/// Parses OPF/spine/TOC once without probing the cover and decompresses each chapter exactly once.
 pub fn extract_epub_index_sections(
     books_dir: &Path,
     relative_path: &str,
 ) -> Result<Vec<BookContentSectionInput>, AppError> {
     let (mut archive, lookup) = open_validated_epub_archive(books_dir, relative_path)?;
-    let pkg = parse_epub_package(&mut archive, &lookup, true)?;
+    let pkg = parse_epub_package(
+        &mut archive,
+        &lookup,
+        ParsePackageOptions {
+            probe_cover_mime: false,
+            load_toc: true,
+            scan_chapter_headings: false,
+        },
+    )?;
 
     let mut sections = Vec::new();
     let mut seen_pages = HashSet::new();
+    let mut heading_cache: HashMap<String, String> = HashMap::new();
     let mut total_bytes: usize = 0;
 
     for ch in &pkg.chapters {
@@ -1536,7 +2083,16 @@ pub fn extract_epub_index_sections(
         if trimmed.is_empty() {
             continue;
         }
-        let section_title = clean_book_content_text(ch.title.trim(), 256);
+        let resolved_title = if ch.has_toc_title {
+            ch.title.as_str()
+        } else {
+            let key = normalize_zip_key(&ch.zip_path);
+            heading_cache
+                .entry(key)
+                .or_insert_with(|| extract_heading_title_from_html(&markup, &ch.title))
+                .as_str()
+        };
+        let section_title = clean_book_content_text(resolved_title.trim(), 256);
         let bytes_needed = section_title.len() + trimmed.len();
         if total_bytes.saturating_add(bytes_needed) > MAX_BOOK_CONTENT_TOTAL_BYTES {
             break;
@@ -1693,6 +2249,7 @@ mod tests {
         assert_eq!(cov_mime, "image/png");
         assert!(read_epub_raster_asset(&epub_path, "OEBPS/images/wrap.svg").is_err());
         assert!(read_epub_raster_asset(&epub_path, "../secret.png").is_err());
+        evict_cached_book(&epub_path);
     }
 
     #[test]
@@ -1746,5 +2303,160 @@ mod tests {
         assert_eq!(manifest.toc[1].depth, 1);
         assert_eq!(manifest.toc[1].chapter_index, 1);
         assert_eq!(manifest.toc[1].anchor_id.as_deref(), Some("sec-a"));
+        evict_cached_book(&epub_path);
+    }
+
+    #[test]
+    fn session_cache_hits_invalidates_and_evicts_cleanly_on_windows() {
+        let dir = TempDirGuard::new("session_cache");
+        let books_dir = dir.0.join("books");
+        fs::create_dir_all(&books_dir).unwrap();
+        let epub_path = books_dir.join("cache-book.epub");
+
+        let container = br#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="content.opf"/></rootfiles>
+</container>"#;
+        let opf = br#"<package>
+  <metadata><dc:title>Cache V1</dc:title></metadata>
+  <manifest>
+    <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="img1" href="img.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>"#;
+        let png_v1 = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRv1";
+        write_test_epub(
+            &epub_path,
+            &[
+                ("META-INF/container.xml", container),
+                ("content.opf", opf),
+                ("c1.xhtml", b"<h1>Titulo V1</h1><p>Contenido uno</p>"),
+                ("img.png", png_v1),
+            ],
+        );
+
+        let m1 = open_epub_book(&books_dir, "books/cache-book.epub").unwrap();
+        assert_eq!(m1.title, "Cache V1");
+        let ch1 = read_epub_chapter(&books_dir, "books/cache-book.epub", 0).unwrap();
+        assert!(ch1.raw_markup.contains("Contenido uno"));
+        let (a1, mime1) =
+            read_epub_raster_asset_from_books_dir(&books_dir, "books/cache-book.epub", "img.png")
+                .unwrap();
+        assert_eq!(a1, png_v1);
+        assert_eq!(mime1, "image/png");
+
+        // Second asset read hits byte LRU.
+        let (a1_hit, _) =
+            read_epub_raster_asset_from_books_dir(&books_dir, "books/cache-book.epub", "img.png")
+                .unwrap();
+        assert_eq!(a1_hit, png_v1);
+
+        // Evict handle before rewriting on Windows, then rewrite with different length -> must invalidate.
+        evict_cached_book(&epub_path);
+        fs::remove_file(&epub_path).unwrap();
+
+        let opf_v2 = br#"<package>
+  <metadata><dc:title>Cache V2 Longer Title</dc:title></metadata>
+  <manifest>
+    <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="img1" href="img.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>"#;
+        let png_v2 = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-version-two-longer";
+        write_test_epub(
+            &epub_path,
+            &[
+                ("META-INF/container.xml", container),
+                ("content.opf", opf_v2),
+                (
+                    "c1.xhtml",
+                    b"<h1>Titulo V2</h1><p>Contenido dos mas largo</p>",
+                ),
+                ("img.png", png_v2),
+            ],
+        );
+
+        let m2 = open_epub_book(&books_dir, "books/cache-book.epub").unwrap();
+        assert_eq!(m2.title, "Cache V2 Longer Title");
+        let (a2, _) =
+            read_epub_raster_asset_from_books_dir(&books_dir, "books/cache-book.epub", "img.png")
+                .unwrap();
+        assert_eq!(a2, png_v2);
+
+        evict_cached_book(&epub_path);
+        fs::remove_file(&epub_path).unwrap();
+    }
+
+    #[test]
+    fn open_and_index_single_pass_skip_cover_decompression_and_keep_heading_titles() {
+        let dir = TempDirGuard::new("single_pass_index");
+        let books_dir = dir.0.join("books");
+        fs::create_dir_all(&books_dir).unwrap();
+        let epub_path = books_dir.join("single-pass.epub");
+
+        let container = br#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="content.opf"/></rootfiles>
+</container>"#;
+        // Include a non-raster/corrupt cover entry marked cover-image: neither open_epub_book
+        // nor extract_epub_index_sections should decompress or fail on it.
+        let opf = br#"<package>
+  <metadata><dc:title>Sin Probe de Portada</dc:title></metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="cov" href="cover.png" media-type="image/png" properties="cover-image"/>
+    <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="c1"/><itemref idref="c2"/></spine>
+</package>"#;
+        let nav = br#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<body><nav epub:type="toc"><ol><li><a href="c1.xhtml">Desde TOC</a></li></ol></nav></body></html>"#;
+
+        write_test_epub(
+            &epub_path,
+            &[
+                ("META-INF/container.xml", container),
+                ("content.opf", opf),
+                ("nav.xhtml", nav),
+                ("cover.png", b"not-a-valid-png-should-not-be-probed"),
+                ("c1.xhtml", b"<h1>Ignorado por TOC</h1><p>Primer texto</p>"),
+                ("c2.xhtml", b"<h2>Encabezado H2</h2><p>Segundo texto</p>"),
+            ],
+        );
+
+        let manifest = open_epub_book(&books_dir, "books/single-pass.epub").unwrap();
+        assert_eq!(manifest.chapters[0].title, "Desde TOC");
+        assert_eq!(manifest.chapters[1].title, "Encabezado H2");
+
+        let sections = extract_epub_index_sections(&books_dir, "books/single-pass.epub").unwrap();
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].page_number, 1);
+        assert_eq!(sections[0].section_title.as_deref(), Some("Desde TOC"));
+        assert_eq!(sections[1].page_number, 2);
+        assert_eq!(sections[1].section_title.as_deref(), Some("Encabezado H2"));
+        assert!(sections[1].content.contains("Segundo texto"));
+
+        evict_cached_book(&epub_path);
+    }
+
+    #[test]
+    fn raster_asset_byte_lru_evicts_least_recently_used_entries() {
+        let mut cache = AssetByteCache::new(10);
+        cache.insert("b", "1", 1, Some(1), "image/png", Arc::from(&[1u8; 4][..]));
+        cache.insert("b", "2", 1, Some(1), "image/png", Arc::from(&[2u8; 4][..]));
+        // Touch "1" so "2" becomes LRU.
+        assert!(cache.get("b", "1", 1, Some(1)).is_some());
+        cache.insert("b", "3", 1, Some(1), "image/png", Arc::from(&[3u8; 4][..]));
+        assert!(cache.get("b", "1", 1, Some(1)).is_some());
+        assert!(cache.get("b", "2", 1, Some(1)).is_none());
+        assert!(cache.get("b", "3", 1, Some(1)).is_some());
+        assert_eq!(cache.total_bytes, 8);
+
+        cache.purge_session("b");
+        assert_eq!(cache.total_bytes, 0);
+        assert!(cache.entries.is_empty());
     }
 }
