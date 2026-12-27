@@ -19,17 +19,27 @@ export function preloadCommandPalette(): void {
   void loadCommandPalette();
 }
 
-const LazyCommandPalette = lazy(loadCommandPalette);
-const LazyItemInspectorModal = lazy(() =>
+const loadItemInspectorModal = () =>
   import('@/features/library/components/ItemInspectorModal').then((m) => ({
     default: m.ItemInspectorModal,
-  })),
-);
-const LazyCoverEditorDialog = lazy(() =>
+  }));
+
+const loadCoverEditorDialog = () =>
   import('@/features/library/components/CoverEditorDialog').then((m) => ({
     default: m.CoverEditorDialog,
-  })),
-);
+  }));
+
+export function preloadItemInspectorModal(): void {
+  void loadItemInspectorModal();
+}
+
+export function preloadCoverEditorDialog(): void {
+  void loadCoverEditorDialog();
+}
+
+const LazyCommandPalette = lazy(loadCommandPalette);
+const LazyItemInspectorModal = lazy(loadItemInspectorModal);
+const LazyCoverEditorDialog = lazy(loadCoverEditorDialog);
 const LazySaveArticleDialog = lazy(() =>
   import('@/features/library/components/SaveArticleDialog').then((m) => ({
     default: m.SaveArticleDialog,

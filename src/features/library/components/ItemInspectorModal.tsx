@@ -61,7 +61,14 @@ export const ItemInspectorModal = memo(function ItemInspectorModal({
   const [isPending, setIsPending] = useState(false);
 
   useEffect(() => {
-    if (!itemId) return;
+    if (!itemId) {
+      const timer = window.setTimeout(() => {
+        setLastLoadedItem(null);
+      }, 250);
+      return () => {
+        window.clearTimeout(timer);
+      };
+    }
     if (detailQuery.data) {
       setLastLoadedItem(detailQuery.data);
     } else if (!detailQuery.isLoading && detailQuery.data === null) {

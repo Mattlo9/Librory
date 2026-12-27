@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/dialog';
 import { Slider } from '@/components/ui/slider';
 import { TypographicCover } from '@/components/ui/typographic-cover';
+import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
 import {
   useApplyItemCoverPreset,
   useSaveCustomItemCover,
@@ -45,13 +46,6 @@ import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import { isTauriRuntime } from '@/ipc/client';
 import {
   buildEffectiveCoverPalette,
-  COVER_PRESET_ALIGNS,
-  COVER_PRESET_FONTS,
-  COVER_PRESET_PALETTES,
-  COVER_PRESET_PATTERNS,
-  COVER_PRESET_SIZES,
-  COVER_PRESET_STYLES,
-  FEATURED_COVER_PRESETS,
   formatCoverPreset,
   getCoverPresetStyle,
   resolveCoverPreset,
@@ -61,13 +55,24 @@ import {
   type CoverPresetPattern,
   type CoverPresetStyle,
   type CoverPresetTitleSize,
-  type FeaturedCoverPreset,
 } from '@/lib/coverPresets';
+import {
+  COVER_PRESET_ALIGNS,
+  COVER_PRESET_FONTS,
+  COVER_PRESET_PALETTES,
+  COVER_PRESET_PATTERNS,
+  COVER_PRESET_SIZES,
+  COVER_PRESET_STYLES,
+  FEATURED_COVER_PRESETS,
+  type FeaturedCoverPreset,
+} from '@/lib/coverPresetsCatalog';
 import {
   canvasToWebpBytes,
   computeCoverDrawRect,
+  drawImageHighQuality,
   NORMALIZED_COVER_HEIGHT,
   NORMALIZED_COVER_WIDTH,
+  renderCoverBackdropCanvas,
   renderNormalizedCoverCanvas,
   type CoverBackdropMode,
   type CoverEditorFitMode,
@@ -107,6 +112,63 @@ const BACKDROP_SWATCHES = [
 const PREVIEW_CANVAS_W = 320;
 const PREVIEW_CANVAS_H = 480;
 
+const FeaturedPresetThumb = memo(function FeaturedPresetThumb({
+  featured,
+  active,
+  id,
+  title,
+  author,
+  type,
+  fileFormat,
+  onSelect,
+}: {
+  featured: FeaturedCoverPreset;
+  active: boolean;
+  id: string;
+  title: string;
+  author: string;
+  type: LibraryItemWithRelations['type'];
+  fileFormat: LibraryItemWithRelations['file_format'];
+  onSelect: (preset: FeaturedCoverPreset) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={`Diseño destacado ${featured.label}`}
+      aria-pressed={active}
+      onClick={() => onSelect(featured)}
+      className={cn(
+        'group flex min-w-0 flex-col items-center gap-1 rounded-lg border p-1.5 transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        active
+          ? 'border-accent-brand bg-accent-brand/10 ring-1 ring-accent-brand/40'
+          : 'border-border/80 bg-secondary/20 hover:border-border hover:bg-secondary/50',
+      )}
+    >
+      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[5px] shadow-xs">
+        <TypographicCover
+          id={id}
+          title={title}
+          author={author}
+          type={type}
+          fileFormat={fileFormat}
+          coverPreset={featured.presetKey}
+          className="rounded-none"
+        />
+      </div>
+      <span
+        className={cn(
+          'w-full truncate text-center text-[10.5px]',
+          active
+            ? 'font-medium text-foreground'
+            : 'text-muted-foreground group-hover:text-foreground',
+        )}
+      >
+        {featured.label}
+      </span>
+    </button>
+  );
+});
+
 function clampOffset(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(-1, value));
@@ -126,6 +188,7 @@ function CoverEditorBody({
 }) {
   const saveCustomCover = useSaveCustomItemCover();
   const applyPreset = useApplyItemCoverPreset();
+  const existingCoverAssetUrl = useAssetUrl(item.cover_path);
 
   const initialResolvedPreset = useMemo(
     () => resolveCoverPreset(item.cover_preset),
@@ -136,7 +199,7 @@ function CoverEditorBody({
     !item.cover_path && item.cover_preset ? 'template' : 'image',
   );
 
-  // Image editor state
+  // Image editor state (pan offsets live in refs to keep drag at 60 FPS with zero React re-renders)
   const [sourceBitmap, setSourceBitmap] = useState<ImageBitmap | null>(null);
   const [imageLoading, setImageLoading] = useState(false);
   const [extracting, setExtracting] = useState(false);
@@ -144,8 +207,6 @@ function CoverEditorBody({
   const [backdropMode, setBackdropMode] = useState<CoverBackdropMode>('blur');
   const [backdropColor, setBackdropColor] = useState('#18181b');
   const [zoom, setZoom] = useState(1);
-  const [offsetX, setOffsetX] = useState(0);
-  const [offsetY, setOffsetY] = useState(0);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isDraggingPan, setIsDraggingPan] = useState(false);
   const [imageDirty, setImageDirty] = useState(false);
@@ -199,6 +260,25 @@ function CoverEditorBody({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bitmapRef = useRef<ImageBitmap | null>(null);
   const loadTokenRef = useRef(0);
+  const offsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const panRafRef = useRef<number | null>(null);
+  const backdropCacheRef = useRef<{
+    key: string;
+    canvas: HTMLCanvasElement;
+  } | null>(null);
+  const fgCacheRef = useRef<{
+    key: string;
+    canvas: HTMLCanvasElement | null;
+    width: number;
+    height: number;
+  } | null>(null);
+  const latestPreviewConfigRef = useRef({
+    fitMode,
+    backdropMode,
+    backdropColor,
+    zoom,
+  });
+  latestPreviewConfigRef.current = { fitMode, backdropMode, backdropColor, zoom };
   const panStateRef = useRef<{
     pointerId: number;
     startX: number;
@@ -209,22 +289,148 @@ function CoverEditorBody({
 
   const hasLocalBookFile = isSafeStoredBookPath(item.file_path);
 
-  const replaceBitmap = useCallback((next: ImageBitmap | null) => {
-    const previous = bitmapRef.current;
-    bitmapRef.current = next;
-    setSourceBitmap(next);
-    if (previous && previous !== next) {
-      previous.close();
+  const releaseCanvasCaches = useCallback(() => {
+    if (backdropCacheRef.current) {
+      backdropCacheRef.current.canvas.width = 0;
+      backdropCacheRef.current.canvas.height = 0;
+      backdropCacheRef.current = null;
     }
+    if (fgCacheRef.current?.canvas) {
+      fgCacheRef.current.canvas.width = 0;
+      fgCacheRef.current.canvas.height = 0;
+    }
+    fgCacheRef.current = null;
   }, []);
+
+  const replaceBitmap = useCallback(
+    (next: ImageBitmap | null) => {
+      const previous = bitmapRef.current;
+      bitmapRef.current = next;
+      releaseCanvasCaches();
+      setSourceBitmap(next);
+      if (previous && previous !== next) {
+        previous.close();
+      }
+    },
+    [releaseCanvasCaches],
+  );
+
+  const drawPreviewFrame = useCallback(() => {
+    const bitmap = bitmapRef.current;
+    const canvas = canvasRef.current;
+    if (!bitmap || !canvas) return;
+
+    if (canvas.width !== PREVIEW_CANVAS_W) canvas.width = PREVIEW_CANVAS_W;
+    if (canvas.height !== PREVIEW_CANVAS_H) canvas.height = PREVIEW_CANVAS_H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const cfg = latestPreviewConfigRef.current;
+    const backdropKey = `${bitmap.width}x${bitmap.height}|${cfg.fitMode}|${cfg.backdropMode}|${cfg.backdropColor}`;
+    let backdropCanvas = backdropCacheRef.current?.canvas ?? null;
+    if (backdropCacheRef.current?.key !== backdropKey || !backdropCanvas) {
+      const rendered = renderCoverBackdropCanvas(
+        bitmap,
+        bitmap.width,
+        bitmap.height,
+        {
+          fitMode: cfg.fitMode,
+          backdropMode: cfg.backdropMode,
+          backdropColor: cfg.backdropColor,
+        },
+        PREVIEW_CANVAS_W,
+        PREVIEW_CANVAS_H,
+        backdropCanvas,
+      );
+      if (!rendered) return;
+      backdropCanvas = rendered;
+      backdropCacheRef.current = { key: backdropKey, canvas: rendered };
+    }
+
+    const drawRect = computeCoverDrawRect(
+      bitmap.width,
+      bitmap.height,
+      PREVIEW_CANVAS_W,
+      PREVIEW_CANVAS_H,
+      {
+        fitMode: cfg.fitMode,
+        zoom: cfg.zoom,
+        offsetX: offsetRef.current.x,
+        offsetY: offsetRef.current.y,
+      },
+    );
+
+    const targetFgW = Math.max(1, Math.round(drawRect.width));
+    const targetFgH = Math.max(1, Math.round(drawRect.height));
+    const fgKey = `${bitmap.width}x${bitmap.height}|${cfg.fitMode}|${cfg.zoom.toFixed(3)}|${targetFgW}x${targetFgH}`;
+    let fgSource: CanvasImageSource = bitmap;
+    if (fgCacheRef.current?.key !== fgKey) {
+      if (fgCacheRef.current?.canvas) {
+        fgCacheRef.current.canvas.width = 0;
+        fgCacheRef.current.canvas.height = 0;
+      }
+      const needsHalving =
+        bitmap.width > drawRect.width * 1.9 &&
+        bitmap.height > drawRect.height * 1.9;
+      const halved = needsHalving
+        ? drawImageHighQuality(
+            bitmap,
+            bitmap.width,
+            bitmap.height,
+            targetFgW,
+            targetFgH,
+          )
+        : null;
+      fgCacheRef.current = {
+        key: fgKey,
+        canvas: halved,
+        width: targetFgW,
+        height: targetFgH,
+      };
+    }
+    if (fgCacheRef.current?.canvas) {
+      fgSource = fgCacheRef.current.canvas;
+    }
+
+    ctx.save();
+    ctx.clearRect(0, 0, PREVIEW_CANVAS_W, PREVIEW_CANVAS_H);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(backdropCanvas, 0, 0, PREVIEW_CANVAS_W, PREVIEW_CANVAS_H);
+
+    if (cfg.fitMode === 'contain') {
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = Math.max(6, Math.round((PREVIEW_CANVAS_W / 640) * 22));
+      ctx.shadowOffsetY = Math.max(2, Math.round((PREVIEW_CANVAS_W / 640) * 8));
+      ctx.drawImage(fgSource, drawRect.x, drawRect.y, drawRect.width, drawRect.height);
+      ctx.restore();
+    } else {
+      ctx.drawImage(fgSource, drawRect.x, drawRect.y, drawRect.width, drawRect.height);
+    }
+    ctx.restore();
+  }, []);
+
+  const schedulePreviewDraw = useCallback(() => {
+    if (panRafRef.current !== null) return;
+    panRafRef.current = window.requestAnimationFrame(() => {
+      panRafRef.current = null;
+      drawPreviewFrame();
+    });
+  }, [drawPreviewFrame]);
 
   useEffect(() => {
     return () => {
       loadTokenRef.current += 1;
+      if (panRafRef.current !== null) {
+        window.cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = null;
+      }
+      releaseCanvasCaches();
       bitmapRef.current?.close();
       bitmapRef.current = null;
     };
-  }, []);
+  }, [releaseCanvasCaches]);
 
   const loadImageBytes = useCallback(
     async (
@@ -260,12 +466,11 @@ function CoverEditorBody({
         }
 
         const smartFit = resolveSmartCoverFit(bitmap.width, bitmap.height);
+        offsetRef.current = { x: 0, y: 0 };
         replaceBitmap(bitmap);
         setFitMode(smartFit === 'contain-blur' ? 'contain' : 'fill');
         setBackdropMode('blur');
         setZoom(1);
-        setOffsetX(0);
-        setOffsetY(0);
         setActiveTab('image');
         if (markDirty) {
           setImageDirty(true);
@@ -287,12 +492,30 @@ function CoverEditorBody({
     [replaceBitmap],
   );
 
-  // Load current stored cover into the editor initially when present.
+  // Load current stored cover via assetUrl first, falling back to binary IPC.
   useEffect(() => {
     if (!item.cover_path || !isTauriRuntime()) return;
     let cancelled = false;
     setImageLoading(true);
-    void readStoredCoverBytes(item.cover_path)
+
+    const loadExistingCover = async (): Promise<Uint8Array | null> => {
+      if (existingCoverAssetUrl) {
+        try {
+          const response = await fetch(existingCoverAssetUrl);
+          if (response.ok) {
+            const buffer = await response.arrayBuffer();
+            if (buffer.byteLength > 0) {
+              return new Uint8Array(buffer);
+            }
+          }
+        } catch {
+          // Fall back to binary IPC if asset protocol fetch fails.
+        }
+      }
+      return readStoredCoverBytes(item.cover_path!);
+    };
+
+    void loadExistingCover()
       .then((bytes) => {
         if (cancelled || !bytes) {
           if (!cancelled) setImageLoading(false);
@@ -308,37 +531,14 @@ function CoverEditorBody({
     return () => {
       cancelled = true;
     };
-  }, [item.cover_path, loadImageBytes]);
+  }, [existingCoverAssetUrl, item.cover_path, loadImageBytes]);
 
   // Render live 2:3 preview canvas whenever image or framing controls change.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-draw cached backdrop + foreground whenever framing controls update.
   useEffect(() => {
     if (activeTab !== 'image' || !sourceBitmap || !canvasRef.current) return;
-    renderNormalizedCoverCanvas(
-      sourceBitmap,
-      sourceBitmap.width,
-      sourceBitmap.height,
-      {
-        fitMode,
-        backdropMode,
-        backdropColor,
-        zoom,
-        offsetX,
-        offsetY,
-      },
-      PREVIEW_CANVAS_W,
-      PREVIEW_CANVAS_H,
-      canvasRef.current,
-    );
-  }, [
-    activeTab,
-    backdropColor,
-    backdropMode,
-    fitMode,
-    offsetX,
-    offsetY,
-    sourceBitmap,
-    zoom,
-  ]);
+    drawPreviewFrame();
+  }, [activeTab, backdropColor, backdropMode, drawPreviewFrame, fitMode, sourceBitmap, zoom]);
 
   // Mouse wheel zoom on the preview frame (non-passive to prevent dialog scroll).
   useEffect(() => {
@@ -527,8 +727,8 @@ function CoverEditorBody({
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      startOffsetX: offsetX,
-      startOffsetY: offsetY,
+      startOffsetX: offsetRef.current.x,
+      startOffsetY: offsetRef.current.y,
     };
     setIsDraggingPan(true);
   };
@@ -557,13 +757,18 @@ function CoverEditorBody({
 
     const dx = event.clientX - pan.startX;
     const dy = event.clientY - pan.startY;
+    let moved = false;
     if (maxShiftX > 0.5) {
-      setOffsetX(clampOffset(pan.startOffsetX + dx / maxShiftX));
+      offsetRef.current.x = clampOffset(pan.startOffsetX + dx / maxShiftX);
+      moved = true;
     }
     if (maxShiftY > 0.5) {
-      setOffsetY(clampOffset(pan.startOffsetY + dy / maxShiftY));
+      offsetRef.current.y = clampOffset(pan.startOffsetY + dy / maxShiftY);
+      moved = true;
     }
-    setImageDirty(true);
+    if (moved) {
+      schedulePreviewDraw();
+    }
   };
 
   const handlePointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -574,13 +779,14 @@ function CoverEditorBody({
     }
     panStateRef.current = null;
     setIsDraggingPan(false);
+    setImageDirty(true);
   };
 
   const handleResetFraming = () => {
+    offsetRef.current = { x: 0, y: 0 };
     setZoom(1);
-    setOffsetX(0);
-    setOffsetY(0);
     setImageDirty(true);
+    schedulePreviewDraw();
   };
 
   const handleSelectStyle = useCallback(
@@ -718,8 +924,8 @@ function CoverEditorBody({
           backdropMode,
           backdropColor,
           zoom,
-          offsetX,
-          offsetY,
+          offsetX: offsetRef.current.x,
+          offsetY: offsetRef.current.y,
         },
         NORMALIZED_COVER_WIDTH,
         NORMALIZED_COVER_HEIGHT,
@@ -1113,7 +1319,7 @@ function CoverEditorBody({
               </div>
 
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                Al guardar se genera una portada WebP optimizada en 640×960 (2:3).
+                Al guardar se genera una portada WebP optimizada en {NORMALIZED_COVER_WIDTH}×{NORMALIZED_COVER_HEIGHT} (2:3).
                 {imageDirty ? '' : hasLocalBookFile ? ' También puedes pulsar «Extraer del archivo» para recuperar la original.' : ''}
               </p>
             </div>
@@ -1160,11 +1366,6 @@ function CoverEditorBody({
                 </div>
                 <div className="grid grid-cols-4 gap-2">
                   {FEATURED_COVER_PRESETS.map((featured) => {
-                    const thumbPreset = formatCoverPreset(
-                      featured.style,
-                      featured.palette,
-                      featured.options,
-                    );
                     const active =
                       !useAutoTemplate &&
                       selectedStyle === featured.style &&
@@ -1172,41 +1373,17 @@ function CoverEditorBody({
                       (customBg ?? undefined) === featured.options?.bg &&
                       (customAccent ?? undefined) === featured.options?.accent;
                     return (
-                      <button
+                      <FeaturedPresetThumb
                         key={featured.id}
-                        type="button"
-                        aria-label={`Diseño destacado ${featured.label}`}
-                        aria-pressed={active}
-                        onClick={() => handleSelectFeaturedPreset(featured)}
-                        className={cn(
-                          'group flex min-w-0 flex-col items-center gap-1 rounded-lg border p-1.5 transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                          active
-                            ? 'border-accent-brand bg-accent-brand/10 ring-1 ring-accent-brand/40'
-                            : 'border-border/80 bg-secondary/20 hover:border-border hover:bg-secondary/50',
-                        )}
-                      >
-                        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[5px] shadow-xs">
-                          <TypographicCover
-                            id={item.id}
-                            title={item.title}
-                            author={item.author}
-                            type={item.type}
-                            fileFormat={item.file_format}
-                            coverPreset={thumbPreset}
-                            className="rounded-none"
-                          />
-                        </div>
-                        <span
-                          className={cn(
-                            'w-full truncate text-center text-[10.5px]',
-                            active
-                              ? 'font-medium text-foreground'
-                              : 'text-muted-foreground group-hover:text-foreground',
-                          )}
-                        >
-                          {featured.label}
-                        </span>
-                      </button>
+                        featured={featured}
+                        active={active}
+                        id={item.id}
+                        title={item.title}
+                        author={item.author}
+                        type={item.type}
+                        fileFormat={item.file_format}
+                        onSelect={handleSelectFeaturedPreset}
+                      />
                     );
                   })}
                 </div>

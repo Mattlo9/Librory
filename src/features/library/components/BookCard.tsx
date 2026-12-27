@@ -1,4 +1,4 @@
-import { Check, Star } from 'lucide-react';
+import { BookOpen, Check, Star } from 'lucide-react';
 import { memo, useEffect, useRef, type MouseEvent } from 'react';
 import { CoverImage } from '@/components/ui/cover-image';
 import {
@@ -18,7 +18,7 @@ interface BookCardProps {
   onOpenContextMenu?: (item: LibraryItemWithRelations, x: number, y: number) => void;
 }
 
-const SINGLE_CLICK_DELAY_MS = 220;
+const SINGLE_CLICK_DELAY_MS = 140;
 
 const COVER_BOX_STYLE = {
   height: 'calc(var(--cover-w, 158px) * 1.5 + 16px)',
@@ -108,8 +108,14 @@ export const BookCard = memo(function BookCard({
       ? `Clic para ver ficha · Doble clic para leer ${item.file_format.toUpperCase()}`
       : undefined;
 
+  const handlePrefetch = () => {
+    actions.onPrefetchItem?.(item.id, canReadLocally);
+  };
+
   return (
     <div
+      onPointerEnter={handlePrefetch}
+      onPointerDown={handlePrefetch}
       onContextMenu={
         onOpenContextMenu
           ? (event) => {
@@ -125,7 +131,7 @@ export const BookCard = memo(function BookCard({
             }
           : undefined
       }
-      className="group relative flex w-full flex-col text-left [content-visibility:auto] [contain-intrinsic-size:auto_calc(var(--cover-w,158px)*1.5+64px)]"
+      className="group relative flex w-full flex-col text-left"
     >
       <div
         className="flex w-full items-end justify-center py-2"
@@ -213,6 +219,23 @@ export const BookCard = memo(function BookCard({
             actions={actions}
             triggerClassName="absolute top-2 right-2 z-10 flex size-7 items-center justify-center rounded-md border border-border/80 bg-popover/95 text-foreground shadow-sm opacity-0 outline-none transition-opacity hover:bg-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
           />
+
+          {canDoubleClickRead && !selectionActive ? (
+            <button
+              type="button"
+              aria-label={`Leer ${item.title}`}
+              title={`Leer ${item.file_format.toUpperCase()} ahora`}
+              onClick={(e) => {
+                e.stopPropagation();
+                clearPendingClick();
+                actions.onOpenReader?.(item.id);
+              }}
+              className="absolute bottom-2.5 left-2.5 z-10 inline-flex h-7 items-center gap-1 rounded-md border border-white/20 bg-zinc-950/88 px-2.5 text-[11px] font-medium text-white shadow-md opacity-0 outline-none transition-opacity hover:bg-accent-brand focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 group-focus-within:opacity-100"
+            >
+              <BookOpen className="size-3" />
+              <span>Leer</span>
+            </button>
+          ) : null}
         </div>
       </div>
 

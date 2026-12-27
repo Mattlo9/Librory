@@ -21,11 +21,12 @@ import { BackgroundEngines } from '@/app/BackgroundEngines';
 import {
   GlobalModalsHost,
   preloadCommandPalette,
+  preloadItemInspectorModal,
   type ShelfDialogState,
   type TagDialogState,
 } from '@/app/GlobalModalsHost';
 import { ImportHost, useImportTrigger } from '@/app/ImportHost';
-import { isSecondarySection } from '@/app/sections';
+import { isSecondarySection, type BuiltinSectionId } from '@/app/sections';
 import { ViewErrorBoundary } from '@/app/ViewErrorBoundary';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -43,12 +44,10 @@ import {
   useUpdateItem,
 } from '@/features/library/hooks/useLibraryMutations';
 import {
-  useEnsureStorageDirectories,
   useIsTauriRuntime,
-  useLibraryItems,
+  useLibraryBootstrap,
+  useLibraryViewSnapshot,
   useNavigationCounts,
-  useStatusCounts,
-  useTypeCounts,
 } from '@/features/library/hooks/useLibraryQueries';
 import { useSeedSampleLibrary } from '@/features/library/hooks/useSampleLibrary';
 import {
@@ -77,51 +76,76 @@ import type {
   TagWithCount,
 } from '@/types/domain';
 
-const LazyHighlightsView = lazy(() =>
+const loadHighlightsView = () =>
   import('@/features/highlights/components/HighlightsView').then((m) => ({
     default: m.HighlightsView,
-  })),
-);
-const LazyBookListView = lazy(() =>
+  }));
+const loadBookListView = () =>
   import('@/features/library/components/BookListView').then((m) => ({
     default: m.BookListView,
-  })),
-);
-const LazyBulkActionBar = lazy(() =>
+  }));
+const loadBulkActionBar = () =>
   import('@/features/library/components/BulkActionBar').then((m) => ({
     default: m.BulkActionBar,
-  })),
-);
-const LazyReaderWorkspaceView = lazy(() =>
+  }));
+const loadReaderWorkspaceView = () =>
   import('@/features/reader/components/ReaderWorkspaceView').then((m) => ({
     default: m.ReaderWorkspaceView,
-  })),
-);
-const LazyStatsView = lazy(() =>
+  }));
+const loadStatsView = () =>
   import('@/features/stats/components/StatsView').then((m) => ({
     default: m.StatsView,
-  })),
-);
-const LazyNotesView = lazy(() =>
+  }));
+const loadNotesView = () =>
   import('@/features/notes/components/NotesView').then((m) => ({
     default: m.NotesView,
-  })),
-);
-const LazyReviewView = lazy(() =>
+  }));
+const loadReviewView = () =>
   import('@/features/flashcards/components/ReviewView').then((m) => ({
     default: m.ReviewView,
-  })),
-);
-const LazyBookSearchView = lazy(() =>
+  }));
+const loadBookSearchView = () =>
   import('@/features/search/components/BookSearchView').then((m) => ({
     default: m.BookSearchView,
-  })),
-);
-const LazySettingsView = lazy(() =>
+  }));
+const loadSettingsView = () =>
   import('@/features/settings/components/SettingsView').then((m) => ({
     default: m.SettingsView,
-  })),
-);
+  }));
+
+const SECTION_PRELOADERS: Partial<Record<BuiltinSectionId, () => Promise<unknown>>> = {
+  highlights: loadHighlightsView,
+  review: loadReviewView,
+  search: loadBookSearchView,
+  notes: loadNotesView,
+  stats: loadStatsView,
+  settings: loadSettingsView,
+};
+
+function preloadSectionView(section: BuiltinSectionId): void {
+  const loader = SECTION_PRELOADERS[section];
+  if (loader) {
+    void loader();
+  }
+}
+
+export function preloadReaderWorkspaceView(): void {
+  void loadReaderWorkspaceView();
+}
+
+export function preloadBookListView(): void {
+  void loadBookListView();
+}
+
+const LazyHighlightsView = lazy(loadHighlightsView);
+const LazyBookListView = lazy(loadBookListView);
+const LazyBulkActionBar = lazy(loadBulkActionBar);
+const LazyReaderWorkspaceView = lazy(loadReaderWorkspaceView);
+const LazyStatsView = lazy(loadStatsView);
+const LazyNotesView = lazy(loadNotesView);
+const LazyReviewView = lazy(loadReviewView);
+const LazyBookSearchView = lazy(loadBookSearchView);
+const LazySettingsView = lazy(loadSettingsView);
 
 function ConnectedSidebarProvider({ children }: { children: ReactNode }) {
   const sidebarOpen = usePreferencesStore((s) => s.sidebarOpen);
@@ -268,9 +292,19 @@ function AppShellInner() {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const libraryQueriesEnabled = !readerTarget;
-  const shelvesQuery = useShelves();
-  const tagsQuery = useTags();
-  const navCountsQuery = useNavigationCounts(libraryQueriesEnabled);
+  const bootstrapQuery = useLibraryBootstrap(
+    activeSection,
+    activeTypeFilter,
+    activeStatusFilter,
+    sortBy,
+    libraryQueriesEnabled,
+  );
+  const bootstrapSettled = bootstrapQuery.isSuccess || bootstrapQuery.isError;
+  const sidebarQueriesEnabled = libraryQueriesEnabled && bootstrapSettled;
+
+  const shelvesQuery = useShelves(sidebarQueriesEnabled);
+  const tagsQuery = useTags(sidebarQueriesEnabled);
+  const navCountsQuery = useNavigationCounts(sidebarQueriesEnabled);
   const seedSample = useSeedSampleLibrary();
   const updateItem = useUpdateItem();
   const toggleItemFavorite = useToggleItemFavorite();
@@ -283,31 +317,25 @@ function AppShellInner() {
   const shelves = shelvesQuery.data ?? EMPTY_SHELVES;
   const tags = tagsQuery.data ?? EMPTY_TAGS;
   const navCounts = navCountsQuery.data ?? EMPTY_NAV_COUNTS;
+  const shelvesReady = bootstrapSettled || shelvesQuery.isFetched;
 
-  const typeCountsQuery = useTypeCounts(
-    activeSection,
-    shelves,
-    activeStatusFilter,
-    libraryQueriesEnabled,
-  );
-  const statusCountsQuery = useStatusCounts(
-    activeSection,
-    shelves,
-    activeTypeFilter,
-    libraryQueriesEnabled,
-  );
-  const itemsQuery = useLibraryItems(
+  const viewSnapshotQuery = useLibraryViewSnapshot(
     activeSection,
     shelves,
     activeTypeFilter,
     activeStatusFilter,
     sortBy,
-    libraryQueriesEnabled,
+    sidebarQueriesEnabled,
+    shelvesReady,
   );
 
-  const typeCounts = typeCountsQuery.data ?? EMPTY_TYPE_COUNTS;
-  const statusCounts = statusCountsQuery.data ?? EMPTY_STATUS_COUNTS;
-  const items = itemsQuery.data ?? EMPTY_ITEMS;
+  const typeCounts = viewSnapshotQuery.data?.counts_by_type ?? EMPTY_TYPE_COUNTS;
+  const statusCounts =
+    viewSnapshotQuery.data?.counts_by_status ?? EMPTY_STATUS_COUNTS;
+  const items = viewSnapshotQuery.data?.items ?? EMPTY_ITEMS;
+  const isLibraryLoading =
+    viewSnapshotQuery.isLoading ||
+    (bootstrapQuery.isLoading && !viewSnapshotQuery.data);
 
   const isGroupedGrid =
     viewMode === 'grid' &&
@@ -356,11 +384,16 @@ function AppShellInner() {
   }, [selectAllItems]);
 
   useGlobalShortcuts(tauriActive, importFromDialog, handleSelectAllVisible);
-  useEnsureStorageDirectories();
 
   const bookActions = useMemo<BookItemActions>(
     () => ({
       onSelect: setSelectedItemId,
+      onPrefetchItem: (_id, canReadLocally) => {
+        preloadItemInspectorModal();
+        if (canReadLocally) {
+          preloadReaderWorkspaceView();
+        }
+      },
       onOpenReader: openReader,
       onOpenReaderInSplit: (itemId) =>
         openReaderInSplit({ kind: 'book', itemId }),
@@ -466,6 +499,31 @@ function AppShellInner() {
     setItemPendingDelete(null);
   }, []);
 
+  const handleCreateRootShelf = useCallback(() => {
+    handleCreateShelf(null);
+  }, [handleCreateShelf]);
+
+  const handleOpenSaveArticle = useCallback(() => {
+    setSaveArticleDialogOpen(true);
+  }, [setSaveArticleDialogOpen]);
+
+  const handleImportFiles = useCallback(() => {
+    void importFromDialog();
+  }, [importFromDialog]);
+
+  const handleClearFilters = useCallback(() => {
+    setActiveTypeFilter('all');
+    setActiveStatusFilter('all');
+  }, [setActiveStatusFilter, setActiveTypeFilter]);
+
+  const handleGoAll = useCallback(() => {
+    navigate('all');
+  }, [navigate]);
+
+  const handleSeedSample = useCallback(() => {
+    seedSample.mutate();
+  }, [seedSample]);
+
   const handleBulkDeletedIds = useCallback(
     (ids: string[]) => {
       const currentSelected = useNavigationStore.getState().selectedItemId;
@@ -525,6 +583,7 @@ function AppShellInner() {
             onCreateTag={handleCreateTag}
             onEditTag={handleEditTag}
             onPreloadCommandPalette={preloadCommandPalette}
+            onPreloadSection={preloadSectionView}
           />
 
           <SidebarInset className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden bg-background">
@@ -533,8 +592,9 @@ function AppShellInner() {
               showViewControls={!isSecondaryView}
               isImporting={isImporting}
               onImportFiles={importFromDialog}
-              onSaveWebArticle={() => setSaveArticleDialogOpen(true)}
+              onSaveWebArticle={handleOpenSaveArticle}
               onPreloadCommandPalette={preloadCommandPalette}
+              onPreloadListView={preloadBookListView}
             />
 
             {!isSecondaryView ? (
@@ -594,14 +654,14 @@ function AppShellInner() {
                       onOpenReader={openReader}
                       onSelectShelf={handleSelectShelf}
                       onNavigateSection={navigate}
-                      onImportFiles={() => void importFromDialog()}
+                      onImportFiles={handleImportFiles}
                     />
                   </Suspense>
                 ) : isSettingsView ? (
                   <Suspense fallback={LIBRARY_LOADING_SKELETON}>
                     <LazySettingsView />
                   </Suspense>
-                ) : itemsQuery.isLoading ? (
+                ) : isLibraryLoading ? (
                   LIBRARY_LOADING_SKELETON
                 ) : items.length === 0 ? (
                   <div className="px-6 py-16">
@@ -616,7 +676,7 @@ function AppShellInner() {
                               type="button"
                               size="sm"
                               disabled={isImporting}
-                              onClick={() => void importFromDialog()}
+                              onClick={handleImportFiles}
                             >
                               <Upload className="size-4" />
                               Importar PDF / EPUB
@@ -625,7 +685,7 @@ function AppShellInner() {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => setSaveArticleDialogOpen(true)}
+                              onClick={handleOpenSaveArticle}
                             >
                               <Globe className="size-4" />
                               Guardar artículo web
@@ -634,7 +694,7 @@ function AppShellInner() {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => handleCreateShelf(null)}
+                              onClick={handleCreateRootShelf}
                             >
                               <FolderPlus className="size-4" />
                               Nueva estantería
@@ -644,7 +704,7 @@ function AppShellInner() {
                               variant="ghost"
                               size="sm"
                               disabled={seedSample.isPending}
-                              onClick={() => seedSample.mutate()}
+                              onClick={handleSeedSample}
                             >
                               <Sparkles className="size-4" />
                               {seedSample.isPending
@@ -675,10 +735,7 @@ function AppShellInner() {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => {
-                                setActiveTypeFilter('all');
-                                setActiveStatusFilter('all');
-                              }}
+                              onClick={handleClearFilters}
                             >
                               Limpiar filtros
                             </Button>
@@ -687,7 +744,7 @@ function AppShellInner() {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => navigate('all')}
+                              onClick={handleGoAll}
                             >
                               Volver a All Books
                             </Button>
@@ -744,14 +801,14 @@ function AppShellInner() {
       <GlobalModalsHost
         shelves={shelves}
         tags={tags}
-        libraryQueriesEnabled={libraryQueriesEnabled}
+        libraryQueriesEnabled={sidebarQueriesEnabled}
         shelfDialogState={shelfDialogState}
         onShelfDialogOpenChange={handleShelfDialogOpenChange}
         tagDialogState={tagDialogState}
         onTagDialogOpenChange={handleTagDialogOpenChange}
         itemPendingDelete={itemPendingDelete}
         onClearPendingDelete={handleClearPendingDelete}
-        onCreateShelf={() => handleCreateShelf(null)}
+        onCreateShelf={handleCreateRootShelf}
         onCreateTag={handleCreateTag}
       />
 

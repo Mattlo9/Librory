@@ -1,8 +1,9 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { bumpCoverNonce } from '@/features/library/hooks/useAssetUrl';
 import {
   findCachedItemById,
   patchItemInCaches,
+  patchNavCountsDelta,
 } from '@/features/library/hooks/useLibraryQueries';
 import {
   invalidateItemsBulkStatus,
@@ -23,6 +24,7 @@ import {
 } from '@/services/shelfRepository';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import { useSelectionStore } from '@/store/selectionStore';
 import type {
@@ -30,9 +32,94 @@ import type {
   ItemStatus,
   LibraryItem,
   LibraryItemWithRelations,
+  LibraryViewSnapshotPayload,
+  NavigationCounts,
   SaveReadingProgressInput,
   UpdateItemInput,
 } from '@/types/domain';
+
+interface LibraryItemCacheSnapshot {
+  previousLists: Array<[readonly unknown[], LibraryItemWithRelations[] | undefined]>;
+  previousSnapshots: Array<[readonly unknown[], LibraryViewSnapshotPayload | undefined]>;
+  previousDetail: LibraryItemWithRelations | null | undefined;
+  previousNavCounts: Array<[readonly unknown[], NavigationCounts | undefined]>;
+  previousStatusCounts: Array<[readonly unknown[], Record<ItemStatus | 'all', number> | undefined]>;
+}
+
+function captureItemCacheSnapshot(
+  queryClient: QueryClient,
+  id: string,
+): LibraryItemCacheSnapshot {
+  return {
+    previousLists: queryClient.getQueriesData<LibraryItemWithRelations[]>({
+      queryKey: queryKeys.itemsRoot,
+    }),
+    previousSnapshots: queryClient.getQueriesData<LibraryViewSnapshotPayload>({
+      queryKey: queryKeys.libraryViewSnapshotRoot,
+    }),
+    previousDetail: queryClient.getQueryData<LibraryItemWithRelations | null>(
+      queryKeys.itemDetail(id),
+    ),
+    previousNavCounts: queryClient.getQueriesData<NavigationCounts>({
+      queryKey: queryKeys.navCountsRoot,
+    }),
+    previousStatusCounts: queryClient.getQueriesData<Record<ItemStatus | 'all', number>>({
+      queryKey: queryKeys.statusCountsRoot,
+    }),
+  };
+}
+
+function restoreItemCacheSnapshot(
+  queryClient: QueryClient,
+  id: string,
+  snapshot: LibraryItemCacheSnapshot,
+): void {
+  for (const [queryKey, data] of snapshot.previousLists) {
+    queryClient.setQueryData(queryKey, data);
+  }
+  for (const [queryKey, data] of snapshot.previousSnapshots) {
+    queryClient.setQueryData(queryKey, data);
+  }
+  if (snapshot.previousDetail !== undefined) {
+    queryClient.setQueryData(queryKeys.itemDetail(id), snapshot.previousDetail);
+  }
+  for (const [queryKey, data] of snapshot.previousNavCounts) {
+    queryClient.setQueryData(queryKey, data);
+  }
+  for (const [queryKey, data] of snapshot.previousStatusCounts) {
+    queryClient.setQueryData(queryKey, data);
+  }
+}
+
+function patchStatusCountsDelta(
+  queryClient: QueryClient,
+  prevStatus: ItemStatus,
+  nextStatus: ItemStatus,
+): void {
+  if (prevStatus === nextStatus) return;
+
+  const updateMap = (prev: Record<ItemStatus | 'all', number>) => ({
+    ...prev,
+    [prevStatus]: Math.max(0, (prev[prevStatus] ?? 0) - 1),
+    [nextStatus]: (prev[nextStatus] ?? 0) + 1,
+  });
+
+  queryClient.setQueriesData<Record<ItemStatus | 'all', number>>(
+    { queryKey: queryKeys.statusCountsRoot },
+    (prev) => (prev ? updateMap(prev) : prev),
+  );
+  queryClient.setQueriesData<LibraryViewSnapshotPayload>(
+    { queryKey: queryKeys.libraryViewSnapshotRoot },
+    (prev) =>
+      prev
+        ? { ...prev, counts_by_status: updateMap(prev.counts_by_status) }
+        : prev,
+  );
+}
+
+function isFavoritesViewQuery(query: { queryKey: readonly unknown[] }): boolean {
+  return query.queryKey[2] === 'favorites';
+}
 
 function cleanupStoresAfterItemDeletion(deletedIds: readonly string[]): void {
   if (deletedIds.length === 0) return;
@@ -74,19 +161,34 @@ export function useCreateItem() {
     mutationFn: (input: CreateItemInput) => createItem(input),
     onSuccess: () => {
       void Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.readingStats }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.activityStatsRoot }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.readingStats,
+          refetchType: 'none',
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.activityStatsRoot,
+          refetchType: 'none',
+        }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.pomodoroBookOptions,
+          refetchType: 'none',
         }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.searchBookOptions }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.searchBookOptions,
+          refetchType: 'none',
+        }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.searchFtsRoot,
-          refetchType: 'active',
+          refetchType: 'none',
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.commandPaletteSearchRoot,
+          refetchType: 'none',
         }),
       ]);
     },
@@ -98,6 +200,43 @@ export function useUpdateItem() {
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: UpdateItemInput }) =>
       updateItem(id, patch),
+    onMutate: async ({ id, patch }) => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: queryKeys.itemsRoot }),
+        queryClient.cancelQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
+        queryClient.cancelQueries({ queryKey: queryKeys.itemDetail(id) }),
+      ]);
+
+      const snapshot = captureItemCacheSnapshot(queryClient, id);
+      const previous = findCachedItemById(queryClient, id);
+
+      if (previous) {
+        patchItemInCaches(queryClient, {
+          ...previous,
+          ...patch,
+        });
+
+        const navDelta: Partial<Record<keyof NavigationCounts, number>> = {};
+        if (patch.is_favorite !== undefined && patch.is_favorite !== previous.is_favorite) {
+          navDelta.favorites = patch.is_favorite === 1 ? 1 : -1;
+        }
+        if (patch.status !== undefined && patch.status !== previous.status) {
+          if (previous.status === 'inbox') {
+            navDelta.inbox = -1;
+          } else if (patch.status === 'inbox') {
+            navDelta.inbox = 1;
+          }
+          patchStatusCountsDelta(queryClient, previous.status, patch.status);
+        }
+        patchNavCountsDelta(queryClient, navDelta);
+      }
+
+      return { snapshot, previous };
+    },
+    onError: (_error, variables, context) => {
+      if (!context) return;
+      restoreItemCacheSnapshot(queryClient, variables.id, context.snapshot);
+    },
     onSuccess: (updated, variables) => {
       if (updated) {
         patchItemInCaches(queryClient, updated);
@@ -110,6 +249,7 @@ export function useUpdateItem() {
           .syncBookTitle(updated.id, updated.title);
       }
 
+      const sortBy = usePreferencesStore.getState().sortBy;
       const hasTitleOrAuthor =
         patch.title !== undefined || patch.author !== undefined;
       const hasType = patch.type !== undefined;
@@ -127,20 +267,34 @@ export function useUpdateItem() {
 
       const invalidations: Array<Promise<void>> = [];
 
-      if (
+      const shouldRefetchItems =
         hasTitleOrAuthor ||
         hasType ||
         hasStatus ||
-        hasFavorite ||
-        hasRating ||
         hasPublicationYear ||
-        hasLastOpened
-      ) {
+        hasLastOpened ||
+        (hasRating && sortBy === 'rating_desc');
+
+      if (shouldRefetchItems) {
         invalidations.push(
+          queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
           queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
         );
+      } else if (hasFavorite) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.libraryViewSnapshotRoot,
+            predicate: isFavoritesViewQuery,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.itemsRoot,
+            predicate: isFavoritesViewQuery,
+          }),
+        );
       }
-      if (hasType || hasStatus || hasFavorite || hasLastOpened) {
+
+      // Skip typeCounts / statusCounts refetches when only is_favorite or rating changes.
+      if (hasType || hasStatus || hasLastOpened) {
         invalidations.push(
           queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
           queryClient.invalidateQueries({
@@ -148,7 +302,7 @@ export function useUpdateItem() {
           }),
         );
       }
-      if (hasStatus || hasFavorite || hasLastOpened) {
+      if (hasStatus || hasLastOpened) {
         invalidations.push(
           queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
         );
@@ -157,33 +311,86 @@ export function useUpdateItem() {
         invalidations.push(
           queryClient.invalidateQueries({
             queryKey: queryKeys.searchFtsRoot,
-            refetchType: 'active',
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.commandPaletteSearchRoot,
+            refetchType: 'none',
           }),
         );
       }
       if (hasTitleOrAuthor || hasType) {
         invalidations.push(
-          queryClient.invalidateQueries({ queryKey: queryKeys.highlights }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.bookmarks }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.highlights,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.bookmarks,
+            refetchType: 'none',
+          }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.searchBookmarksFtsRoot,
-            refetchType: 'active',
+            refetchType: 'none',
           }),
         );
       }
       if (hasTitleOrAuthor) {
         invalidations.push(
-          queryClient.invalidateQueries({ queryKey: queryKeys.notesMeta }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.notes }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.noteDetailRoot }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.itemNotesRoot }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.studyStatsRoot }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.notesMeta,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.notes,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.noteDetailRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.itemNotesRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.studyStatsRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.flashcardsRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.dueFlashcardsRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.searchBookOptions,
+            refetchType: 'none',
+          }),
+        );
+      } else if (hasType) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.searchBookOptions,
+            refetchType: 'none',
+          }),
         );
       }
       if (hasTitleOrAuthor || hasStatus) {
         invalidations.push(
           queryClient.invalidateQueries({
             queryKey: queryKeys.pomodoroBookOptions,
+            refetchType: 'none',
           }),
         );
       }
@@ -191,6 +398,7 @@ export function useUpdateItem() {
         invalidations.push(
           queryClient.invalidateQueries({
             queryKey: queryKeys.activityStatsRoot,
+            refetchType: 'none',
           }),
         );
       }
@@ -204,7 +412,10 @@ export function useUpdateItem() {
         hasCover
       ) {
         invalidations.push(
-          queryClient.invalidateQueries({ queryKey: queryKeys.readingStats }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.readingStats,
+            refetchType: 'none',
+          }),
         );
       }
       if (hasCover) {
@@ -220,30 +431,6 @@ export function useUpdateItem() {
         invalidations.push(
           queryClient.invalidateQueries({
             queryKey: queryKeys.itemDetail(variables.id),
-          }),
-        );
-      }
-
-      if (hasTitleOrAuthor) {
-        invalidations.push(
-          queryClient.invalidateQueries({ queryKey: queryKeys.flashcardsRoot }),
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.dueFlashcardsRoot,
-          }),
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.bookContentSearchRoot,
-          }),
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.searchBookOptions,
-          }),
-        );
-      } else if (hasType) {
-        invalidations.push(
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.bookContentSearchRoot,
-          }),
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.searchBookOptions,
           }),
         );
       }
@@ -264,7 +451,7 @@ export function useDeleteItem() {
     },
     onSuccess: (_data, id) => {
       cleanupStoresAfterItemDeletion([id]);
-      void invalidateItemsDelete(queryClient);
+      void invalidateItemsDelete(queryClient, [id]);
     },
   });
 }
@@ -313,7 +500,7 @@ export function useBulkDeleteItems() {
     },
     onSuccess: (_data, ids) => {
       cleanupStoresAfterItemDeletion(ids);
-      void invalidateItemsDelete(queryClient);
+      void invalidateItemsDelete(queryClient, ids);
     },
   });
 }
@@ -326,59 +513,51 @@ export function useToggleItemFavorite() {
     onMutate: async ({ id, isFavorite }) => {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: queryKeys.itemsRoot }),
+        queryClient.cancelQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
         queryClient.cancelQueries({ queryKey: queryKeys.itemDetail(id) }),
       ]);
 
-      const previousLists = queryClient.getQueriesData<
-        LibraryItemWithRelations[]
-      >({ queryKey: queryKeys.itemsRoot });
-      const previousDetail = queryClient.getQueryData<
-        LibraryItemWithRelations | null
-      >(queryKeys.itemDetail(id));
-
+      const snapshot = captureItemCacheSnapshot(queryClient, id);
+      const previous = findCachedItemById(queryClient, id);
       const nextFavorite = isFavorite ? 1 : 0;
 
-      queryClient.setQueryData<LibraryItemWithRelations | null>(
-        queryKeys.itemDetail(id),
-        (prev) => (prev ? { ...prev, is_favorite: nextFavorite } : prev),
-      );
-      queryClient.setQueriesData<LibraryItemWithRelations[]>(
-        { queryKey: queryKeys.itemsRoot },
-        (prev) => {
-          if (!prev) return prev;
-          let changed = false;
-          const next = prev.map((entry) => {
-            if (entry.id !== id) return entry;
-            changed = true;
-            return { ...entry, is_favorite: nextFavorite };
+      if (previous) {
+        patchItemInCaches(queryClient, {
+          ...previous,
+          is_favorite: nextFavorite,
+        });
+        if (previous.is_favorite !== nextFavorite) {
+          patchNavCountsDelta(queryClient, {
+            favorites: nextFavorite === 1 ? 1 : -1,
           });
-          return changed ? next : prev;
-        },
-      );
+        }
+      } else {
+        queryClient.setQueryData<LibraryItemWithRelations | null>(
+          queryKeys.itemDetail(id),
+          (prev) => (prev ? { ...prev, is_favorite: nextFavorite } : prev),
+        );
+      }
 
-      return { previousLists, previousDetail };
+      return { snapshot };
     },
     onError: (_error, variables, context) => {
       if (!context) return;
-      for (const [queryKey, data] of context.previousLists) {
-        queryClient.setQueryData(queryKey, data);
-      }
-      if (context.previousDetail !== undefined) {
-        queryClient.setQueryData(
-          queryKeys.itemDetail(variables.id),
-          context.previousDetail,
-        );
-      }
+      restoreItemCacheSnapshot(queryClient, variables.id, context.snapshot);
     },
     onSuccess: (updated) => {
       if (updated) {
         patchItemInCaches(queryClient, updated);
       }
+      // Only refresh active favorites views; skip typeCounts/statusCounts completely.
       void Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.typeCountsRoot }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.libraryViewSnapshotRoot,
+          predicate: isFavoritesViewQuery,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.itemsRoot,
+          predicate: isFavoritesViewQuery,
+        }),
       ]);
     },
   });
@@ -407,6 +586,7 @@ export function useRegenerateItemCover() {
         ]);
       } else {
         void Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
           queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.itemDetail(item.id),
@@ -446,6 +626,7 @@ export function useSaveCustomItemCover() {
         ]);
       } else {
         void Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
           queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.itemDetail(item.id),
@@ -485,6 +666,7 @@ export function useApplyItemCoverPreset() {
         ]);
       } else {
         void Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
           queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.itemDetail(item.id),
@@ -518,6 +700,7 @@ export function useClearItemCover() {
         ]);
       } else {
         void Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
           queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.itemDetail(item.id),
@@ -537,6 +720,7 @@ export function useOpenBookExternally() {
     },
     onSuccess: (_data, item) => {
       void Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
         queryClient.invalidateQueries({
@@ -590,9 +774,15 @@ export function useSaveReadingProgress() {
           }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.pomodoroBookOptions,
+            refetchType: 'none',
           }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.activityStatsRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.libraryViewSnapshotRoot,
+            refetchType: 'active',
           }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.itemsRoot,

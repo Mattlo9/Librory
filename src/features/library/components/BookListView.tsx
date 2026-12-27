@@ -1,9 +1,10 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, Star } from 'lucide-react';
+import { BookOpen, Check, Star } from 'lucide-react';
 import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,7 +24,6 @@ import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_SINGULAR } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import type {
   LibraryItemWithRelations,
@@ -73,7 +73,7 @@ function takeResolvedNames(
   return result;
 }
 
-const SINGLE_CLICK_DELAY_MS = 220;
+const SINGLE_CLICK_DELAY_MS = 140;
 
 const BookListRow = memo(function BookListRow({
   item,
@@ -159,8 +159,14 @@ const BookListRow = memo(function BookListRow({
     }
   };
 
+  const handlePrefetch = () => {
+    actions.onPrefetchItem?.(item.id, canReadLocally);
+  };
+
   return (
     <div
+      onPointerEnter={handlePrefetch}
+      onPointerDown={handlePrefetch}
       onContextMenu={(event) => {
         event.preventDefault();
         let x = event.clientX;
@@ -173,7 +179,7 @@ const BookListRow = memo(function BookListRow({
         onOpenContextMenu(item, x, y);
       }}
       className={cn(
-        'group grid w-full grid-cols-[24px_var(--list-cover-w,56px)_minmax(0,2fr)_minmax(0,1.3fr)_120px_100px_110px_64px] items-center gap-4 rounded-lg px-3 py-2.5 text-left transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_var(--list-row-h,96px)]',
+        'group grid w-full grid-cols-[24px_var(--list-cover-w,56px)_minmax(0,2fr)_minmax(0,1.3fr)_120px_100px_110px_124px] items-center gap-4 rounded-lg px-3 py-2.5 text-left transition-colors',
         selected
           ? 'bg-accent-brand/10 ring-1 ring-inset ring-accent-brand/40 hover:bg-accent-brand/15'
           : 'hover:bg-secondary/70 focus-within:bg-secondary/70',
@@ -296,6 +302,23 @@ const BookListRow = memo(function BookListRow({
       </button>
 
       <div className="flex items-center justify-end gap-1">
+        {canDoubleClickRead && !selectionActive ? (
+          <button
+            type="button"
+            aria-label={`Leer ${item.title}`}
+            title={`Leer ${item.file_format.toUpperCase()} ahora`}
+            onClick={(e) => {
+              e.stopPropagation();
+              clearPendingClick();
+              actions.onOpenReader?.(item.id);
+            }}
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground opacity-0 shadow-xs outline-none transition-opacity hover:border-accent-brand/50 hover:bg-accent-brand hover:text-white focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 group-focus-within:opacity-100"
+          >
+            <BookOpen className="size-3" />
+            <span>Leer</span>
+          </button>
+        ) : null}
+
         <button
           type="button"
           aria-label={
@@ -339,9 +362,7 @@ export const BookListView = memo(function BookListView({
   scrollContainerRef,
 }: BookListViewProps) {
   const listCoverSize = usePreferencesStore((s) => s.listCoverSize);
-  const liveListCoverSize = useNavigationStore((s) => s.liveListCoverSize);
-  const effectiveCoverSize = liveListCoverSize ?? listCoverSize;
-  const compactCover = effectiveCoverSize < 64;
+  const compactCover = listCoverSize < 64;
   const [contextMenu, setContextMenu] = useState<BookContextMenuState | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -365,15 +386,15 @@ export const BookListView = memo(function BookListView({
     [tags],
   );
 
-  const rowHeight = Math.round(effectiveCoverSize * 1.5 + 22);
+  const rowHeight = Math.round(listCoverSize * 1.5 + 22);
 
   const listStyle = useMemo(
     () =>
       ({
-        '--list-cover-w': `var(--list-cover-w-live, ${effectiveCoverSize}px)`,
+        '--list-cover-w': `var(--list-cover-w-live, ${listCoverSize}px)`,
         '--list-row-h': `var(--list-row-h-live, ${rowHeight}px)`,
       }) as CSSProperties,
-    [effectiveCoverSize, rowHeight],
+    [listCoverSize, rowHeight],
   );
 
   const virtualizer = useVirtualizer({
@@ -384,14 +405,19 @@ export const BookListView = memo(function BookListView({
       null,
     getItemKey: (index) => items[index]!.id,
     estimateSize: () => rowHeight,
-    overscan: 8,
+    overscan: 4,
   });
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-measure virtualizer when committed row height changes.
+  useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [rowHeight, virtualizer]);
 
   const virtualRows = virtualizer.getVirtualItems();
 
   return (
     <div ref={containerRef} className="px-6 py-4" style={listStyle}>
-      <div className="mb-1 grid grid-cols-[24px_var(--list-cover-w,56px)_minmax(0,2fr)_minmax(0,1.3fr)_120px_100px_110px_64px] gap-4 border-b border-border px-3 pb-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+      <div className="mb-1 grid grid-cols-[24px_var(--list-cover-w,56px)_minmax(0,2fr)_minmax(0,1.3fr)_120px_100px_110px_124px] gap-4 border-b border-border px-3 pb-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
         <span />
         <span />
         <span>Título y autor</span>

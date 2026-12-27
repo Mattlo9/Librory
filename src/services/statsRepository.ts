@@ -6,6 +6,9 @@ import type {
   ActivityRange,
   ActivityStatsSnapshot,
   ReadingStatsSnapshot,
+  StatsDashboardPayload,
+  StudyEvolutionGranularity,
+  StudyStatsRange,
 } from '@/types/domain';
 
 const MONTH_SHORT_FMT = new Intl.DateTimeFormat('es', { month: 'short' });
@@ -98,4 +101,21 @@ export async function getActivityStats(
     buckets: decorateActivityBuckets(payload.buckets, payload.range),
     totals: payload.totals,
   };
+}
+
+/**
+ * Fetches reading, activity, study overview, and study evolution stats in a single SQLite IPC.
+ */
+export async function getStatsDashboard(options: {
+  activityRange: ActivityRange;
+  studyRange: StudyStatsRange;
+  granularity: StudyEvolutionGranularity;
+  localDate?: string;
+}): Promise<StatsDashboardPayload> {
+  return invokeCommand('db_get_stats_dashboard', {
+    activityRange: options.activityRange,
+    studyRange: options.studyRange,
+    granularity: options.granularity,
+    localDate: options.localDate ?? formatLocalDateKey(new Date()),
+  });
 }

@@ -88,6 +88,7 @@ interface SidebarProps {
   onCreateTag: () => void;
   onEditTag: (tag: TagWithCount) => void;
   onPreloadCommandPalette?: () => void;
+  onPreloadSection?: (section: BuiltinSectionId) => void;
 }
 
 interface MenuAnchorRect {
@@ -114,27 +115,40 @@ const SECTION_ICONS: Record<BuiltinSectionId, ReactNode> = {
   settings: <Settings className="size-4" />,
 };
 
+const LIBRARY_AND_WORKSPACE_SECTIONS = SECTION_REGISTRY.filter(
+  (entry) => entry.sidebarGroup !== 'system',
+);
+
 interface PrimaryNavItemProps {
+  sectionId: BuiltinSectionId;
   icon: ReactNode;
   label: string;
   count?: number;
-  active: boolean;
   onSelect: () => void;
+  onPreload?: (section: BuiltinSectionId) => void;
 }
 
 const PrimaryNavItem = memo(function PrimaryNavItem({
+  sectionId,
   icon,
   label,
   count,
-  active,
   onSelect,
+  onPreload,
 }: PrimaryNavItemProps) {
+  const active = useNavigationStore((s) => s.activeSection === sectionId);
+  const handlePrefetch = useCallback(() => {
+    onPreload?.(sectionId);
+  }, [onPreload, sectionId]);
+
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         isActive={active}
         aria-current={active ? 'page' : undefined}
         tooltip={label}
+        onMouseEnter={onPreload ? handlePrefetch : undefined}
+        onFocus={onPreload ? handlePrefetch : undefined}
         onClick={onSelect}
         className={cn(
           'h-8 rounded-md px-2.5 text-[13px] transition-colors',
@@ -372,8 +386,8 @@ export const Sidebar = memo(function Sidebar({
   onCreateTag,
   onEditTag,
   onPreloadCommandPalette,
+  onPreloadSection,
 }: SidebarProps) {
-  const activeSection = useNavigationStore((s) => s.activeSection);
   const navigate = useNavigationStore((s) => s.navigate);
   const setCommandPaletteOpen = useNavigationStore((s) => s.setCommandPaletteOpen);
 
@@ -407,6 +421,10 @@ export const Sidebar = memo(function Sidebar({
   const handleSelectTag = useCallback(
     (tagId: string) => navigate({ kind: 'tag', tagId }),
     [navigate],
+  );
+  const handleCreateRootShelf = useCallback(
+    () => onCreateShelf(null),
+    [onCreateShelf],
   );
   const handleOpenShelfMenu = useCallback(
     (shelf: ShelfWithCount, rect: MenuAnchorRect) => {
@@ -479,11 +497,10 @@ export const Sidebar = memo(function Sidebar({
             <nav aria-label="Navegación principal">
               <SidebarGroup className="py-1.5">
                 <SidebarMenu className="gap-0.5">
-                  {SECTION_REGISTRY.filter(
-                    (entry) => entry.sidebarGroup !== 'system',
-                  ).map((entry) => (
+                  {LIBRARY_AND_WORKSPACE_SECTIONS.map((entry) => (
                     <PrimaryNavItem
                       key={entry.id}
+                      sectionId={entry.id}
                       icon={SECTION_ICONS[entry.id]}
                       label={entry.id === 'search' ? 'Buscar texto' : entry.label}
                       count={
@@ -491,8 +508,8 @@ export const Sidebar = memo(function Sidebar({
                           ? navCounts[entry.navCountKey]
                           : undefined
                       }
-                      active={activeSection === entry.id}
                       onSelect={navActions[entry.id]}
+                      onPreload={onPreloadSection}
                     />
                   ))}
                 </SidebarMenu>
@@ -553,7 +570,7 @@ export const Sidebar = memo(function Sidebar({
                 <SidebarGroupAction
                   title="Nueva estantería"
                   aria-label="Nueva estantería"
-                  onClick={() => onCreateShelf(null)}
+                  onClick={handleCreateRootShelf}
                 >
                   <Plus className="size-3.5" />
                 </SidebarGroupAction>
@@ -586,10 +603,11 @@ export const Sidebar = memo(function Sidebar({
         <SidebarFooter className="space-y-1.5 border-t border-sidebar-border px-2 py-2">
           <SidebarMenu className="gap-0.5">
             <PrimaryNavItem
+              sectionId="settings"
               icon={SECTION_ICONS.settings}
               label="Ajustes"
-              active={activeSection === 'settings'}
               onSelect={navActions.settings}
+              onPreload={onPreloadSection}
             />
           </SidebarMenu>
           <div className="px-1 group-data-[collapsible=icon]:hidden">
