@@ -77,16 +77,18 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
   }, []);
 
   const statsQuery = useFlashcardStats(localDate, true);
-  const allCardsQuery = useFlashcardsList(true);
+  const allCardsQuery = useFlashcardsList(activeTab === 'deck');
   const dueCardsQuery = useDueFlashcards(localDate, selectedItemId, true);
 
   const stats = statsQuery.data;
   const allCards = allCardsQuery.data ?? [];
   const dueCards = dueCardsQuery.data ?? [];
+  const hasLoadedAllCards = allCardsQuery.data !== undefined;
 
   const bookOptions = useMemo(() => {
+    const source = hasLoadedAllCards ? allCards : dueCards;
     const byId = new Map<string, string>();
-    for (const c of allCards) {
+    for (const c of source) {
       if (c.item_id && c.item_title && !byId.has(c.item_id)) {
         byId.set(c.item_id, c.item_title);
       }
@@ -94,13 +96,19 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
     return Array.from(byId.entries())
       .map(([id, title]) => ({ id, title }))
       .sort((a, b) => TITLE_COLLATOR.compare(a.title, b.title));
-  }, [allCards]);
+  }, [hasLoadedAllCards, allCards, dueCards]);
 
-  const cardsForAnkiExport = useMemo(() => {
+  const activeCardCountForAnki = useMemo(() => {
+    if (!hasLoadedAllCards) {
+      return Math.max(
+        0,
+        (stats?.totalCards ?? 0) - (stats?.suspendedCards ?? 0),
+      );
+    }
     const active = allCards.filter((c) => c.is_suspended === 0);
-    if (!selectedItemId) return active;
-    return active.filter((c) => c.item_id === selectedItemId);
-  }, [allCards, selectedItemId]);
+    if (!selectedItemId) return active.length;
+    return active.filter((c) => c.item_id === selectedItemId).length;
+  }, [hasLoadedAllCards, allCards, selectedItemId, stats?.totalCards, stats?.suspendedCards]);
 
   const handleOpenCreateNew = useCallback(() => {
     setEditingCard(null);
@@ -124,7 +132,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
   );
 
   const handleExportAnki = useCallback(async () => {
-    if (cardsForAnkiExport.length === 0 || isExporting) return;
+    if (activeCardCountForAnki === 0 || isExporting) return;
     setIsExporting(true);
     try {
       const report = await exportFlashcardsToAnkiTsv({
@@ -142,7 +150,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
     } finally {
       setIsExporting(false);
     }
-  }, [cardsForAnkiExport.length, isExporting, selectedItemId, showNotice]);
+  }, [activeCardCountForAnki, isExporting, selectedItemId, showNotice]);
 
   const dueCountForTab = selectedItemId
     ? dueCards.length
@@ -256,7 +264,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
               variant="secondary"
               className="h-4 rounded px-1.5 font-mono text-[10px] tabular-nums"
             >
-              {allCards.length}
+              {hasLoadedAllCards ? allCards.length : (stats?.totalCards ?? 0)}
             </Badge>
           </button>
         </div>
@@ -297,7 +305,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
             type="button"
             variant="outline"
             size="sm"
-            disabled={cardsForAnkiExport.length === 0 || isExporting}
+            disabled={activeCardCountForAnki === 0 || isExporting}
             onClick={() => void handleExportAnki()}
             title="Exportar tarjetas activas en formato TSV compatible con Anki"
             className="h-8 gap-1.5 px-2.5 text-xs"

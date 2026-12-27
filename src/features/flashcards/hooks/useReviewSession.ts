@@ -11,10 +11,19 @@ export interface ReviewSessionState {
   passedCount: number;
 }
 
+export interface RatingRollbackSnapshot {
+  card: FlashcardWithItem;
+  rating: ReviewRating;
+  wasRequeued: boolean;
+  wasCompleted: boolean;
+}
+
 type ReviewSessionAction =
   | { type: 'SYNC'; scopeKey: string; dueCards: FlashcardWithItem[] }
   | { type: 'RATE_AGAIN'; cardId: string; updatedCard?: FlashcardWithItem }
   | { type: 'RATE_PASS'; cardId: string }
+  | { type: 'REFRESH_CARD'; updatedCard: FlashcardWithItem }
+  | { type: 'ROLLBACK_RATING'; snapshot: RatingRollbackSnapshot }
   | { type: 'SUSPEND'; cardId: string }
   | { type: 'RESTART'; scopeKey: string; dueCards: FlashcardWithItem[] };
 
@@ -111,6 +120,38 @@ function reviewSessionReducer(
       };
     }
 
+    case 'REFRESH_CARD': {
+      const idx = state.queue.findIndex((c) => c.id === action.updatedCard.id);
+      if (idx < 0) return state;
+      const nextQueue = state.queue.slice();
+      nextQueue[idx] = action.updatedCard;
+      return {
+        ...state,
+        queue: nextQueue,
+      };
+    }
+
+    case 'ROLLBACK_RATING': {
+      const { card, rating, wasRequeued, wasCompleted } = action.snapshot;
+      const filteredQueue = state.queue.filter((c) => c.id !== card.id);
+      const nextQueue = [card, ...filteredQueue];
+      return {
+        ...state,
+        queue: nextQueue,
+        requeuedIds:
+          rating === 1 && !wasRequeued
+            ? state.requeuedIds.filter((id) => id !== card.id)
+            : state.requeuedIds,
+        completedIds:
+          rating !== 1 && !wasCompleted
+            ? state.completedIds.filter((id) => id !== card.id)
+            : state.completedIds,
+        totalRated: Math.max(0, state.totalRated - 1),
+        passedCount:
+          rating !== 1 ? Math.max(0, state.passedCount - 1) : state.passedCount,
+      };
+    }
+
     case 'SUSPEND': {
       if (!state.queue.some((c) => c.id === action.cardId)) return state;
       return {
@@ -170,6 +211,17 @@ export function useReviewSession(
     [],
   );
 
+  const refreshCardInQueue = useCallback((updatedCard: FlashcardWithItem) => {
+    dispatch({ type: 'REFRESH_CARD', updatedCard });
+  }, []);
+
+  const rollbackRatingOutcome = useCallback(
+    (snapshot: RatingRollbackSnapshot) => {
+      dispatch({ type: 'ROLLBACK_RATING', snapshot });
+    },
+    [],
+  );
+
   const removeSuspendedCard = useCallback((cardId: string) => {
     dispatch({ type: 'SUSPEND', cardId });
   }, []);
@@ -185,6 +237,8 @@ export function useReviewSession(
     requeuedSet,
     cardShownAtRef,
     applyRatingOutcome,
+    refreshCardInQueue,
+    rollbackRatingOutcome,
     removeSuspendedCard,
     restartQueue,
   };

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,6 +13,18 @@ const FORBIDDEN_ASSET_PREFIXES = [
   'fflate',
   'pdfjs',
 ];
+
+const FORBIDDEN_ENTRY_LEAKS = [
+  'embedpdf',
+  'readability',
+  'quickjs',
+];
+
+export const DEFAULT_DIST_BUDGETS = {
+  maxEntryJsBytes: 450 * 1024,
+  maxEntryCssBytes: 180 * 1024,
+  maxInitialJsBytes: 900 * 1024,
+};
 
 function collectFiles(dirPath, prefix = '') {
   const entries = readdirSync(dirPath, { withFileTypes: true });
@@ -33,7 +45,35 @@ function collectFiles(dirPath, prefix = '') {
   return files;
 }
 
-export function verifyDistBundle(distDir, mode = 'generic') {
+function normalizeLocalAssetHref(href) {
+  const withoutQuery = href.split(/[?#]/, 1)[0] ?? '';
+  return withoutQuery.replace(/^\.?\//, '');
+}
+
+function extractTagHrefs(html, tagName, attrName, relFilter) {
+  const tagRegex = new RegExp(`<${tagName}\\b[^>]*>`, 'gi');
+  const attrRegex = new RegExp(`\\b${attrName}\\s*=\\s*["']([^"']+)["']`, 'i');
+  const relRegex = /\brel\s*=\s*["']([^"']+)["']/i;
+  const hrefs = [];
+
+  for (const match of html.matchAll(tagRegex)) {
+    const tag = match[0];
+    if (relFilter) {
+      const relMatch = relRegex.exec(tag);
+      const relValue = relMatch ? relMatch[1].toLowerCase() : '';
+      if (!relFilter(relValue)) continue;
+    }
+    const attrMatch = attrRegex.exec(tag);
+    if (attrMatch?.[1]) {
+      hrefs.push(attrMatch[1]);
+    }
+  }
+
+  return hrefs;
+}
+
+export function verifyDistBundle(distDir, mode = 'generic', budgetOverrides = {}) {
+  const budgets = { ...DEFAULT_DIST_BUDGETS, ...budgetOverrides };
   const resolvedDist = path.resolve(distDir);
   const indexHtmlPath = path.join(resolvedDist, 'index.html');
   const assetsDir = path.join(resolvedDist, 'assets');
@@ -96,12 +136,89 @@ export function verifyDistBundle(distDir, mode = 'generic') {
     );
   }
 
+  const indexHtml = readFileSync(indexHtmlPath, 'utf8');
+  const scriptHrefs = extractTagHrefs(indexHtml, 'script', 'src').filter((h) =>
+    normalizeLocalAssetHref(h).startsWith('assets/'),
+  );
+  const modulePreloadHrefs = extractTagHrefs(
+    indexHtml,
+    'link',
+    'href',
+    (rel) => rel === 'modulepreload',
+  ).filter((h) => normalizeLocalAssetHref(h).startsWith('assets/'));
+  const cssHrefs = extractTagHrefs(
+    indexHtml,
+    'link',
+    'href',
+    (rel) => rel === 'stylesheet',
+  ).filter((h) => normalizeLocalAssetHref(h).startsWith('assets/'));
+  const fontPreloadHrefs = extractTagHrefs(
+    indexHtml,
+    'link',
+    'href',
+    (rel) => rel === 'preload',
+  ).filter((h) => /\.woff2(?:[?#]|$)/i.test(h));
+
+  const measureHrefs = (hrefs, label) => {
+    let bytes = 0;
+    const files = [];
+    for (const raw of hrefs) {
+      const rel = normalizeLocalAssetHref(raw);
+      const abs = path.join(resolvedDist, rel);
+      if (!existsSync(abs)) {
+        throw new Error(`Referenced ${label} asset does not exist: ${rel}`);
+      }
+      const size = statSync(abs).size;
+      bytes += size;
+      files.push({ rel, bytes: size });
+    }
+    return { bytes, files };
+  };
+
+  const entryJs = measureHrefs(scriptHrefs, 'entry JS');
+  const modulePreloadJs = measureHrefs(modulePreloadHrefs, 'modulepreload JS');
+  const entryCss = measureHrefs(cssHrefs, 'entry CSS');
+  measureHrefs(fontPreloadHrefs, 'font preload');
+
+  const initialJsFiles = [...entryJs.files, ...modulePreloadJs.files];
+  const initialJsBytes = entryJs.bytes + modulePreloadJs.bytes;
+
+  const entryLeaks = initialJsFiles.filter((file) => {
+    const lower = path.basename(file.rel).toLowerCase();
+    return FORBIDDEN_ENTRY_LEAKS.some((token) => lower.includes(token));
+  });
+  if (entryLeaks.length > 0) {
+    throw new Error(
+      `Heavy lazy dependency leaked into initial entry graph: ${entryLeaks.map((f) => f.rel).join(', ')}`,
+    );
+  }
+
+  if (entryJs.bytes > budgets.maxEntryJsBytes) {
+    throw new Error(
+      `Entry JS bundle (${(entryJs.bytes / 1024).toFixed(1)} KiB) exceeds budget (${(budgets.maxEntryJsBytes / 1024).toFixed(1)} KiB): ${entryJs.files.map((f) => f.rel).join(', ')}`,
+    );
+  }
+  if (entryCss.bytes > budgets.maxEntryCssBytes) {
+    throw new Error(
+      `Entry CSS bundle (${(entryCss.bytes / 1024).toFixed(1)} KiB) exceeds budget (${(budgets.maxEntryCssBytes / 1024).toFixed(1)} KiB): ${entryCss.files.map((f) => f.rel).join(', ')}`,
+    );
+  }
+  if (initialJsBytes > budgets.maxInitialJsBytes) {
+    throw new Error(
+      `Initial JS (entry + modulepreload: ${(initialJsBytes / 1024).toFixed(1)} KiB) exceeds budget (${(budgets.maxInitialJsBytes / 1024).toFixed(1)} KiB)`,
+    );
+  }
+
   const totalBytes = assets.reduce((sum, a) => sum + a.bytes, 0);
   return {
     resolvedDist,
     mode,
     assetCount: assets.length,
     totalBytes,
+    entryJsBytes: entryJs.bytes,
+    entryCssBytes: entryCss.bytes,
+    initialJsBytes,
+    fontPreloadCount: fontPreloadHrefs.length,
     wasmNames: wasmAssets.map((a) => a.name),
     workerNames: [...fileWorkers, ...sourceWorkers].map((a) => a.name),
   };
@@ -116,8 +233,11 @@ if (isCliEntrypoint) {
   try {
     const summary = verifyDistBundle(distDir, mode);
     const totalKiB = (summary.totalBytes / 1024).toFixed(1);
+    const entryJsKiB = (summary.entryJsBytes / 1024).toFixed(1);
+    const initialJsKiB = (summary.initialJsBytes / 1024).toFixed(1);
+    const entryCssKiB = (summary.entryCssBytes / 1024).toFixed(1);
     console.log(
-      `[smoke-dist] OK (${summary.mode}): ${summary.assetCount} assets (${totalKiB} KiB), WASM=[${summary.wasmNames.join(', ')}], workers=[${summary.workerNames.join(', ')}]`,
+      `[smoke-dist] OK (${summary.mode}): ${summary.assetCount} assets (${totalKiB} KiB), entryJS=${entryJsKiB} KiB (initialJS=${initialJsKiB} KiB), entryCSS=${entryCssKiB} KiB, fontPreloads=${summary.fontPreloadCount}, WASM=[${summary.wasmNames.join(', ')}], workers=[${summary.workerNames.join(', ')}]`,
     );
   } catch (err) {
     console.error(`[smoke-dist] ERROR: ${err instanceof Error ? err.message : String(err)}`);

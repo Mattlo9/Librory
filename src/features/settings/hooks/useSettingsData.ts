@@ -21,7 +21,7 @@ export function useStorageUsage() {
     queryKey: queryKeys.storageUsage,
     queryFn: getStorageUsage,
     enabled: tauriActive,
-    staleTime: 10_000,
+    staleTime: 5 * 60_000,
   });
 }
 

@@ -1,6 +1,8 @@
 import { Link2 } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { useNoteBacklinks } from '@/features/notes/hooks/useNotes';
+
+const BACKLINK_TITLE_DEBOUNCE_MS = 500;
 
 interface NoteBacklinksBarProps {
   noteId: string;
@@ -13,7 +15,28 @@ export const NoteBacklinksBar = memo(function NoteBacklinksBar({
   noteTitle,
   onSelectNote,
 }: NoteBacklinksBarProps) {
-  const backlinksQuery = useNoteBacklinks(noteId, noteTitle);
+  const [debounced, setDebounced] = useState(() => ({
+    noteId,
+    title: noteTitle,
+  }));
+
+  useEffect(() => {
+    if (debounced.noteId !== noteId) {
+      // Snap immediately on note switch so we never query (newNoteId, oldTitle).
+      setDebounced({ noteId, title: noteTitle });
+      return;
+    }
+    if (debounced.title === noteTitle) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebounced({ noteId, title: noteTitle });
+    }, BACKLINK_TITLE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [noteId, noteTitle, debounced.noteId, debounced.title]);
+
+  const effectiveTitle = debounced.noteId === noteId ? debounced.title : noteTitle;
+  const backlinksQuery = useNoteBacklinks(noteId, effectiveTitle);
   const backlinks = backlinksQuery.data ?? [];
 
   if (backlinks.length === 0) {

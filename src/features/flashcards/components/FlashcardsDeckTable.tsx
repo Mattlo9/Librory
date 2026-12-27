@@ -1,3 +1,4 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   BookOpen,
   FileText,
@@ -10,7 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -99,7 +100,7 @@ function getDueBadge(
 const DeckCardRow = memo(function DeckCardRow({
   card,
   localDate,
-  isUpdating,
+  isPending,
   onEdit,
   onToggleSuspend,
   onReset,
@@ -109,7 +110,7 @@ const DeckCardRow = memo(function DeckCardRow({
 }: {
   card: FlashcardWithItem;
   localDate: string;
-  isUpdating: boolean;
+  isPending: boolean;
   onEdit: (card: FlashcardWithItem) => void;
   onToggleSuspend: (card: FlashcardWithItem) => void;
   onReset: (card: FlashcardWithItem) => void;
@@ -128,7 +129,7 @@ const DeckCardRow = memo(function DeckCardRow({
   return (
     <article
       className={cn(
-        'rounded-xl border border-border border-l-2 bg-card p-4 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_150px] hover:border-border/80',
+        'rounded-xl border border-border border-l-2 bg-card p-4 transition-colors hover:border-border/80',
         card.highlight_color
           ? HIGHLIGHT_BORDER_CLASS[card.highlight_color]
           : 'border-l-accent-brand',
@@ -172,7 +173,7 @@ const DeckCardRow = memo(function DeckCardRow({
             type="button"
             variant="ghost"
             size="icon-xs"
-            disabled={isUpdating}
+            disabled={isPending}
             title={
               card.is_suspended === 1
                 ? 'Reactivar tarjeta'
@@ -196,7 +197,7 @@ const DeckCardRow = memo(function DeckCardRow({
             type="button"
             variant="ghost"
             size="icon-xs"
-            disabled={isUpdating || card.state === 'new'}
+            disabled={isPending || card.state === 'new'}
             title="Reiniciar progreso SM-2"
             aria-label="Reiniciar progreso SM-2"
             onClick={() => onReset(card)}
@@ -300,6 +301,8 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
   const [cardToReset, setCardToReset] = useState<FlashcardWithItem | null>(
     null,
   );
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
 
   const sourceList = isFtsActive ? (ftsQuery.data ?? []) : cards;
 
@@ -340,12 +343,28 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
     });
   }, [sourceList, selectedItemIdFilter, typeFilter, statusFilter, localDate]);
 
+  const virtualizer = useVirtualizer({
+    count: filteredCards.length,
+    getScrollElement: () => listScrollRef.current,
+    getItemKey: (index) => filteredCards[index]!.id,
+    estimateSize: () => 168,
+    overscan: 5,
+  });
+
   const handleToggleSuspend = useCallback(
     (card: FlashcardWithItem) => {
-      void updateFlashcard.mutateAsync({
-        id: card.id,
-        patch: { is_suspended: card.is_suspended !== 1 },
-      });
+      setPendingId(card.id);
+      updateFlashcard.mutate(
+        {
+          id: card.id,
+          patch: { is_suspended: card.is_suspended !== 1 },
+        },
+        {
+          onSettled: () => {
+            setPendingId((prev) => (prev === card.id ? null : prev));
+          },
+        },
+      );
     },
     [updateFlashcard],
   );
@@ -504,23 +523,52 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
           />
         </div>
       ) : (
-        <div className="space-y-3">
-          {filteredCards.map((card) => (
-            <DeckCardRow
-              key={card.id}
-              card={card}
-              localDate={localDate}
-              isUpdating={
-                updateFlashcard.isPending || resetFlashcard.isPending
-              }
-              onEdit={onEditCard}
-              onToggleSuspend={handleToggleSuspend}
-              onReset={handleReset}
-              onDelete={setCardToDelete}
-              onOpenItem={onOpenItem}
-              onOpenInReader={onOpenInReader}
-            />
-          ))}
+        <div
+          ref={listScrollRef}
+          className="scrollbar-subtle max-h-[calc(100vh-20rem)] min-h-[320px] overflow-y-auto pr-1"
+        >
+          <div
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              width: '100%',
+              position: 'relative',
+            }}
+          >
+            {virtualizer.getVirtualItems().map((virtualRow) => {
+              const card = filteredCards[virtualRow.index];
+              if (!card) return null;
+              return (
+                <div
+                  key={card.id}
+                  data-index={virtualRow.index}
+                  ref={virtualizer.measureElement}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${virtualRow.start}px)`,
+                    paddingBottom:
+                      virtualRow.index < filteredCards.length - 1
+                        ? '12px'
+                        : undefined,
+                  }}
+                >
+                  <DeckCardRow
+                    card={card}
+                    localDate={localDate}
+                    isPending={pendingId === card.id}
+                    onEdit={onEditCard}
+                    onToggleSuspend={handleToggleSuspend}
+                    onReset={handleReset}
+                    onDelete={setCardToDelete}
+                    onOpenItem={onOpenItem}
+                    onOpenInReader={onOpenInReader}
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -551,8 +599,14 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
         isPending={resetFlashcard.isPending}
         onConfirm={async () => {
           if (!cardToReset) return;
-          await resetFlashcard.mutateAsync({ id: cardToReset.id, localDate });
-          setCardToReset(null);
+          const resetId = cardToReset.id;
+          setPendingId(resetId);
+          try {
+            await resetFlashcard.mutateAsync({ id: resetId, localDate });
+            setCardToReset(null);
+          } finally {
+            setPendingId((prev) => (prev === resetId ? null : prev));
+          }
         }}
       />
     </div>

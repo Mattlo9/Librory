@@ -382,16 +382,22 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const draftContent = draft?.content ?? '';
   const deferredPreviewContent = useDeferredValue(draftContent);
 
+  const draftId = draft?.id ?? null;
+  const draftTitle = draft?.title ?? '';
+  const draftFolder = draft?.folder ?? '';
+  const draftItemId = draft?.itemId ?? null;
   const selectedDraftSummary = useMemo<ActiveNoteDraftSummary | null>(() => {
-    if (!draft) return null;
+    if (!draftId) return null;
     return {
-      id: draft.id,
-      title: draft.title,
-      snippet: draft.content ? buildNoteSnippet(draft.content) : 'Nota vacía',
-      folder: draft.folder,
-      itemId: draft.itemId,
+      id: draftId,
+      title: draftTitle,
+      snippet: deferredPreviewContent
+        ? buildNoteSnippet(deferredPreviewContent)
+        : 'Nota vacía',
+      folder: draftFolder,
+      itemId: draftItemId,
     };
-  }, [draft]);
+  }, [draftId, draftTitle, deferredPreviewContent, draftFolder, draftItemId]);
 
   const selectNote = useCallback(
     (nextId: string) => {
@@ -780,6 +786,81 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     setNotePendingDelete(meta);
   }, []);
 
+  const onCreateNoteClick = useCallback(() => {
+    void handleCreateNote();
+  }, [handleCreateNote]);
+
+  const onCreateFromTemplateClick = useCallback(
+    (templateId: NoteTemplateId) => {
+      void handleCreateFromTemplate(templateId);
+    },
+    [handleCreateFromTemplate],
+  );
+
+  const onExportVaultClick = useCallback(() => {
+    void handleExportVault();
+  }, [handleExportVault]);
+
+  const onTogglePinMetaClick = useCallback(
+    (note: NoteMetaWithItem) => {
+      void handleTogglePinNote(note);
+    },
+    [handleTogglePinNote],
+  );
+
+  const onDuplicateMetaClick = useCallback(
+    (note: NoteMetaWithItem) => {
+      void handleDuplicateNote(note);
+    },
+    [handleDuplicateNote],
+  );
+
+  const onExportSingleMetaClick = useCallback(
+    (note: NoteMetaWithItem) => {
+      void handleExportSingle(note);
+    },
+    [handleExportSingle],
+  );
+
+  const onCopyMarkdownMetaClick = useCallback(
+    (note: NoteMetaWithItem) => {
+      void handleCopyMarkdown(note);
+    },
+    [handleCopyMarkdown],
+  );
+
+  const onRetrySaveClick = useCallback(() => {
+    void flushPendingSave();
+  }, [flushPendingSave]);
+
+  const onTogglePinSelectedClick = useCallback(() => {
+    const current = selectedNoteRef.current;
+    if (current) void handleTogglePinNote(current);
+  }, [handleTogglePinNote]);
+
+  const onExportSingleSelectedClick = useCallback(() => {
+    void handleExportSingle();
+  }, [handleExportSingle]);
+
+  const onCopyMarkdownSelectedClick = useCallback(() => {
+    void handleCopyMarkdown();
+  }, [handleCopyMarkdown]);
+
+  const onRequestDeleteSelectedClick = useCallback(() => {
+    const current = selectedNoteRef.current;
+    if (current) setNotePendingDelete(toNoteMeta(current));
+  }, []);
+
+  const onOpenBesideReaderClick = useCallback(() => {
+    const current = selectedNoteRef.current;
+    if (!current) return;
+    openReaderInSplit({
+      kind: 'note',
+      noteId: current.id,
+      fallbackBookItemId: draftRef.current?.itemId ?? current.item_id,
+    });
+  }, [openReaderInSplit]);
+
   if (notesMetaQuery.isLoading) {
     return (
       <div className="flex h-full min-h-0 flex-1 overflow-hidden">
@@ -814,17 +895,15 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         onBookFilterIdChange={setBookFilterId}
         bookOptions={bookOptions}
         createPending={createNoteMutation.isPending}
-        onCreateNote={() => void handleCreateNote()}
-        onCreateFromTemplate={(templateId) =>
-          void handleCreateFromTemplate(templateId)
-        }
-        onExportVault={() => void handleExportVault()}
+        onCreateNote={onCreateNoteClick}
+        onCreateFromTemplate={onCreateFromTemplateClick}
+        onExportVault={onExportVaultClick}
         onSelectNote={selectNote}
-        onTogglePin={(note) => void handleTogglePinNote(note)}
+        onTogglePin={onTogglePinMetaClick}
         onRename={handleRenameNote}
-        onDuplicate={(note) => void handleDuplicateNote(note)}
-        onExportSingle={(note) => void handleExportSingle(note)}
-        onCopyMarkdown={(note) => void handleCopyMarkdown(note)}
+        onDuplicate={onDuplicateMetaClick}
+        onExportSingle={onExportSingleMetaClick}
+        onCopyMarkdown={onCopyMarkdownMetaClick}
         onOpenReader={onOpenReader}
         onOpenItem={onOpenItem}
         onRequestDelete={handleRequestDeleteMeta}
@@ -901,6 +980,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         ) : (
           <NoteEditorPane
             noteId={selectedNote.id}
+            backlinkTitle={selectedNote.title}
             isPinned={selectedNote.is_pinned === 1}
             draft={draft}
             deferredPreviewContent={deferredPreviewContent}
@@ -914,12 +994,12 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
             titleInputRef={titleInputRef}
             textareaRef={textareaRef}
             onViewModeChange={setViewMode}
-            onRetrySave={() => void flushPendingSave()}
-            onTogglePin={() => void handleTogglePinNote(selectedNote)}
-            onExportSingle={() => void handleExportSingle()}
-            onCopyMarkdown={() => void handleCopyMarkdown()}
-            onExportVault={() => void handleExportVault()}
-            onRequestDelete={() => setNotePendingDelete(toNoteMeta(selectedNote))}
+            onRetrySave={onRetrySaveClick}
+            onTogglePin={onTogglePinSelectedClick}
+            onExportSingle={onExportSingleSelectedClick}
+            onCopyMarkdown={onCopyMarkdownSelectedClick}
+            onExportVault={onExportVaultClick}
+            onRequestDelete={onRequestDeleteSelectedClick}
             onPatchDraft={scheduleDraftPatch}
             onTagInputChange={setTagInput}
             onAddTag={handleAddTag}
@@ -932,12 +1012,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
             onSelectNote={selectNote}
             onOpenBesideReader={
               selectedNote.item_id || readerTabsCount > 0
-                ? () =>
-                    openReaderInSplit({
-                      kind: 'note',
-                      noteId: selectedNote.id,
-                      fallbackBookItemId: draft.itemId ?? selectedNote.item_id,
-                    })
+                ? onOpenBesideReaderClick
                 : undefined
             }
           />

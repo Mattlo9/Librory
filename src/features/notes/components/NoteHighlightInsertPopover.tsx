@@ -21,21 +21,33 @@ export const NoteHighlightInsertPopover = memo(
     onInsertSnippet,
   }: NoteHighlightInsertPopoverProps) {
     const [open, setOpen] = useState(false);
-    const linkedHighlightsQuery = useItemHighlights(itemId);
+    const [openedForItemId, setOpenedForItemId] = useState<string | null>(null);
+    const shouldLoad = open || openedForItemId === itemId;
+    const linkedHighlightsQuery = useItemHighlights(shouldLoad ? itemId : null);
     const linkedHighlights = linkedHighlightsQuery.data ?? [];
+    const hasLoadedCount = shouldLoad && linkedHighlightsQuery.data !== undefined;
+
+    const handleOpenChange = (nextOpen: boolean) => {
+      if (nextOpen) {
+        setOpenedForItemId(itemId);
+      }
+      setOpen(nextOpen);
+    };
 
     return (
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger asChild>
           <Button type="button" variant="outline" size="xs" className="gap-1.5">
             <Highlighter className="size-3.5 text-amber-500" />
             <span className="hidden sm:inline">Insertar subrayados</span>
-            <Badge
-              variant="secondary"
-              className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
-            >
-              {linkedHighlights.length}
-            </Badge>
+            {hasLoadedCount ? (
+              <Badge
+                variant="secondary"
+                className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
+              >
+                {linkedHighlights.length}
+              </Badge>
+            ) : null}
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80 space-y-2.5 p-3">
@@ -61,7 +73,11 @@ export const NoteHighlightInsertPopover = memo(
             ) : null}
           </div>
 
-          {linkedHighlights.length === 0 ? (
+          {linkedHighlightsQuery.isLoading ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">
+              Cargando subrayados...
+            </p>
+          ) : linkedHighlights.length === 0 ? (
             <p className="py-4 text-center text-xs text-muted-foreground">
               Este libro aún no tiene subrayados guardados.
             </p>

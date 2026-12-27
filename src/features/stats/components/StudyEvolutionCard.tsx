@@ -372,13 +372,13 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
                         {bucket.focusSeconds > 0 ? (
                           <div
                             className={cn(
-                              'w-full max-w-10 rounded-t-[4px] transition-[height]',
+                              'h-full w-full max-w-10 origin-bottom rounded-t-[4px] transition-transform',
                               bucket.isCurrentPeriod
                                 ? 'bg-emerald-600 ring-1 ring-emerald-500/40 dark:bg-emerald-400'
                                 : 'bg-emerald-500/80 dark:bg-emerald-500/75',
                             )}
                             style={{
-                              height: `${Math.min(100, heightPct)}%`,
+                              transform: `scaleY(${Math.min(1, heightPct / 100)})`,
                             }}
                           />
                         ) : (
@@ -799,12 +799,12 @@ export const StudyEvolutionCard = memo(function StudyEvolutionCard({
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                     <div
                       className={cn(
-                        'h-full rounded-full transition-[width]',
+                        'h-full w-full origin-left rounded-full transition-transform',
                         entry.itemId
                           ? 'bg-emerald-500/85 dark:bg-emerald-400/85'
                           : 'bg-emerald-500/45 dark:bg-emerald-400/45',
                       )}
-                      style={{ width: `${widthPct}%` }}
+                      style={{ transform: `scaleX(${widthPct / 100})` }}
                     />
                   </div>
                 </div>

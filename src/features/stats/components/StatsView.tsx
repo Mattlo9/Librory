@@ -125,8 +125,8 @@ const InProgressCard = memo(function InProgressCard({
         <div className="space-y-1">
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
             <div
-              className="h-full rounded-full bg-accent-brand transition-[width]"
-              style={{ width: `${pct}%` }}
+              className="h-full w-full origin-left rounded-full bg-accent-brand transition-transform"
+              style={{ transform: `scaleX(${pct / 100})` }}
             />
           </div>
           <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-muted-foreground">
@@ -247,8 +247,8 @@ export function StatsView({
               <div className="mt-3 space-y-1">
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                   <div
-                    className="h-full rounded-full bg-emerald-500"
-                    style={{ width: `${totals.completionRate}%` }}
+                    className="h-full w-full origin-left rounded-full bg-emerald-500"
+                    style={{ transform: `scaleX(${totals.completionRate / 100})` }}
                   />
                 </div>
                 <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -275,8 +275,8 @@ export function StatsView({
               <div className="mt-3 space-y-1">
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                   <div
-                    className="h-full rounded-full bg-accent-brand"
-                    style={{ width: `${pagesPercent}%` }}
+                    className="h-full w-full origin-left rounded-full bg-accent-brand"
+                    style={{ transform: `scaleX(${pagesPercent / 100})` }}
                   />
                 </div>
                 <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -303,8 +303,10 @@ export function StatsView({
               <div className="mt-3 space-y-1">
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                   <div
-                    className="h-full rounded-full bg-accent-brand/80"
-                    style={{ width: `${totals.averageActiveProgress}%` }}
+                    className="h-full w-full origin-left rounded-full bg-accent-brand/80"
+                    style={{
+                      transform: `scaleX(${totals.averageActiveProgress / 100})`,
+                    }}
                   />
                 </div>
                 <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -402,10 +404,10 @@ export function StatsView({
                       <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
                         <div
                           className={cn(
-                            'h-full rounded-full transition-[width]',
+                            'h-full w-full origin-left rounded-full transition-transform',
                             STATUS_BAR_CLASS[status],
                           )}
-                          style={{ width: `${pct}%` }}
+                          style={{ transform: `scaleX(${pct / 100})` }}
                         />
                       </div>
                     </div>
@@ -458,8 +460,8 @@ export function StatsView({
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
                         <div
-                          className="h-full rounded-full bg-accent-brand/80 transition-[width]"
-                          style={{ width: `${pct}%` }}
+                          className="h-full w-full origin-left rounded-full bg-accent-brand/80 transition-transform"
+                          style={{ transform: `scaleX(${pct / 100})` }}
                         />
                       </div>
                     </div>
@@ -529,8 +531,8 @@ export function StatsView({
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                         <div
-                          className="h-full rounded-full bg-emerald-500 transition-[width]"
-                          style={{ width: `${pct}%` }}
+                          className="h-full w-full origin-left rounded-full bg-emerald-500 transition-transform"
+                          style={{ transform: `scaleX(${pct / 100})` }}
                         />
                       </div>
                     </button>

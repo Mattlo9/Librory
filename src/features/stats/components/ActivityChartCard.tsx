@@ -82,6 +82,16 @@ function formatBucketDetail(bucket: ActivityBucket): string {
   return `${bucket.fullLabel}: ${bucket.addedCount} añadidos · ${bucket.finishedCount} terminados · ${bucket.highlightsCount} subrayados · ${bucket.notesCount} notas`;
 }
 
+function readBucketIndex(target: EventTarget | null): number | null {
+  if (!(target instanceof Element)) return null;
+  const trigger = target.closest('[data-bucket-index]');
+  if (!trigger) return null;
+  const raw = trigger.getAttribute('data-bucket-index');
+  if (raw === null) return null;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
 /**
  * Isolated stacked bar chart + hover caption so hovering bars never re-renders
  * the header range toggles or bottom breakdown table.
@@ -145,7 +155,20 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
           {/* Plot canvas */}
           <div
             className="relative h-48 min-w-0 flex-1"
+            onMouseOver={(event) => {
+              const idx = readBucketIndex(event.target);
+              if (idx !== null) setHoveredIndex(idx);
+            }}
             onMouseLeave={() => setHoveredIndex(null)}
+            onFocus={(event) => {
+              const idx = readBucketIndex(event.target);
+              if (idx !== null) setHoveredIndex(idx);
+            }}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                setHoveredIndex(null);
+              }
+            }}
           >
             {/* Horizontal grid lines */}
             <div
@@ -173,19 +196,19 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
               )}
             >
               {preparedBuckets.map(({ bucket, total, detail }, idx) => {
-                const totalHeightPct =
-                  total > 0 ? Math.max(2.5, (total / yMax) * 100) : 0;
+                const totalScale =
+                  total > 0
+                    ? Math.min(1, Math.max(0.025, total / yMax))
+                    : 0;
                 const dimmed = hoveredIndex !== null && hoveredIndex !== idx;
 
                 return (
                   <button
                     key={bucket.key}
                     type="button"
+                    data-bucket-index={idx}
                     aria-label={detail}
                     title={detail}
-                    onMouseEnter={() => setHoveredIndex(idx)}
-                    onFocus={() => setHoveredIndex(idx)}
-                    onBlur={() => setHoveredIndex(null)}
                     className={cn(
                       'flex h-full min-w-0 flex-1 flex-col items-center justify-end outline-none transition-opacity',
                       dimmed ? 'opacity-45' : 'opacity-100',
@@ -193,8 +216,8 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
                   >
                     {total > 0 ? (
                       <div
-                        className="flex w-full max-w-10 flex-col-reverse overflow-hidden rounded-t-[4px] transition-[height]"
-                        style={{ height: `${Math.min(100, totalHeightPct)}%` }}
+                        className="flex h-full w-full max-w-10 origin-bottom flex-col-reverse overflow-hidden rounded-t-[4px] transition-transform"
+                        style={{ transform: `scaleY(${totalScale})` }}
                       >
                         {SERIES_META.map((series) => {
                           const count = bucket[series.key];
