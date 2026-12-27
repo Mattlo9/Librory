@@ -34,11 +34,7 @@ import { Slider } from '@/components/ui/slider';
 import { ThemeMenu } from '@/components/ui/theme-menu';
 import { PomodoroWidget } from '@/features/pomodoro/components/PomodoroWidget';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SORT_OPTION_LABELS } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { useNavigationStore } from '@/store/navigationStore';
@@ -132,9 +128,7 @@ const CoverSizeControl = memo(function CoverSizeControl() {
     [isListMode, setCoverSize, setListCoverSize],
   );
 
-  const label = isListMode
-    ? 'Tamaño de portadas en lista'
-    : 'Tamaño de portadas en galería';
+  const label = isListMode ? 'Tamaño de portadas en lista' : 'Tamaño de portadas en galería';
 
   return (
     <div
@@ -185,9 +179,7 @@ const SelectionModeButton = memo(function SelectionModeButton() {
         >
           <CheckSquare className="size-3.5" />
           {selectedCount > 0 ? (
-            <span className="font-mono text-[11px] tabular-nums">
-              {selectedCount}
-            </span>
+            <span className="font-mono text-[11px] tabular-nums">{selectedCount}</span>
           ) : null}
         </Button>
       </TooltipTrigger>
@@ -217,9 +209,7 @@ export const LibraryHeader = memo(function LibraryHeader({
   const setSortBy = usePreferencesStore((s) => s.setSortBy);
   const groupByShelf = usePreferencesStore((s) => s.groupByShelf);
   const setGroupByShelf = usePreferencesStore((s) => s.setGroupByShelf);
-  const setCommandPaletteOpen = useNavigationStore(
-    (s) => s.setCommandPaletteOpen,
-  );
+  const setCommandPaletteOpen = useNavigationStore((s) => s.setCommandPaletteOpen);
   const resumeReader = useNavigationStore((s) => s.resumeReader);
   const openTabCount = useReaderWorkspaceStore((s) => s.tabs.length);
   const readerSplitOpen = useReaderWorkspaceStore((s) => s.splitOpen);
@@ -260,10 +250,7 @@ export const LibraryHeader = memo(function LibraryHeader({
 
         <h1 className="ml-1 flex min-w-0 items-center gap-1.5 font-sans text-[15px] font-semibold tracking-[-0.02em] text-foreground">
           {segments.map((segment, index) => (
-            <span
-              key={`${segment}-${index}`}
-              className="flex min-w-0 items-center gap-1.5"
-            >
+            <span key={`${segment}-${index}`} className="flex min-w-0 items-center gap-1.5">
               {index > 0 ? (
                 <span aria-hidden="true" className="text-muted-foreground/60">
                   /
@@ -298,11 +285,7 @@ export const LibraryHeader = memo(function LibraryHeader({
               }}
               aria-label="Modo de vista"
             >
-              <ToggleGroupItem
-                value="grid"
-                aria-label="Vista cuadrícula"
-                className="px-2.5"
-              >
+              <ToggleGroupItem value="grid" aria-label="Vista cuadrícula" className="px-2.5">
                 <LayoutGrid className="size-3.5" />
               </ToggleGroupItem>
               <ToggleGroupItem
@@ -347,11 +330,7 @@ export const LibraryHeader = memo(function LibraryHeader({
                   onValueChange={(value) => setSortBy(value as SortOption)}
                 >
                   {SORT_OPTIONS.map((option) => (
-                    <DropdownMenuRadioItem
-                      key={option}
-                      value={option}
-                      className="text-xs"
-                    >
+                    <DropdownMenuRadioItem key={option} value={option} className="text-xs">
                       {SORT_OPTION_LABELS[option]}
                     </DropdownMenuRadioItem>
                   ))}
@@ -387,8 +366,7 @@ export const LibraryHeader = memo(function LibraryHeader({
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              Volver al lector ({openTabCount}{' '}
-              {openTabCount === 1 ? 'pestaña' : 'pestañas'}
+              Volver al lector ({openTabCount} {openTabCount === 1 ? 'pestaña' : 'pestañas'}
               {readerSplitOpen ? ' · vista dividida' : ''})
             </TooltipContent>
           </Tooltip>
@@ -425,10 +403,7 @@ export const LibraryHeader = memo(function LibraryHeader({
                 </DropdownMenuItem>
               ) : null}
               {onSaveWebArticle ? (
-                <DropdownMenuItem
-                  onSelect={() => onSaveWebArticle()}
-                  className="text-xs"
-                >
+                <DropdownMenuItem onSelect={() => onSaveWebArticle()} className="text-xs">
                   <Globe className="size-3.5" />
                   <span>Guardar artículo web</span>
                   <DropdownMenuShortcut>Ctrl+Shift+U</DropdownMenuShortcut>

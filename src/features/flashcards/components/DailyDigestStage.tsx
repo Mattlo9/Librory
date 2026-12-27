@@ -58,8 +58,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
   onOpenInReader,
 }: DailyDigestStageProps) {
   const highlightsQuery = useHighlightsList(true);
-  const { idSet: convertedIds, isLoading: convertedIdsLoading } =
-    useFlashcardHighlightIds(true);
+  const { idSet: convertedIds, isLoading: convertedIdsLoading } = useFlashcardHighlightIds(true);
   const createFlashcard = useCreateFlashcard();
 
   const [digestState, setDigestState] = useState<DailyDigestState>(() =>
@@ -91,9 +90,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
         const existingSet = new Set(scopedHighlights.map((h) => h.id));
         const filtered = prev.ids.filter((id) => existingSet.has(id));
         if (filtered.length > 0 || scopedHighlights.length === 0) {
-          return filtered.length === prev.ids.length
-            ? prev
-            : { key: snapshotKey, ids: filtered };
+          return filtered.length === prev.ids.length ? prev : { key: snapshotKey, ids: filtered };
         }
       }
       const reviewedSet = new Set(activeReviewedIds);
@@ -135,10 +132,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
     return out;
   }, [snapshot, snapshotKey, highlightById]);
 
-  const reviewedSet = useMemo(
-    () => new Set(activeReviewedIds),
-    [activeReviewedIds],
-  );
+  const reviewedSet = useMemo(() => new Set(activeReviewedIds), [activeReviewedIds]);
 
   const pendingItems = useMemo(
     () => digestItems.filter((item) => !reviewedSet.has(item.id)),
@@ -249,12 +243,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
     const onKeyDown = (event: KeyboardEvent) => {
       const ctx = latestRef.current;
       if (!ctx.currentHighlight) return;
-      if (
-        event.defaultPrevented ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey
-      ) {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
         return;
       }
       if (
@@ -314,8 +303,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
 
   const totalDigest = digestItems.length;
   const completedToday = totalDigest - pendingItems.length;
-  const progressPct =
-    totalDigest > 0 ? Math.round((completedToday / totalDigest) * 100) : 0;
+  const progressPct = totalDigest > 0 ? Math.round((completedToday / totalDigest) * 100) : 0;
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 py-2">
@@ -328,8 +316,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
             </h2>
           </div>
           <p className="text-xs text-muted-foreground">
-            Relee citas clave de tu biblioteca y decide cuáles pasan a tu mazo
-            SRS.
+            Relee citas clave de tu biblioteca y decide cuáles pasan a tu mazo SRS.
           </p>
         </div>
 
@@ -381,16 +368,10 @@ export const DailyDigestStage = memo(function DailyDigestStage({
             Repaso diario de subrayados completado
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            Mañana rotaremos automáticamente una nueva selección de tu
-            biblioteca.
+            Mañana rotaremos automáticamente una nueva selección de tu biblioteca.
           </p>
           <div className="mt-5 flex justify-center">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleResetToday}
-            >
+            <Button type="button" variant="outline" size="sm" onClick={handleResetToday}>
               <RotateCcw className="size-3.5" />
               Volver a recorrer los de hoy
             </Button>
@@ -407,10 +388,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
             <div className="flex items-center gap-2">
               <span
                 aria-hidden="true"
-                className={cn(
-                  'size-2 rounded-full',
-                  HIGHLIGHT_DOT_CLASS[currentHighlight.color],
-                )}
+                className={cn('size-2 rounded-full', HIGHLIGHT_DOT_CLASS[currentHighlight.color])}
               />
               <span className="text-xs font-medium text-muted-foreground">
                 {HIGHLIGHT_COLOR_LABELS[currentHighlight.color]}
@@ -438,10 +416,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
 
             {currentHighlight.note_markdown ? (
               <div className="border-t border-border/70 pt-4">
-                <MarkdownPreview
-                  content={currentHighlight.note_markdown}
-                  variant="document"
-                />
+                <MarkdownPreview content={currentHighlight.note_markdown} variant="document" />
               </div>
             ) : null}
           </div>
@@ -464,14 +439,10 @@ export const DailyDigestStage = memo(function DailyDigestStage({
                     className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-muted-foreground transition-colors hover:text-accent-brand"
                   >
                     <BookOpen className="size-3.5 shrink-0 text-accent-brand" />
-                    <span className="truncate">
-                      {currentHighlight.item_title}
-                    </span>
+                    <span className="truncate">{currentHighlight.item_title}</span>
                     {currentHighlight.page_number ? (
                       <span className="shrink-0 font-mono text-[11px]">
-                        {currentHighlight.item_file_format === 'epub'
-                          ? 'cap.'
-                          : 'pág.'}{' '}
+                        {currentHighlight.item_file_format === 'epub' ? 'cap.' : 'pág.'}{' '}
                         {currentHighlight.page_number}
                       </span>
                     ) : null}
@@ -492,9 +463,7 @@ export const DailyDigestStage = memo(function DailyDigestStage({
                   className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-muted-foreground transition-colors hover:text-accent-brand"
                 >
                   <FileText className="size-3.5 shrink-0" />
-                  <span className="truncate">
-                    {currentHighlight.item_title}
-                  </span>
+                  <span className="truncate">{currentHighlight.item_title}</span>
                 </button>
               )}
             </div>

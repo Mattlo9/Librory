@@ -38,10 +38,7 @@ interface NormalizedBookEntry {
 type NoteCandidateList = readonly Pick<NoteMetaWithItem, 'id' | 'title' | 'folder'>[];
 
 const noteIndexCache = new WeakMap<NoteCandidateList, NormalizedNoteEntry[]>();
-const bookIndexCache = new WeakMap<
-  readonly PomodoroBookOption[],
-  NormalizedBookEntry[]
->();
+const bookIndexCache = new WeakMap<readonly PomodoroBookOption[], NormalizedBookEntry[]>();
 
 export function normalizeForMatch(value: string): string {
   return value
@@ -70,9 +67,7 @@ function getNormalizedNotes(notes: NoteCandidateList): NormalizedNoteEntry[] {
   return indexed;
 }
 
-function getNormalizedBooks(
-  books: readonly PomodoroBookOption[],
-): NormalizedBookEntry[] {
+function getNormalizedBooks(books: readonly PomodoroBookOption[]): NormalizedBookEntry[] {
   const cached = bookIndexCache.get(books);
   if (cached) return cached;
 
@@ -149,8 +144,7 @@ export function filterWikilinkSuggestions(params: {
   excludeNoteId?: string;
   limit?: number;
 }): WikilinkSuggestion[] {
-  const { query, notes, books, excludeNoteId, limit = DEFAULT_SUGGESTION_LIMIT } =
-    params;
+  const { query, notes, books, excludeNoteId, limit = DEFAULT_SUGGESTION_LIMIT } = params;
   if (limit <= 0) return [];
 
   const normalizedQuery = normalizeForMatch(query);
@@ -223,8 +217,7 @@ export function applyWikilinkSuggestion(
     .replace(/\s+/g, ' ')
     .trim();
   const inserted = `[[${safeTitle}]]`;
-  const nextContent =
-    content.slice(0, trigger.start) + inserted + content.slice(trigger.end);
+  const nextContent = content.slice(0, trigger.start) + inserted + content.slice(trigger.end);
   return {
     content: nextContent,
     cursorPosition: trigger.start + inserted.length,

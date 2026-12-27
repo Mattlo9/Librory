@@ -58,9 +58,7 @@ export function parseHighlightedSnippet(raw: string): SnippetSegment[] {
  * Extracts normalized search tokens from a user query for safe in-reader text matching.
  */
 export function extractSearchTokens(query: string): string[] {
-  const cleaned = query
-    .replace(/[\u0000-\u001F\u007F"*^():']/g, ' ')
-    .trim();
+  const cleaned = query.replace(/[\u0000-\u001F\u007F"*^():']/g, ' ').trim();
   if (!cleaned) return [];
   const seen = new Set<string>();
   const tokens: string[] = [];

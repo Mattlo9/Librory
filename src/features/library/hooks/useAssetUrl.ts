@@ -9,9 +9,7 @@ const appDataDirListeners = new Set<() => void>();
 
 let fetchAppDataDirImpl: () => Promise<string> = getAppDataDir;
 
-export function __resetAppDataDirSingletonForTest(
-  loader?: () => Promise<string>,
-): void {
+export function __resetAppDataDirSingletonForTest(loader?: () => Promise<string>): void {
   cachedAppDataDir = null;
   appDataDirInFlight = null;
   appDataDirListeners.clear();
@@ -60,10 +58,7 @@ function getAppDataDirSnapshot(): string | null {
 const coverNonces = new Map<string, number>();
 const listenersByPath = new Map<string, Set<() => void>>();
 
-function subscribeCoverNonce(
-  coverPath: string | null,
-  listener: () => void,
-): () => void {
+function subscribeCoverNonce(coverPath: string | null, listener: () => void): () => void {
   if (!coverPath) return () => {};
 
   let listeners = listenersByPath.get(coverPath);
@@ -112,15 +107,10 @@ export function useAssetUrl(
   const shouldLoadDir = Boolean(tauriActive && validCoverPath);
 
   const subscribeDir = useCallback(
-    (listener: () => void) =>
-      shouldLoadDir ? subscribeAppDataDir(listener) : noopSubscribe(),
+    (listener: () => void) => (shouldLoadDir ? subscribeAppDataDir(listener) : noopSubscribe()),
     [shouldLoadDir],
   );
-  const appDataDir = useSyncExternalStore(
-    subscribeDir,
-    getAppDataDirSnapshot,
-    () => null,
-  );
+  const appDataDir = useSyncExternalStore(subscribeDir, getAppDataDirSnapshot, () => null);
 
   const subscribe = useCallback(
     (listener: () => void) => subscribeCoverNonce(validCoverPath, listener),

@@ -1,9 +1,5 @@
 import { create } from 'zustand';
-import {
-  persist,
-  type PersistStorage,
-  type StorageValue,
-} from 'zustand/middleware';
+import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
 import {
   LEGACY_POMODORO_STORAGE_KEY,
   LEGACY_UI_STORAGE_KEY,
@@ -113,19 +109,17 @@ function createMigratingPreferencesStorage(): PersistStorage<PersistedPreference
       if (existing !== null) {
         return existing as unknown as StorageValue<PersistedPreferences>;
       }
-      const legacyUi = base.getItem(
-        LEGACY_UI_STORAGE_KEY,
-      ) as StorageValue<Record<string, unknown>> | null;
-      const legacyPomo = base.getItem(
-        LEGACY_POMODORO_STORAGE_KEY,
-      ) as StorageValue<Record<string, unknown>> | null;
+      const legacyUi = base.getItem(LEGACY_UI_STORAGE_KEY) as StorageValue<
+        Record<string, unknown>
+      > | null;
+      const legacyPomo = base.getItem(LEGACY_POMODORO_STORAGE_KEY) as StorageValue<
+        Record<string, unknown>
+      > | null;
       if (!legacyUi && !legacyPomo) {
         return null;
       }
       const uiState =
-        legacyUi?.state &&
-        typeof legacyUi.state === 'object' &&
-        !Array.isArray(legacyUi.state)
+        legacyUi?.state && typeof legacyUi.state === 'object' && !Array.isArray(legacyUi.state)
           ? legacyUi.state
           : {};
       const pomoState =
@@ -143,10 +137,7 @@ function createMigratingPreferencesStorage(): PersistStorage<PersistedPreference
       };
     },
     setItem(name, value) {
-      base.setItem(
-        name,
-        value as unknown as StorageValue<Record<string, unknown>>,
-      );
+      base.setItem(name, value as unknown as StorageValue<Record<string, unknown>>);
     },
     removeItem(name) {
       base.removeItem(name);
@@ -154,15 +145,9 @@ function createMigratingPreferencesStorage(): PersistStorage<PersistedPreference
   };
 }
 
-function sanitizeExpandedShelfIds(
-  rawExpanded: unknown,
-): Record<string, boolean> {
+function sanitizeExpandedShelfIds(rawExpanded: unknown): Record<string, boolean> {
   const safeExpanded: Record<string, boolean> = {};
-  if (
-    !rawExpanded ||
-    typeof rawExpanded !== 'object' ||
-    Array.isArray(rawExpanded)
-  ) {
+  if (!rawExpanded || typeof rawExpanded !== 'object' || Array.isArray(rawExpanded)) {
     return safeExpanded;
   }
 
@@ -289,35 +274,22 @@ export const usePreferencesStore = create<PreferencesState>()(
         set({ expandedShelfIds: next });
       },
 
-      toggleTagsExpanded: () =>
-        set((state) => ({ tagsExpanded: !state.tagsExpanded })),
+      toggleTagsExpanded: () => set((state) => ({ tagsExpanded: !state.tagsExpanded })),
 
       setPomodoroPreferences: (patch) => {
         const state = get();
         set({
           focusMinutes:
             patch.focusMinutes !== undefined
-              ? clampMinutes(
-                  patch.focusMinutes,
-                  1,
-                  POMODORO_PHASE_MAX_MINUTES.focus,
-                )
+              ? clampMinutes(patch.focusMinutes, 1, POMODORO_PHASE_MAX_MINUTES.focus)
               : state.focusMinutes,
           shortBreakMinutes:
             patch.shortBreakMinutes !== undefined
-              ? clampMinutes(
-                  patch.shortBreakMinutes,
-                  1,
-                  POMODORO_PHASE_MAX_MINUTES.short_break,
-                )
+              ? clampMinutes(patch.shortBreakMinutes, 1, POMODORO_PHASE_MAX_MINUTES.short_break)
               : state.shortBreakMinutes,
           longBreakMinutes:
             patch.longBreakMinutes !== undefined
-              ? clampMinutes(
-                  patch.longBreakMinutes,
-                  1,
-                  POMODORO_PHASE_MAX_MINUTES.long_break,
-                )
+              ? clampMinutes(patch.longBreakMinutes, 1, POMODORO_PHASE_MAX_MINUTES.long_break)
               : state.longBreakMinutes,
           cyclesBeforeLongBreak:
             patch.cyclesBeforeLongBreak !== undefined
@@ -329,14 +301,9 @@ export const usePreferencesStore = create<PreferencesState>()(
       },
 
       setLinkedBookPref: (book) => {
-        const id =
-          book && typeof book.id === 'string' && book.id.length <= 80
-            ? book.id
-            : null;
+        const id = book && typeof book.id === 'string' && book.id.length <= 80 ? book.id : null;
         const title =
-          id && book && typeof book.title === 'string'
-            ? book.title.slice(0, 512)
-            : null;
+          id && book && typeof book.title === 'string' ? book.title.slice(0, 512) : null;
         set({
           linkedItemId: id,
           linkedItemTitle: title,
@@ -392,14 +359,11 @@ export const usePreferencesStore = create<PreferencesState>()(
             ? Math.min(240, Math.max(110, Math.round(raw.coverSize)))
             : currentState.coverSize;
         const listCoverSize =
-          typeof raw.listCoverSize === 'number' &&
-          Number.isFinite(raw.listCoverSize)
+          typeof raw.listCoverSize === 'number' && Number.isFinite(raw.listCoverSize)
             ? Math.min(104, Math.max(36, Math.round(raw.listCoverSize)))
             : currentState.listCoverSize;
         const viewMode: ViewMode =
-          raw.viewMode === 'grid' || raw.viewMode === 'list'
-            ? raw.viewMode
-            : currentState.viewMode;
+          raw.viewMode === 'grid' || raw.viewMode === 'list' ? raw.viewMode : currentState.viewMode;
         const sortBy: SortOption =
           raw.sortBy === 'created_desc' ||
           raw.sortBy === 'title_asc' ||
@@ -415,59 +379,37 @@ export const usePreferencesStore = create<PreferencesState>()(
             ? raw.citationFormat
             : currentState.citationFormat;
         const groupByShelf =
-          typeof raw.groupByShelf === 'boolean'
-            ? raw.groupByShelf
-            : currentState.groupByShelf;
+          typeof raw.groupByShelf === 'boolean' ? raw.groupByShelf : currentState.groupByShelf;
         const theme: ThemePreference =
           raw.theme === 'light' || raw.theme === 'dark' || raw.theme === 'system'
             ? raw.theme
             : currentState.theme;
         const sidebarOpen =
-          typeof raw.sidebarOpen === 'boolean'
-            ? raw.sidebarOpen
-            : currentState.sidebarOpen;
+          typeof raw.sidebarOpen === 'boolean' ? raw.sidebarOpen : currentState.sidebarOpen;
         const tagsExpanded =
-          typeof raw.tagsExpanded === 'boolean'
-            ? raw.tagsExpanded
-            : currentState.tagsExpanded;
+          typeof raw.tagsExpanded === 'boolean' ? raw.tagsExpanded : currentState.tagsExpanded;
         const expandedShelfIds = sanitizeExpandedShelfIds(raw.expandedShelfIds);
 
         const focusMinutes =
           typeof raw.focusMinutes === 'number'
-            ? clampMinutes(
-                raw.focusMinutes,
-                1,
-                POMODORO_PHASE_MAX_MINUTES.focus,
-              )
+            ? clampMinutes(raw.focusMinutes, 1, POMODORO_PHASE_MAX_MINUTES.focus)
             : currentState.focusMinutes;
         const shortBreakMinutes =
           typeof raw.shortBreakMinutes === 'number'
-            ? clampMinutes(
-                raw.shortBreakMinutes,
-                1,
-                POMODORO_PHASE_MAX_MINUTES.short_break,
-              )
+            ? clampMinutes(raw.shortBreakMinutes, 1, POMODORO_PHASE_MAX_MINUTES.short_break)
             : currentState.shortBreakMinutes;
         const longBreakMinutes =
           typeof raw.longBreakMinutes === 'number'
-            ? clampMinutes(
-                raw.longBreakMinutes,
-                1,
-                POMODORO_PHASE_MAX_MINUTES.long_break,
-              )
+            ? clampMinutes(raw.longBreakMinutes, 1, POMODORO_PHASE_MAX_MINUTES.long_break)
             : currentState.longBreakMinutes;
         const cyclesBeforeLongBreak =
           typeof raw.cyclesBeforeLongBreak === 'number'
             ? clampMinutes(raw.cyclesBeforeLongBreak, 2, 8)
             : currentState.cyclesBeforeLongBreak;
         const soundEnabled =
-          typeof raw.soundEnabled === 'boolean'
-            ? raw.soundEnabled
-            : currentState.soundEnabled;
+          typeof raw.soundEnabled === 'boolean' ? raw.soundEnabled : currentState.soundEnabled;
         const autoStartNext =
-          typeof raw.autoStartNext === 'boolean'
-            ? raw.autoStartNext
-            : currentState.autoStartNext;
+          typeof raw.autoStartNext === 'boolean' ? raw.autoStartNext : currentState.autoStartNext;
         const linkedItemId =
           typeof raw.linkedItemId === 'string' && raw.linkedItemId.length <= 80
             ? raw.linkedItemId

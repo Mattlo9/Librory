@@ -37,9 +37,7 @@ export function StorageDiagnosticsSection() {
       await openDataDirMutation.mutateAsync();
     } catch (error) {
       setDiagError(
-        error instanceof Error
-          ? error.message
-          : 'No se pudo abrir la carpeta local de datos.',
+        error instanceof Error ? error.message : 'No se pudo abrir la carpeta local de datos.',
       );
     }
   };
@@ -76,8 +74,7 @@ export function StorageDiagnosticsSection() {
             Almacenamiento y diagnóstico
           </h2>
           <p className="text-xs text-muted-foreground">
-            Espacio en disco local, integridad de SQLite y estado del índice de
-            texto completo.
+            Espacio en disco local, integridad de SQLite y estado del índice de texto completo.
           </p>
         </div>
 
@@ -183,9 +180,7 @@ export function StorageDiagnosticsSection() {
               ) : (
                 <XCircle className="size-3 text-destructive" />
               )}
-              <span>
-                Integridad SQLite: {usage.quickCheckOk ? 'OK' : 'Error'}
-              </span>
+              <span>Integridad SQLite: {usage.quickCheckOk ? 'OK' : 'Error'}</span>
             </Badge>
             <Badge variant="outline" className="font-mono text-[10.5px]">
               Modo {usage.journalMode.toUpperCase()}
@@ -195,17 +190,15 @@ export function StorageDiagnosticsSection() {
             </Badge>
             {indexSummary ? (
               <Badge variant="outline" className="font-mono text-[10.5px]">
-                FTS5: {indexSummary.indexedBooks}/{indexSummary.totalLocalBooks}{' '}
-                libros ({NUMBER_FMT.format(indexSummary.totalWords)} palabras)
+                FTS5: {indexSummary.indexedBooks}/{indexSummary.totalLocalBooks} libros (
+                {NUMBER_FMT.format(indexSummary.totalWords)} palabras)
               </Badge>
             ) : null}
           </div>
 
           <div className="space-y-1.5 rounded-lg border border-border/60 bg-background px-3.5 py-2.5 text-[11px]">
             <div className="flex items-center gap-2">
-              <span className="w-24 shrink-0 text-muted-foreground">
-                Carpeta datos
-              </span>
+              <span className="w-24 shrink-0 text-muted-foreground">Carpeta datos</span>
               <span
                 title={usage.appDataPath}
                 className="min-w-0 flex-1 truncate font-mono text-foreground"
@@ -214,9 +207,7 @@ export function StorageDiagnosticsSection() {
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-24 shrink-0 text-muted-foreground">
-                Base SQLite
-              </span>
+              <span className="w-24 shrink-0 text-muted-foreground">Base SQLite</span>
               <span
                 title={usage.dbPath}
                 className="min-w-0 flex-1 truncate font-mono text-foreground"
@@ -273,9 +264,9 @@ export function StorageDiagnosticsSection() {
 
       {lastGcReport ? (
         <p className="mt-3 text-xs text-muted-foreground">
-          Limpieza completada: {lastGcReport.removedFiles} archivo(s)
-          eliminado(s) ({formatBytes(lastGcReport.freedBytes)} liberados) de{' '}
-          {lastGcReport.scannedFiles} revisado(s).
+          Limpieza completada: {lastGcReport.removedFiles} archivo(s) eliminado(s) (
+          {formatBytes(lastGcReport.freedBytes)} liberados) de {lastGcReport.scannedFiles}{' '}
+          revisado(s).
           {lastGcReport.failedFiles > 0
             ? ` ${lastGcReport.failedFiles} no pudieron eliminarse por estar en uso.`
             : ''}

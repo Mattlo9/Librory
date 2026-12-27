@@ -57,13 +57,8 @@ export function useGlobalShortcuts(
         return;
       }
 
-      if (
-        event.key.toLowerCase() === 'k' &&
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey
-      ) {
-        const { commandPaletteOpen, setCommandPaletteOpen } =
-          useNavigationStore.getState();
+      if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey) && !event.altKey) {
+        const { commandPaletteOpen, setCommandPaletteOpen } = useNavigationStore.getState();
         if (!commandPaletteOpen && modalOpen) {
           return;
         }

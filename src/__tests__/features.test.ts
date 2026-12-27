@@ -168,9 +168,7 @@ describe('Pomodoro store custom duration behavior', () => {
 
     // Restore clean idle focus state
     usePomodoroSessionStore.getState().selectPhase('focus');
-    usePomodoroSessionStore
-      .getState()
-      .updateSettings({ focusMinutes: 25, shortBreakMinutes: 5 });
+    usePomodoroSessionStore.getState().updateSettings({ focusMinutes: 25, shortBreakMinutes: 5 });
 
     // Also validate preferencesStore cover size (list) clamping
     usePreferencesStore.getState().setListCoverSize(999);
@@ -223,9 +221,9 @@ describe('Normalized 2:3 cover fitting, presets, and composition geometry', () =
 
     // Illustrated styles serialize compactly when options match style defaults
     expect(formatCoverPreset('orbit', 'sand')).toBe('orbit:sand');
-    expect(formatCoverPreset('manifesto', 'obsidian', { font: 'sans', pattern: 'diagonal', size: 'md' })).toBe(
-      'manifesto:obsidian',
-    );
+    expect(
+      formatCoverPreset('manifesto', 'obsidian', { font: 'sans', pattern: 'diagonal', size: 'md' }),
+    ).toBe('manifesto:obsidian');
     expect(formatCoverPreset('compass', 'cobalt', { align: 'center', font: 'serif' })).toBe(
       'compass:cobalt',
     );
@@ -270,11 +268,7 @@ describe('Normalized 2:3 cover fitting, presets, and composition geometry', () =
 
     // Featured cover presets are all valid
     for (const featured of FEATURED_COVER_PRESETS) {
-      const encoded = formatCoverPreset(
-        featured.style,
-        featured.palette,
-        featured.options,
-      );
+      const encoded = formatCoverPreset(featured.style, featured.palette, featured.options);
       expect(isValidCoverPreset(encoded)).toBe(true);
     }
 
@@ -283,7 +277,9 @@ describe('Normalized 2:3 cover fitting, presets, and composition geometry', () =
     expect(parseCoverPreset('{"v":2,"style":"orbit","palette":"sand","size":"huge"}')).toBe(null);
     expect(parseCoverPreset('{"v":2,"style":"orbit","palette":"sand","bg":"red"}')).toBe(null);
     expect(parseCoverPreset('{"v":2,"style":"orbit","palette":"sand","extra":true}')).toBe(null);
-    expect(parseCoverPreset('{"v":2,"style":"orbit","palette":"sand","showAuthor":"no"}')).toBe(null);
+    expect(parseCoverPreset('{"v":2,"style":"orbit","palette":"sand","showAuthor":"no"}')).toBe(
+      null,
+    );
 
     // Custom hex contrast palette derivation
     const darkDerived = buildEffectiveCoverPalette('ivory', '#121826', '#f59e0b');
@@ -478,10 +474,7 @@ describe('Deduplicating lazy localStorage adapter (DATA-01)', () => {
 
       // Swapping global mock storage uses a fresh WeakMap entry with zero collision.
       const mockB = createCountingStorage();
-      mockB.backing.set(
-        'test-key',
-        JSON.stringify({ state: { count: 99 }, version: 1 }),
-      );
+      mockB.backing.set('test-key', JSON.stringify({ state: { count: 99 }, version: 1 }));
       g.localStorage = mockB.storage;
       g.window = { localStorage: mockB.storage };
 

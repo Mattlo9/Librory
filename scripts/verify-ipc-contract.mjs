@@ -376,9 +376,9 @@ export function findRawIpcBypasses(rootDir = ROOT_DIR) {
 
   const staticImportRe =
     /\b(?:import|export)\s+([\s\S]*?)\s+from\s+['"]@tauri-apps\/api\/core['"]/g;
-  const dynamicImportRe =
-    /\b(?:import|require)\s*\(\s*['"]@tauri-apps\/api\/core['"]\s*\)/g;
-  const tauriInternalsRe = /\b__TAURI_INTERNALS__\b|\b__TAURI__\s*(?:\.\s*core|\[\s*['"]core['"]\s*\])/;
+  const dynamicImportRe = /\b(?:import|require)\s*\(\s*['"]@tauri-apps\/api\/core['"]\s*\)/g;
+  const tauriInternalsRe =
+    /\b__TAURI_INTERNALS__\b|\b__TAURI__\s*(?:\.\s*core|\[\s*['"]core['"]\s*\])/;
 
   for (const file of files) {
     if (file.rel === 'src/ipc/client.ts') continue;
@@ -421,7 +421,9 @@ export function verifyCapabilitiesConfig(rootDir = ROOT_DIR) {
   try {
     cap = JSON.parse(readFileSync(capPath, 'utf8'));
   } catch (error) {
-    return [`Failed to parse src-tauri/capabilities/default.json: ${error instanceof Error ? error.message : String(error)}`];
+    return [
+      `Failed to parse src-tauri/capabilities/default.json: ${error instanceof Error ? error.message : String(error)}`,
+    ];
   }
 
   if (cap?.remote !== undefined) {
@@ -445,7 +447,9 @@ export function verifyCapabilitiesConfig(rootDir = ROOT_DIR) {
 
   const nonStringPermissions = cap.permissions.filter((perm) => typeof perm !== 'string');
   if (nonStringPermissions.length > 0) {
-    problems.push('capabilities/default.json must not contain object-scoped or non-string permissions.');
+    problems.push(
+      'capabilities/default.json must not contain object-scoped or non-string permissions.',
+    );
   }
 
   const expectedSet = new Set(EXPECTED_CAPABILITY_PERMISSIONS);
@@ -457,7 +461,9 @@ export function verifyCapabilitiesConfig(rootDir = ROOT_DIR) {
     problems.push(`capabilities/default.json grants unexpected permissions: ${extra.join(', ')}.`);
   }
   if (missing.length > 0) {
-    problems.push(`capabilities/default.json is missing expected permissions: ${missing.join(', ')}.`);
+    problems.push(
+      `capabilities/default.json is missing expected permissions: ${missing.join(', ')}.`,
+    );
   }
 
   return problems;
@@ -483,7 +489,9 @@ export function verifyTauriSecurityConfig(rootDir = ROOT_DIR) {
   try {
     conf = JSON.parse(readFileSync(confPath, 'utf8'));
   } catch (error) {
-    return [`Failed to parse src-tauri/tauri.conf.json: ${error instanceof Error ? error.message : String(error)}`];
+    return [
+      `Failed to parse src-tauri/tauri.conf.json: ${error instanceof Error ? error.message : String(error)}`,
+    ];
   }
 
   if (conf?.app?.security?.freezePrototype !== true) {
@@ -527,12 +535,7 @@ export function verifyTauriSecurityConfig(rootDir = ROOT_DIR) {
     problems.push('tauri.conf.json app.security.csp must be a non-empty string.');
   } else {
     const directives = parseCspDirectives(csp);
-    for (const requiredNone of [
-      'base-uri',
-      'object-src',
-      'frame-ancestors',
-      'form-action',
-    ]) {
+    for (const requiredNone of ['base-uri', 'object-src', 'frame-ancestors', 'form-action']) {
       const values = directives.get(requiredNone);
       if (values?.length !== 1 || values[0] !== "'none'") {
         problems.push(
@@ -542,7 +545,9 @@ export function verifyTauriSecurityConfig(rootDir = ROOT_DIR) {
     }
     for (const [directiveName, values] of directives.entries()) {
       if (values.includes("'unsafe-eval'")) {
-        problems.push(`tauri.conf.json CSP directive "${directiveName}" must not allow 'unsafe-eval'.`);
+        problems.push(
+          `tauri.conf.json CSP directive "${directiveName}" must not allow 'unsafe-eval'.`,
+        );
       }
     }
   }

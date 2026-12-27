@@ -69,9 +69,7 @@ function BulkImportBody({
 
   const [itemFilter, setItemFilter] = useState<string>(defaultItemId ?? 'all');
   const [onlyUnconverted, setOnlyUnconverted] = useState(true);
-  const [cardType, setCardType] = useState<Extract<FlashcardType, 'recall' | 'qa'>>(
-    'recall',
-  );
+  const [cardType, setCardType] = useState<Extract<FlashcardType, 'recall' | 'qa'>>('recall');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -176,9 +174,7 @@ function BulkImportBody({
           onChange={(e) => setItemFilter(e.target.value)}
           className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:border-ring"
         >
-          <option value="all">
-            Todos los libros ({itemOptions.length})
-          </option>
+          <option value="all">Todos los libros ({itemOptions.length})</option>
           {itemOptions.map((opt) => (
             <option key={opt.id} value={opt.id}>
               {opt.title}
@@ -284,10 +280,7 @@ function BulkImportBody({
                       onChange={() => toggleId(hl.id)}
                       className="mt-1 size-3.5 shrink-0 cursor-pointer accent-accent-brand"
                     />
-                    <label
-                      htmlFor={checkboxId}
-                      className="min-w-0 flex-1 cursor-pointer space-y-1"
-                    >
+                    <label htmlFor={checkboxId} className="min-w-0 flex-1 cursor-pointer space-y-1">
                       <p className="line-clamp-2 font-serif text-[13.5px] leading-snug text-foreground">
                         &ldquo;{hl.quote_text}&rdquo;
                       </p>
@@ -295,15 +288,11 @@ function BulkImportBody({
                         <span className="truncate">{hl.item_title}</span>
                         {hl.page_number ? (
                           <span className="font-mono text-[10.5px]">
-                            {hl.item_file_format === 'epub' ? 'cap.' : 'pág.'}{' '}
-                            {hl.page_number}
+                            {hl.item_file_format === 'epub' ? 'cap.' : 'pág.'} {hl.page_number}
                           </span>
                         ) : null}
                         {alreadyInDeck ? (
-                          <Badge
-                            variant="secondary"
-                            className="h-4 px-1.5 text-[10px]"
-                          >
+                          <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
                             En mazo
                           </Badge>
                         ) : null}

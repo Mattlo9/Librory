@@ -28,11 +28,7 @@ function readU16LE(bytes: Uint8Array, offset: number): number {
 }
 
 function readU24LE(bytes: Uint8Array, offset: number): number {
-  return (
-    (bytes[offset] ?? 0) |
-    ((bytes[offset + 1] ?? 0) << 8) |
-    ((bytes[offset + 2] ?? 0) << 16)
-  );
+  return (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8) | ((bytes[offset + 2] ?? 0) << 16);
 }
 
 function readU32BE(bytes: Uint8Array, offset: number): number {
@@ -101,11 +97,7 @@ function parseGifHeader(bytes: Uint8Array): RasterHeaderInfo | null {
 }
 
 function parseWebpHeader(bytes: Uint8Array): RasterHeaderInfo | null {
-  if (
-    bytes.byteLength < 20 ||
-    !matchesAscii(bytes, 0, 'RIFF') ||
-    !matchesAscii(bytes, 8, 'WEBP')
-  ) {
+  if (bytes.byteLength < 20 || !matchesAscii(bytes, 0, 'RIFF') || !matchesAscii(bytes, 8, 'WEBP')) {
     return null;
   }
 
@@ -179,11 +171,7 @@ function parseJpegHeader(bytes: Uint8Array): RasterHeaderInfo | null {
     const marker = bytes[offset] ?? 0;
     offset += 1;
 
-    if (
-      marker === 0x00 ||
-      marker === 0x01 ||
-      (marker >= 0xd0 && marker <= 0xd7)
-    ) {
+    if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
       continue;
     }
     if (marker === 0xd9 || marker === 0xda) {
@@ -235,11 +223,7 @@ function parseAvifHeader(bytes: Uint8Array): RasterHeaderInfo | null {
   const scanBoxes = (start: number, end: number, depth: number): void => {
     if (depth > MAX_BMFF_DEPTH || state.oversized !== null) return;
     let offset = start;
-    while (
-      offset + 8 <= end &&
-      state.boxesVisited < MAX_BMFF_BOXES &&
-      state.oversized === null
-    ) {
+    while (offset + 8 <= end && state.boxesVisited < MAX_BMFF_BOXES && state.oversized === null) {
       state.boxesVisited += 1;
       const size32 = readU32BE(bytes, offset);
       let headerSize = 8;
@@ -336,10 +320,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function isNearStandardCoverRatio(
-  sourceWidth: number,
-  sourceHeight: number,
-): boolean {
+function isNearStandardCoverRatio(sourceWidth: number, sourceHeight: number): boolean {
   if (
     !Number.isFinite(sourceWidth) ||
     !Number.isFinite(sourceHeight) ||
@@ -361,10 +342,7 @@ export function computeCoverDrawRect(
   sourceHeight: number,
   frameWidth: number,
   frameHeight: number,
-  options: Pick<
-    NormalizedCoverComposeOptions,
-    'fitMode' | 'zoom' | 'offsetX' | 'offsetY'
-  >,
+  options: Pick<NormalizedCoverComposeOptions, 'fitMode' | 'zoom' | 'offsetX' | 'offsetY'>,
 ): CoverDrawRect {
   const safeSrcW = Math.max(1, sourceWidth);
   const safeSrcH = Math.max(1, sourceHeight);
@@ -510,8 +488,7 @@ export function renderNormalizedCoverCanvas(
 
   let scaledSource: HTMLCanvasElement | null = null;
   try {
-    const needsHalving =
-      sourceWidth > drawRect.width * 1.9 && sourceHeight > drawRect.height * 1.9;
+    const needsHalving = sourceWidth > drawRect.width * 1.9 && sourceHeight > drawRect.height * 1.9;
     if (needsHalving) {
       scaledSource = drawImageHighQuality(
         source,
@@ -562,10 +539,7 @@ export async function encodeNormalizedCoverToWebp(
   imageBytes: Uint8Array,
   options: NormalizedCoverComposeOptions,
 ): Promise<Uint8Array | null> {
-  if (
-    imageBytes.byteLength === 0 ||
-    imageBytes.byteLength > MAX_RASTER_COVER_BYTES
-  ) {
+  if (imageBytes.byteLength === 0 || imageBytes.byteLength > MAX_RASTER_COVER_BYTES) {
     return null;
   }
 
@@ -697,13 +671,8 @@ export async function canvasToWebpBytes(
  * halving, pre-bakes a blurred backdrop for non-2:3 covers, and re-encodes as WebP
  * (480x720 max, q=0.84).
  */
-export async function encodeRasterBytesToWebp(
-  imageBytes: Uint8Array,
-): Promise<Uint8Array | null> {
-  if (
-    imageBytes.byteLength === 0 ||
-    imageBytes.byteLength > MAX_RASTER_COVER_BYTES
-  ) {
+export async function encodeRasterBytesToWebp(imageBytes: Uint8Array): Promise<Uint8Array | null> {
+  if (imageBytes.byteLength === 0 || imageBytes.byteLength > MAX_RASTER_COVER_BYTES) {
     return null;
   }
 
@@ -750,27 +719,11 @@ export async function encodeRasterBytesToWebp(
       return await canvasToWebpBytes(canvas);
     }
 
-    const scale = Math.min(
-      1,
-      COVER_TARGET_WIDTH / bitmap.width,
-      COVER_MAX_HEIGHT / bitmap.height,
-    );
-    const targetWidth = Math.max(
-      1,
-      Math.min(COVER_TARGET_WIDTH, Math.round(bitmap.width * scale)),
-    );
-    const targetHeight = Math.max(
-      1,
-      Math.min(COVER_MAX_HEIGHT, Math.round(bitmap.height * scale)),
-    );
+    const scale = Math.min(1, COVER_TARGET_WIDTH / bitmap.width, COVER_MAX_HEIGHT / bitmap.height);
+    const targetWidth = Math.max(1, Math.min(COVER_TARGET_WIDTH, Math.round(bitmap.width * scale)));
+    const targetHeight = Math.max(1, Math.min(COVER_MAX_HEIGHT, Math.round(bitmap.height * scale)));
 
-    canvas = drawImageHighQuality(
-      bitmap,
-      bitmap.width,
-      bitmap.height,
-      targetWidth,
-      targetHeight,
-    );
+    canvas = drawImageHighQuality(bitmap, bitmap.width, bitmap.height, targetWidth, targetHeight);
     if (!canvas) return null;
 
     return await canvasToWebpBytes(canvas);

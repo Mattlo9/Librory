@@ -7,7 +7,11 @@ import { Window } from 'happy-dom';
 import { INLINE_TOKEN_REGEX } from '@/components/ui/markdown-preview';
 import { buildAnkiTsv } from '@/features/flashcards/lib/ankiExport';
 import { buildObsidianMarkdown } from '@/features/notes/lib/obsidianExport';
-import { formatClock, formatDurationCompact, formatPeakHour } from '@/features/pomodoro/lib/formatTime';
+import {
+  formatClock,
+  formatDurationCompact,
+  formatPeakHour,
+} from '@/features/pomodoro/lib/formatTime';
 import { inspectRasterHeader } from '@/lib/imageEncoding';
 import { buildShelfTree } from '@/lib/shelfTree';
 import { sanitizeFtsQuery } from '@/lib/text';

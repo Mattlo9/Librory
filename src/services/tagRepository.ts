@@ -1,10 +1,5 @@
 import { invokeCommand } from '@/ipc/client';
-import type {
-  CreateTagInput,
-  Tag,
-  TagWithCount,
-  UpdateTagInput,
-} from '@/types/domain';
+import type { CreateTagInput, Tag, TagWithCount, UpdateTagInput } from '@/types/domain';
 
 export async function listTagsWithCounts(): Promise<TagWithCount[]> {
   return invokeCommand('db_list_tags_with_counts');
@@ -17,10 +12,7 @@ export async function createTag(input: CreateTagInput): Promise<Tag> {
   return invokeCommand('db_create_tag', { input });
 }
 
-export async function updateTag(
-  id: string,
-  patch: UpdateTagInput,
-): Promise<Tag | null> {
+export async function updateTag(id: string, patch: UpdateTagInput): Promise<Tag | null> {
   return invokeCommand('db_update_tag', { id, patch });
 }
 

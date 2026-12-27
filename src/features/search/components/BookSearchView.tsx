@@ -57,11 +57,7 @@ interface BookSearchViewProps {
 }
 
 const SEARCH_LOADING_SKELETON = (
-  <div
-    role="status"
-    aria-label="Buscando en libros"
-    className="space-y-3"
-  >
+  <div role="status" aria-label="Buscando en libros" className="space-y-3">
     <Skeleton className="h-28 w-full rounded-xl" />
     <Skeleton className="h-28 w-full rounded-xl" />
     <Skeleton className="h-24 w-full rounded-xl" />
@@ -124,16 +120,13 @@ const BookHitRow = memo(function BookHitRow({
           >
             {unitLabel}
           </Badge>
-          {hit.section_title &&
-          hit.section_title !== `Página ${hit.page_number}` ? (
+          {hit.section_title && hit.section_title !== `Página ${hit.page_number}` ? (
             <span className="truncate font-sans text-xs font-medium text-foreground/85">
               {hit.section_title}
             </span>
           ) : null}
           {showBookMeta ? (
-            <span className="truncate text-xs text-muted-foreground">
-              · {hit.item_title}
-            </span>
+            <span className="truncate text-xs text-muted-foreground">· {hit.item_title}</span>
           ) : null}
         </div>
         <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
@@ -166,10 +159,7 @@ const BookGroupCard = memo(function BookGroupCard({
   onOpenInReader,
 }: BookGroupCardProps) {
   const coverUrl = useAssetUrl(group.itemCoverPath);
-  const readable = isItemReadableLocally(
-    group.itemFilePath,
-    group.itemFileFormat,
-  );
+  const readable = isItemReadableLocally(group.itemFilePath, group.itemFileFormat);
   const isSample = group.itemFilePath.startsWith('sample/');
 
   return (
@@ -220,12 +210,8 @@ const BookGroupCard = memo(function BookGroupCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <Badge
-            variant="secondary"
-            className="rounded-md font-mono text-[10.5px] tabular-nums"
-          >
-            {group.hits.length}{' '}
-            {group.hits.length === 1 ? 'pasaje' : 'pasajes'}
+          <Badge variant="secondary" className="rounded-md font-mono text-[10.5px] tabular-nums">
+            {group.hits.length} {group.hits.length === 1 ? 'pasaje' : 'pasajes'}
           </Badge>
           {!isScoped ? (
             <Button
@@ -295,15 +281,12 @@ function VirtualizedBookSearchResults({
 }) {
   const listContainerRef = useRef<HTMLDivElement | null>(null);
   const count = viewMode === 'grouped' ? groupedHits.length : hits.length;
-  const gapPx =
-    viewMode === 'grouped' ? BOOK_SEARCH_ROW_GAP_PX : BOOK_SEARCH_FLAT_GAP_PX;
+  const gapPx = viewMode === 'grouped' ? BOOK_SEARCH_ROW_GAP_PX : BOOK_SEARCH_FLAT_GAP_PX;
 
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () =>
-      (listContainerRef.current?.closest(
-        '.overflow-y-auto',
-      ) as HTMLElement | null) ?? null,
+      (listContainerRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ?? null,
     getItemKey: (index) =>
       viewMode === 'grouped'
         ? (groupedHits[index]?.itemId ?? index)
@@ -356,10 +339,7 @@ function VirtualizedBookSearchResults({
 
         const hit = hits[virtualRow.index];
         if (!hit) return null;
-        const readable = isItemReadableLocally(
-          hit.item_file_path,
-          hit.item_file_format,
-        );
+        const readable = isItemReadableLocally(hit.item_file_path, hit.item_file_format);
         return (
           <div
             key={hit.section_id}
@@ -389,10 +369,7 @@ function VirtualizedBookSearchResults({
   );
 }
 
-export function BookSearchView({
-  onOpenItem,
-  onOpenInReader,
-}: BookSearchViewProps) {
+export function BookSearchView({ onOpenItem, onOpenInReader }: BookSearchViewProps) {
   const query = useNavigationStore((s) => s.contentSearchQuery);
   const setQuery = useNavigationStore((s) => s.setContentSearchQuery);
   const scopedItemId = useNavigationStore((s) => s.contentSearchItemId);
@@ -438,10 +415,7 @@ export function BookSearchView({
   const summary = summaryQuery.data ?? null;
   const bookOptions = bookOptionsQuery.data ?? EMPTY_BOOK_OPTIONS;
   const scopedBook = useMemo(
-    () =>
-      scopedItemId
-        ? bookOptions.find((b) => b.id === scopedItemId) ?? null
-        : null,
+    () => (scopedItemId ? (bookOptions.find((b) => b.id === scopedItemId) ?? null) : null),
     [bookOptions, scopedItemId],
   );
 
@@ -464,9 +438,7 @@ export function BookSearchView({
   }, [pages, trimmedQuery.length]);
 
   const latestPage =
-    trimmedQuery.length > 0 && pages && pages.length > 0
-      ? pages[pages.length - 1]
-      : undefined;
+    trimmedQuery.length > 0 && pages && pages.length > 0 ? pages[pages.length - 1] : undefined;
   const totalHits = latestPage?.totalHits ?? 0;
   const matchedBooks = latestPage?.matchedBooks ?? 0;
 
@@ -545,12 +517,9 @@ export function BookSearchView({
     return out;
   }, [hits, viewMode]);
 
-  const hasActiveFilters =
-    scopedItemId !== null || formatFilter !== 'all' || typeFilter !== 'all';
+  const hasActiveFilters = scopedItemId !== null || formatFilter !== 'all' || typeFilter !== 'all';
 
-  const pendingOrErrorCount = summary
-    ? summary.pendingBooks + summary.errorBooks
-    : 0;
+  const pendingOrErrorCount = summary ? summary.pendingBooks + summary.errorBooks : 0;
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 px-6 py-7">
@@ -567,12 +536,7 @@ export function BookSearchView({
         <div className="flex flex-wrap items-center gap-2">
           {indexingRunning ? (
             indexingPaused ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => resumeIndexing()}
-              >
+              <Button type="button" variant="outline" size="xs" onClick={() => resumeIndexing()}>
                 <Play className="size-3" />
                 Reanudar
               </Button>
@@ -672,14 +636,11 @@ export function BookSearchView({
             <div className="mt-2.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-muted-foreground">
                 <span className="truncate">
-                  {indexingPaused
-                    ? 'En pausa:'
-                    : 'Indexando:'}{' '}
+                  {indexingPaused ? 'En pausa:' : 'Indexando:'}{' '}
                   {currentItemTitle || 'Preparando...'}
                 </span>
                 <span className="shrink-0 tabular-nums">
-                  Libro {Math.min(totalInBatch, completedInBatch + 1)}/
-                  {Math.max(1, totalInBatch)}
+                  Libro {Math.min(totalInBatch, completedInBatch + 1)}/{Math.max(1, totalInBatch)}
                   {totalUnits > 0 ? ` · ${currentUnit}/${totalUnits}` : ''}
                 </span>
               </div>
@@ -749,8 +710,7 @@ export function BookSearchView({
             >
               {(['all', 'pdf', 'epub'] as const).map((fmt) => {
                 const active = formatFilter === fmt;
-                const label =
-                  fmt === 'all' ? 'Todos' : fmt.toUpperCase();
+                const label = fmt === 'all' ? 'Todos' : fmt.toUpperCase();
                 return (
                   <button
                     key={fmt}
@@ -773,9 +733,7 @@ export function BookSearchView({
             <select
               aria-label="Filtrar por libro"
               value={scopedItemId ?? ''}
-              onChange={(e) =>
-                setScopedItemId(e.target.value ? e.target.value : null)
-              }
+              onChange={(e) => setScopedItemId(e.target.value ? e.target.value : null)}
               className="h-8 max-w-[230px] rounded-lg border border-input bg-card px-2.5 text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               <option value="">Todos los libros ({bookOptions.length})</option>
@@ -789,9 +747,7 @@ export function BookSearchView({
             <select
               aria-label="Filtrar por tipo de recurso"
               value={typeFilter}
-              onChange={(e) =>
-                setTypeFilter(e.target.value as ItemType | 'all')
-              }
+              onChange={(e) => setTypeFilter(e.target.value as ItemType | 'all')}
               className="h-8 rounded-lg border border-input bg-card px-2.5 text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               <option value="all">Todos los tipos</option>
@@ -880,8 +836,9 @@ export function BookSearchView({
             Explora el interior de tu biblioteca
           </h2>
           <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-muted-foreground">
-            Escribe una o varias palabras clave. Las búsquedas son insensibles a acentos,
-            clasifican los fragmentos por relevancia BM25 y abren el PDF o EPUB justo en la página o capítulo encontrado.
+            Escribe una o varias palabras clave. Las búsquedas son insensibles a acentos, clasifican
+            los fragmentos por relevancia BM25 y abren el PDF o EPUB justo en la página o capítulo
+            encontrado.
           </p>
 
           {summary && summary.indexedSampleBooks > 0 ? (
@@ -889,21 +846,19 @@ export function BookSearchView({
               <span className="text-[11px] text-muted-foreground">
                 Prueba en la colección de ejemplo:
               </span>
-              {['local-first', 'feedback loop', 'BM25', 'entrepreneurs'].map(
-                (sampleTerm) => (
-                  <button
-                    key={sampleTerm}
-                    type="button"
-                    onClick={() => {
-                      setQuery(sampleTerm);
-                      inputRef.current?.focus();
-                    }}
-                    className="rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-accent-brand/50 hover:bg-secondary"
-                  >
-                    {sampleTerm}
-                  </button>
-                ),
-              )}
+              {['local-first', 'feedback loop', 'BM25', 'entrepreneurs'].map((sampleTerm) => (
+                <button
+                  key={sampleTerm}
+                  type="button"
+                  onClick={() => {
+                    setQuery(sampleTerm);
+                    inputRef.current?.focus();
+                  }}
+                  className="rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-accent-brand/50 hover:bg-secondary"
+                >
+                  {sampleTerm}
+                </button>
+              ))}
             </div>
           ) : null}
         </div>
@@ -930,41 +885,40 @@ export function BookSearchView({
             <span>Buscando «{trimmedQuery}»...</span>
           </div>
         ) : (
-        <EmptyState
-          icon={<TextSearch className="size-5" />}
-          title={`Sin coincidencias para «${trimmedQuery}»`}
-          description={
-            hasActiveFilters
-              ? 'No hay pasajes que coincidan con los filtros seleccionados.'
-              : summary && summary.pendingBooks > 0
-                ? `Aún quedan ${summary.pendingBooks} libros locales por indexar. Puedes indexarlos ahora o probar con otro término.`
-                : 'Prueba con otros términos, prefijos más cortos o revisa si los libros contienen texto seleccionable.'
-          }
-          actions={
-            hasActiveFilters ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setScopedItemId(null);
-                  setFormatFilter('all');
-                  setTypeFilter('all');
-                }}
-              >
-                Limpiar filtros
-              </Button>
-            ) : undefined
-          }
-        />
+          <EmptyState
+            icon={<TextSearch className="size-5" />}
+            title={`Sin coincidencias para «${trimmedQuery}»`}
+            description={
+              hasActiveFilters
+                ? 'No hay pasajes que coincidan con los filtros seleccionados.'
+                : summary && summary.pendingBooks > 0
+                  ? `Aún quedan ${summary.pendingBooks} libros locales por indexar. Puedes indexarlos ahora o probar con otro término.`
+                  : 'Prueba con otros términos, prefijos más cortos o revisa si los libros contienen texto seleccionable.'
+            }
+            actions={
+              hasActiveFilters ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setScopedItemId(null);
+                    setFormatFilter('all');
+                    setTypeFilter('all');
+                  }}
+                >
+                  Limpiar filtros
+                </Button>
+              ) : undefined
+            }
+          />
         )
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="font-mono tabular-nums">
-              {totalHits}{' '}
-              {totalHits === 1 ? 'coincidencia' : 'coincidencias'} en{' '}
-              {matchedBooks} {matchedBooks === 1 ? 'libro' : 'libros'}
+              {totalHits} {totalHits === 1 ? 'coincidencia' : 'coincidencias'} en {matchedBooks}{' '}
+              {matchedBooks === 1 ? 'libro' : 'libros'}
               {hits.length < totalHits ? ` (mostrando ${hits.length})` : ''}
             </span>
             {isDebouncing || searchQuery.isFetching ? (

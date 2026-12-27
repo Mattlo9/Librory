@@ -25,11 +25,7 @@ import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_SINGULAR } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { usePreferencesStore } from '@/store/preferencesStore';
-import type {
-  LibraryItemWithRelations,
-  ShelfWithCount,
-  TagWithCount,
-} from '@/types/domain';
+import type { LibraryItemWithRelations, ShelfWithCount, TagWithCount } from '@/types/domain';
 
 interface BookListViewProps {
   items: LibraryItemWithRelations[];
@@ -191,11 +187,7 @@ const BookListRow = memo(function BookListRow({
             type="button"
             role="checkbox"
             aria-checked={selected}
-            aria-label={
-              selected
-                ? `Deseleccionar ${item.title}`
-                : `Seleccionar ${item.title}`
-            }
+            aria-label={selected ? `Deseleccionar ${item.title}` : `Seleccionar ${item.title}`}
             onClick={(e) => {
               e.stopPropagation();
               actions.onToggleSelect?.(item.id, e.shiftKey);
@@ -216,9 +208,7 @@ const BookListRow = memo(function BookListRow({
       <button
         type="button"
         onClick={handleRowClick}
-        onDoubleClick={
-          selectionActive || !canDoubleClickRead ? undefined : handleDoubleClick
-        }
+        onDoubleClick={selectionActive || !canDoubleClickRead ? undefined : handleDoubleClick}
         title={
           selectionActive
             ? 'Clic para seleccionar · Shift+Clic para rango'
@@ -322,9 +312,7 @@ const BookListRow = memo(function BookListRow({
         <button
           type="button"
           aria-label={
-            isFavorite
-              ? `Quitar ${item.title} de favoritos`
-              : `Añadir ${item.title} a favoritos`
+            isFavorite ? `Quitar ${item.title} de favoritos` : `Añadir ${item.title} a favoritos`
           }
           aria-pressed={isFavorite}
           title={isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
@@ -381,10 +369,7 @@ export const BookListView = memo(function BookListView({
     () => new Map(shelves.map((shelf) => [shelf.id, shelf.name])),
     [shelves],
   );
-  const tagNameById = useMemo(
-    () => new Map(tags.map((tag) => [tag.id, tag.name])),
-    [tags],
-  );
+  const tagNameById = useMemo(() => new Map(tags.map((tag) => [tag.id, tag.name])), [tags]);
 
   const rowHeight = Math.round(listCoverSize * 1.5 + 22);
 

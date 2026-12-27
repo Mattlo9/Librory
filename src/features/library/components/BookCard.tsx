@@ -1,10 +1,7 @@
 import { BookOpen, Check, Star } from 'lucide-react';
 import { memo, useEffect, useRef, type MouseEvent } from 'react';
 import { CoverImage } from '@/components/ui/cover-image';
-import {
-  BookDropdownMenu,
-  type BookItemActions,
-} from '@/features/library/components/BookItemMenu';
+import { BookDropdownMenu, type BookItemActions } from '@/features/library/components/BookItemMenu';
 import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
@@ -133,18 +130,13 @@ export const BookCard = memo(function BookCard({
       }
       className="group relative flex w-full flex-col text-left"
     >
-      <div
-        className="flex w-full items-end justify-center py-2"
-        style={COVER_BOX_STYLE}
-      >
+      <div className="flex w-full items-end justify-center py-2" style={COVER_BOX_STYLE}>
         <div className="relative w-full transition-transform duration-200 ease-out group-hover:-translate-y-1 group-focus-within:-translate-y-1">
           <button
             type="button"
             aria-label={item.title}
             onClick={handleOpenDetails}
-            onDoubleClick={
-              selectionActive || !canDoubleClickRead ? undefined : handleDoubleClick
-            }
+            onDoubleClick={selectionActive || !canDoubleClickRead ? undefined : handleDoubleClick}
             title={hoverHint}
             className="block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
@@ -169,11 +161,7 @@ export const BookCard = memo(function BookCard({
               type="button"
               role="checkbox"
               aria-checked={selected}
-              aria-label={
-                selected
-                  ? `Deseleccionar ${item.title}`
-                  : `Seleccionar ${item.title}`
-              }
+              aria-label={selected ? `Deseleccionar ${item.title}` : `Seleccionar ${item.title}`}
               onClick={(e) => {
                 e.stopPropagation();
                 actions.onToggleSelect?.(item.id, e.shiftKey);
@@ -194,9 +182,7 @@ export const BookCard = memo(function BookCard({
           <button
             type="button"
             aria-label={
-              isFavorite
-                ? `Quitar ${item.title} de favoritos`
-                : `Añadir ${item.title} a favoritos`
+              isFavorite ? `Quitar ${item.title} de favoritos` : `Añadir ${item.title} a favoritos`
             }
             aria-pressed={isFavorite}
             title={isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
@@ -241,9 +227,7 @@ export const BookCard = memo(function BookCard({
 
       <div
         onClick={handleOpenDetails}
-        onDoubleClick={
-          selectionActive || !canDoubleClickRead ? undefined : handleDoubleClick
-        }
+        onDoubleClick={selectionActive || !canDoubleClickRead ? undefined : handleDoubleClick}
         title={hoverHint}
         className="cursor-pointer space-y-0.5 pt-1"
       >

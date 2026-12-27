@@ -13,9 +13,7 @@ export interface ConfirmDialogProps {
   onConfirm: () => void | Promise<void>;
 }
 
-const LazyConfirmDialogContent = lazy(
-  () => import('@/components/ui/confirm-dialog-content'),
-);
+const LazyConfirmDialogContent = lazy(() => import('@/components/ui/confirm-dialog-content'));
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
   const [hasOpened, setHasOpened] = useState(props.open);

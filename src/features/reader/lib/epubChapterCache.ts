@@ -19,17 +19,11 @@ export interface CachedEpubChapter {
 const chapterLruCache = new Map<string, CachedEpubChapter>();
 let nextChapterVersion = 1;
 
-export function makeEpubChapterCacheKey(
-  filePath: string,
-  chapterIndex: number,
-): string {
+export function makeEpubChapterCacheKey(filePath: string, chapterIndex: number): string {
   return `${filePath}::${chapterIndex}`;
 }
 
-export function extractChapterHeadings(
-  doc: Document,
-  maxHeadings = 128,
-): EpubChapterHeading[] {
+export function extractChapterHeadings(doc: Document, maxHeadings = 128): EpubChapterHeading[] {
   const root = doc.body ?? doc.documentElement;
   if (!root || typeof root.querySelectorAll !== 'function') {
     return [];

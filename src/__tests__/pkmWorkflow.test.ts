@@ -22,12 +22,7 @@ import {
   filterWikilinkSuggestions,
 } from '@/features/notes/lib/wikilinkAutocomplete';
 import { useNavigationStore } from '@/store/navigationStore';
-import type {
-  Highlight,
-  NoteBacklink,
-  NoteWithItem,
-  PomodoroBookOption,
-} from '@/types/domain';
+import type { Highlight, NoteBacklink, NoteWithItem, PomodoroBookOption } from '@/types/domain';
 
 function makeHighlight(overrides: Partial<Highlight> = {}): Highlight {
   return {
@@ -198,17 +193,9 @@ describe('wikilinkAutocomplete helpers', () => {
     const trigger = detectActiveWikilinkQuery(source, 18);
     expect(trigger).not.toBeNull();
 
-    const applied = applyWikilinkSuggestion(
-      source,
-      trigger!,
-      'Arquitectura [v2]\nFinal',
-    );
-    expect(applied.content).toBe(
-      'Comparar con [[Arquitectura v2 Final]] ahora mismo',
-    );
-    expect(applied.cursorPosition).toBe(
-      'Comparar con [[Arquitectura v2 Final]]'.length,
-    );
+    const applied = applyWikilinkSuggestion(source, trigger!, 'Arquitectura [v2]\nFinal');
+    expect(applied.content).toBe('Comparar con [[Arquitectura v2 Final]] ahora mismo');
+    expect(applied.cursorPosition).toBe('Comparar con [[Arquitectura v2 Final]]'.length);
   });
 });
 
@@ -243,21 +230,9 @@ describe('compileHighlightsNote helpers', () => {
     const input = [hNoPageLate, hPage12, hPage3Late, hZeroPageEarly, hPage3Early];
     const sorted = sortHighlightsForNote(input);
 
-    expect(sorted.map((h) => h.id)).toEqual([
-      'h-3a',
-      'h-3b',
-      'h-12',
-      'h-zero-a',
-      'h-null-b',
-    ]);
+    expect(sorted.map((h) => h.id)).toEqual(['h-3a', 'h-3b', 'h-12', 'h-zero-a', 'h-null-b']);
     // Must not mutate input array
-    expect(input.map((h) => h.id)).toEqual([
-      'h-null-b',
-      'h-12',
-      'h-3b',
-      'h-zero-a',
-      'h-3a',
-    ]);
+    expect(input.map((h) => h.id)).toEqual(['h-null-b', 'h-12', 'h-3b', 'h-zero-a', 'h-3a']);
   });
 
   test('compileHighlightsNoteMarkdown renders heading, author, summary, and formatHighlightAsMarkdown blocks', () => {
@@ -289,9 +264,7 @@ describe('compileHighlightsNote helpers', () => {
     const firstBlock = formatHighlightAsMarkdown(hFirst);
     const secondBlock = formatHighlightAsMarkdown(hSecond);
     expect(markdown.indexOf(firstBlock) > -1).toBe(true);
-    expect(markdown.indexOf(secondBlock) > markdown.indexOf(firstBlock)).toBe(
-      true,
-    );
+    expect(markdown.indexOf(secondBlock) > markdown.indexOf(firstBlock)).toBe(true);
 
     const emptyMd = compileHighlightsNoteMarkdown({
       title: '   ',
@@ -350,9 +323,7 @@ describe('noteTemplates helpers', () => {
     });
     expect(blankOverride.folder).toBe('');
 
-    expect(getNoteTemplateById('technical-zettel').defaultFolder).toBe(
-      'Zettelkasten',
-    );
+    expect(getNoteTemplateById('technical-zettel').defaultFolder).toBe('Zettelkasten');
   });
 });
 
@@ -475,12 +446,8 @@ describe('NoteEditorPane wikilink autocomplete UI', () => {
   test(
     'opens suggestions on [[, navigates with ArrowDown, inserts with Enter, and dismisses with Escape',
     withHappyDom(async (win) => {
-      const { QueryClient, QueryClientProvider } = await import(
-        '@tanstack/react-query'
-      );
-      const { NoteEditorPane } = await import(
-        '@/features/notes/components/NoteEditorPane'
-      );
+      const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+      const { NoteEditorPane } = await import('@/features/notes/components/NoteEditorPane');
 
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
@@ -568,9 +535,7 @@ describe('NoteEditorPane wikilink autocomplete UI', () => {
 
           // When another test file pre-imported react-dom before happy-dom existed,
           // React caches isInputEventSupported=false and skips native input events for onChange.
-          const propsKey = Object.keys(el).find((k) =>
-            k.startsWith('__reactProps$'),
-          );
+          const propsKey = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
           if (propsKey) {
             const props = (
               el as unknown as Record<

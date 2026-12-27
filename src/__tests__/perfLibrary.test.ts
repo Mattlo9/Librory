@@ -33,10 +33,7 @@ import {
 } from '@/query/invalidations';
 import { queryKeys } from '@/query/keys';
 import { useNavigationStore } from '@/store/navigationStore';
-import {
-  createDedupLocalStorage,
-  flushDedupLocalStorageWrites,
-} from '@/store/persistStorage';
+import { createDedupLocalStorage, flushDedupLocalStorageWrites } from '@/store/persistStorage';
 import type {
   CommandPaletteSearchPayload,
   ItemStatus,
@@ -109,9 +106,7 @@ function makeStatusCounts(
   };
 }
 
-function makeNavCounts(
-  overrides: Partial<NavigationCounts> = {},
-): NavigationCounts {
+function makeNavCounts(overrides: Partial<NavigationCounts> = {}): NavigationCounts {
   return {
     inbox: 0,
     all: 0,
@@ -129,10 +124,7 @@ function withHappyDom<T>(
     win: Window;
     invokedCommands: Array<{ cmd: string; args: Record<string, unknown> | undefined }>;
   }) => Promise<T> | T,
-  invokeHandler?: (
-    cmd: string,
-    args: Record<string, unknown> | undefined,
-  ) => unknown,
+  invokeHandler?: (cmd: string, args: Record<string, unknown> | undefined) => unknown,
 ): Promise<T> {
   const win = new Window();
   const g = globalThis as unknown as Record<string, unknown>;
@@ -183,21 +175,69 @@ function withHappyDom<T>(
 
   Object.defineProperty(g, 'window', { value: win, configurable: true, writable: true });
   Object.defineProperty(g, 'document', { value: win.document, configurable: true, writable: true });
-  Object.defineProperty(g, 'navigator', { value: win.navigator, configurable: true, writable: true });
-  Object.defineProperty(g, 'HTMLElement', { value: win.HTMLElement, configurable: true, writable: true });
-  Object.defineProperty(g, 'HTMLInputElement', { value: win.HTMLInputElement, configurable: true, writable: true });
+  Object.defineProperty(g, 'navigator', {
+    value: win.navigator,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(g, 'HTMLElement', {
+    value: win.HTMLElement,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(g, 'HTMLInputElement', {
+    value: win.HTMLInputElement,
+    configurable: true,
+    writable: true,
+  });
   Object.defineProperty(g, 'Element', { value: win.Element, configurable: true, writable: true });
   Object.defineProperty(g, 'Node', { value: win.Node, configurable: true, writable: true });
-  Object.defineProperty(g, 'NodeFilter', { value: win.NodeFilter, configurable: true, writable: true });
-  Object.defineProperty(g, 'DocumentFragment', { value: win.DocumentFragment, configurable: true, writable: true });
-  Object.defineProperty(g, 'SVGElement', { value: win.SVGElement, configurable: true, writable: true });
+  Object.defineProperty(g, 'NodeFilter', {
+    value: win.NodeFilter,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(g, 'DocumentFragment', {
+    value: win.DocumentFragment,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(g, 'SVGElement', {
+    value: win.SVGElement,
+    configurable: true,
+    writable: true,
+  });
   Object.defineProperty(g, 'Event', { value: win.Event, configurable: true, writable: true });
-  Object.defineProperty(g, 'InputEvent', { value: win.InputEvent, configurable: true, writable: true });
-  Object.defineProperty(g, 'FocusEvent', { value: win.FocusEvent, configurable: true, writable: true });
-  Object.defineProperty(g, 'MouseEvent', { value: win.MouseEvent, configurable: true, writable: true });
-  Object.defineProperty(g, 'KeyboardEvent', { value: win.KeyboardEvent, configurable: true, writable: true });
-  Object.defineProperty(g, 'CustomEvent', { value: win.CustomEvent, configurable: true, writable: true });
-  Object.defineProperty(g, 'MutationObserver', { value: win.MutationObserver, configurable: true, writable: true });
+  Object.defineProperty(g, 'InputEvent', {
+    value: win.InputEvent,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(g, 'FocusEvent', {
+    value: win.FocusEvent,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(g, 'MouseEvent', {
+    value: win.MouseEvent,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(g, 'KeyboardEvent', {
+    value: win.KeyboardEvent,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(g, 'CustomEvent', {
+    value: win.CustomEvent,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(g, 'MutationObserver', {
+    value: win.MutationObserver,
+    configurable: true,
+    writable: true,
+  });
   Object.defineProperty(g, 'ResizeObserver', {
     value:
       win.ResizeObserver ??
@@ -220,8 +260,7 @@ function withHappyDom<T>(
     writable: true,
   });
   Object.defineProperty(g, 'cancelAnimationFrame', {
-    value: (id: number) =>
-      win.clearTimeout(id as unknown as ReturnType<typeof win.setTimeout>),
+    value: (id: number) => win.clearTimeout(id as unknown as ReturnType<typeof win.setTimeout>),
     configurable: true,
     writable: true,
   });
@@ -288,21 +327,17 @@ describe('Bootstrap & view snapshot cache seeding', () => {
 
     expect(queryClient.getQueryData(queryKeys.shelves)).toEqual(shelves);
     expect(queryClient.getQueryData(queryKeys.tags)).toEqual(tags);
-    expect(queryClient.getQueryData(queryKeys.navCounts('2026-12-26'))).toEqual(
-      payload.nav_counts,
-    );
+    expect(queryClient.getQueryData(queryKeys.navCounts('2026-12-26'))).toEqual(payload.nav_counts);
     expect(queryClient.getQueryData(queryKeys.hasSample)).toBe(true);
     expect(
-      queryClient.getQueryData(
-        queryKeys.items('all', 'all', 'all', 'created_desc', undefined),
-      ),
+      queryClient.getQueryData(queryKeys.items('all', 'all', 'all', 'created_desc', undefined)),
     ).toEqual([itemA]);
-    expect(
-      queryClient.getQueryData(queryKeys.typeCounts('all', 'all', undefined)),
-    ).toEqual(payload.counts_by_type);
-    expect(
-      queryClient.getQueryData(queryKeys.statusCounts('all', 'all', undefined)),
-    ).toEqual(payload.counts_by_status);
+    expect(queryClient.getQueryData(queryKeys.typeCounts('all', 'all', undefined))).toEqual(
+      payload.counts_by_type,
+    );
+    expect(queryClient.getQueryData(queryKeys.statusCounts('all', 'all', undefined))).toEqual(
+      payload.counts_by_status,
+    );
     expect(
       queryClient.getQueryData(
         queryKeys.libraryViewSnapshot('all', 'all', 'all', 'created_desc', undefined),
@@ -379,9 +414,9 @@ describe('Bootstrap & view snapshot cache seeding', () => {
     expect(findCachedItemById(queryClient, 'a')?.is_favorite).toBe(1);
 
     patchNavCountsDelta(queryClient, { favorites: 1, inbox: -5 });
-    expect(
-      queryClient.getQueryData<NavigationCounts>(queryKeys.navCounts('2026-12-26')),
-    ).toEqual(makeNavCounts({ all: 1, favorites: 1, inbox: 0 }));
+    expect(queryClient.getQueryData<NavigationCounts>(queryKeys.navCounts('2026-12-26'))).toEqual(
+      makeNavCounts({ all: 1, favorites: 1, inbox: 0 }),
+    );
   });
 });
 
@@ -394,10 +429,10 @@ describe('Surgical delete invalidation (no queryKeys.all nuke)', () => {
     const itemA = makeItem({ id: 'del-1' });
     const itemB = makeItem({ id: 'keep-2' });
 
-    queryClient.setQueryData(
-      queryKeys.items('all', 'all', 'all', 'created_desc', undefined),
-      [itemA, itemB],
-    );
+    queryClient.setQueryData(queryKeys.items('all', 'all', 'all', 'created_desc', undefined), [
+      itemA,
+      itemB,
+    ]);
     queryClient.setQueryData(
       queryKeys.libraryViewSnapshot('all', 'all', 'all', 'created_desc', undefined),
       {
@@ -523,9 +558,8 @@ describe('ItemInspectorModal unmount-after-close cleanup', () => {
   test('clears lastLoadedItem 250ms after closing so sub-queries unmount cleanly', async () => {
     await withHappyDom(
       async ({ win }) => {
-        const { ItemInspectorModal } = await import(
-          '@/features/library/components/ItemInspectorModal'
-        );
+        const { ItemInspectorModal } =
+          await import('@/features/library/components/ItemInspectorModal');
         const queryClient = new QueryClient({
           defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
         });
@@ -555,36 +589,28 @@ describe('ItemInspectorModal unmount-after-close cleanup', () => {
 
           // Mounted inspector attaches item sub-query observers.
           expect(
-            (
-              queryClient
-                .getQueryCache()
-                .find({ queryKey: queryKeys.itemHighlights('insp-1') })
-                ?.getObserversCount() ?? 0
-            ) >= 1,
+            (queryClient
+              .getQueryCache()
+              .find({ queryKey: queryKeys.itemHighlights('insp-1') })
+              ?.getObserversCount() ?? 0) >= 1,
           ).toBe(true);
           expect(
-            (
-              queryClient
-                .getQueryCache()
-                .find({ queryKey: queryKeys.itemBookmarks('insp-1') })
-                ?.getObserversCount() ?? 0
-            ) >= 1,
+            (queryClient
+              .getQueryCache()
+              .find({ queryKey: queryKeys.itemBookmarks('insp-1') })
+              ?.getObserversCount() ?? 0) >= 1,
           ).toBe(true);
           expect(
-            (
-              queryClient
-                .getQueryCache()
-                .find({ queryKey: queryKeys.itemNotes('insp-1') })
-                ?.getObserversCount() ?? 0
-            ) >= 1,
+            (queryClient
+              .getQueryCache()
+              .find({ queryKey: queryKeys.itemNotes('insp-1') })
+              ?.getObserversCount() ?? 0) >= 1,
           ).toBe(true);
           expect(
-            (
-              queryClient
-                .getQueryCache()
-                .find({ queryKey: queryKeys.itemIndexStatus('insp-1') })
-                ?.getObserversCount() ?? 0
-            ) >= 1,
+            (queryClient
+              .getQueryCache()
+              .find({ queryKey: queryKeys.itemIndexStatus('insp-1') })
+              ?.getObserversCount() ?? 0) >= 1,
           ).toBe(true);
 
           await act(async () => {
@@ -673,9 +699,7 @@ describe('CommandPalette single-IPC consolidated search', () => {
 
     await withHappyDom(
       async ({ win, invokedCommands }) => {
-        const { CommandPalette } = await import(
-          '@/features/library/components/CommandPalette'
-        );
+        const { CommandPalette } = await import('@/features/library/components/CommandPalette');
         const queryClient = new QueryClient({
           defaultOptions: { queries: { retry: false } },
         });
@@ -702,9 +726,7 @@ describe('CommandPalette single-IPC consolidated search', () => {
             );
           });
 
-          const input = win.document.querySelector(
-            'input',
-          ) as unknown as HTMLInputElement | null;
+          const input = win.document.querySelector('input') as unknown as HTMLInputElement | null;
           expect(input).not.toBeNull();
           if (!input) return;
 
@@ -714,14 +736,10 @@ describe('CommandPalette single-IPC consolidated search', () => {
               'value',
             )?.set;
             setter?.call(input, 'distribuidos');
-            input.dispatchEvent(
-              new win.Event('input', { bubbles: true }) as unknown as Event,
-            );
+            input.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event);
             // When react-dom is loaded before happy-dom exists, React caches
             // isInputEventSupported=false and skips native input events for onChange.
-            const propsKey = Object.keys(input).find((k) =>
-              k.startsWith('__reactProps$'),
-            );
+            const propsKey = Object.keys(input).find((k) => k.startsWith('__reactProps$'));
             if (propsKey) {
               const props = (
                 input as unknown as Record<
@@ -744,9 +762,7 @@ describe('CommandPalette single-IPC consolidated search', () => {
           const deadline = Date.now() + 1500;
           while (
             Date.now() < deadline &&
-            !(win.document.body.textContent ?? '').includes(
-              'Sistemas Distribuidos',
-            )
+            !(win.document.body.textContent ?? '').includes('Sistemas Distribuidos')
           ) {
             await act(async () => {
               await new Promise((resolve) => setTimeout(resolve, 25));
@@ -754,17 +770,12 @@ describe('CommandPalette single-IPC consolidated search', () => {
           }
 
           const cmdNames = invokedCommands.map((c) => c.cmd);
-          expect(
-            cmdNames.filter((name) => name === 'db_command_palette_search')
-              .length,
-          ).toBe(1);
+          expect(cmdNames.filter((name) => name === 'db_command_palette_search').length).toBe(1);
           expect(cmdNames).not.toContain('db_search_items_fts');
           expect(cmdNames).not.toContain('db_search_highlights_fts');
           expect(cmdNames).not.toContain('db_search_bookmarks_fts');
           expect(cmdNames).not.toContain('db_search_book_content_fts');
-          expect(win.document.body.textContent).toContain(
-            'Sistemas Distribuidos',
-          );
+          expect(win.document.body.textContent).toContain('Sistemas Distribuidos');
         } finally {
           useNavigationStore.setState({ commandPaletteOpen: false });
           await act(async () => {

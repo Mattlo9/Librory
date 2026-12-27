@@ -51,9 +51,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
   const revealBook = useRevealBookInExplorer();
   const openContentSearch = useNavigationStore((s) => s.openContentSearch);
   const openReaderInSplit = useNavigationStore((s) => s.openReaderInSplit);
-  const setCoverEditorItemId = useNavigationStore(
-    (s) => s.setCoverEditorItemId,
-  );
+  const setCoverEditorItemId = useNavigationStore((s) => s.setCoverEditorItemId);
   const indexStatusQuery = useItemIndexStatus(item.id);
   const activeIndexingId = useIndexingStore((s) => s.currentItemId);
   const isIndexingThis = activeIndexingId === item.id;
@@ -94,10 +92,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
 
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge
-              variant="secondary"
-              className="rounded-md font-mono text-[10px] uppercase"
-            >
+            <Badge variant="secondary" className="rounded-md font-mono text-[10px] uppercase">
               {item.file_format}
             </Badge>
             {item.page_count > 0 ? (
@@ -105,8 +100,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
                 variant="outline"
                 className="rounded-md font-mono text-[10px] tabular-nums text-muted-foreground"
               >
-                {item.current_page} / {item.page_count}{' '}
-                {isEpub ? 'caps' : 'págs'}
+                {item.current_page} / {item.page_count} {isEpub ? 'caps' : 'págs'}
               </Badge>
             ) : null}
           </div>
@@ -120,17 +114,13 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
             <button
               type="button"
               onClick={() =>
-                useNavigationStore
-                  .getState()
-                  .requestOpenExternalUrl(item.source_url ?? '')
+                useNavigationStore.getState().requestOpenExternalUrl(item.source_url ?? '')
               }
               title={item.source_url}
               className="inline-flex max-w-full items-center gap-1 rounded text-[11px] font-medium text-accent-brand hover:underline outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Globe className="size-3 shrink-0" />
-              <span className="truncate">
-                {sourceDomain || 'Artículo original'}
-              </span>
+              <span className="truncate">{sourceDomain || 'Artículo original'}</span>
               <ExternalLink className="size-2.5 shrink-0 opacity-75" />
             </button>
           ) : null}
@@ -168,12 +158,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
               'border-amber-500/40 bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-300',
           )}
         >
-          <Star
-            className={cn(
-              'size-3',
-              item.is_favorite === 1 && 'fill-current',
-            )}
-          />
+          <Star className={cn('size-3', item.is_favorite === 1 && 'fill-current')} />
           {item.is_favorite === 1 ? 'Favorito' : 'Destacar'}
         </Button>
 
@@ -191,28 +176,19 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
       </div>
 
       <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-secondary/35 px-3 py-2">
-        <span className="text-[11px] font-medium text-muted-foreground">
-          Calificación
-        </span>
+        <span className="text-[11px] font-medium text-muted-foreground">Calificación</span>
         <StarRatingInput
           size="sm"
           value={item.rating}
           disabled={updateItem.isPending}
-          onChange={(rating) =>
-            updateItem.mutate({ id: item.id, patch: { rating } })
-          }
+          onChange={(rating) => updateItem.mutate({ id: item.id, patch: { rating } })}
         />
       </div>
 
       {hasLocalBookFile ? (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="default"
-              size="xs"
-              onClick={() => onOpenReader(item.id)}
-            >
+            <Button type="button" variant="default" size="xs" onClick={() => onOpenReader(item.id)}>
               <BookOpen className="size-3" />
               {item.current_page > 1
                 ? `Continuar (${isEpub ? 'cap.' : 'pág.'} ${item.current_page})`
@@ -225,9 +201,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
               type="button"
               variant="outline"
               size="xs"
-              onClick={() =>
-                openReaderInSplit({ kind: 'book', itemId: item.id })
-              }
+              onClick={() => openReaderInSplit({ kind: 'book', itemId: item.id })}
             >
               <Columns2 className="size-3" />
               Vista dividida
@@ -274,9 +248,7 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
                 onClick={() => {
                   setActionError(null);
                   void regenerateCover.mutateAsync(item).catch((err: unknown) => {
-                    setActionError(
-                      err instanceof Error ? err.message : String(err),
-                    );
+                    setActionError(err instanceof Error ? err.message : String(err));
                   });
                 }}
                 className="text-muted-foreground hover:text-foreground"
@@ -326,16 +298,12 @@ export const InspectorCoverPanel = memo(function InspectorCoverPanel({
                   void import('@/services/bookIndexingService')
                     .then((mod) => mod.reindexSingleItem(item))
                     .catch((err: unknown) => {
-                      setActionError(
-                        err instanceof Error ? err.message : String(err),
-                      );
+                      setActionError(err instanceof Error ? err.message : String(err));
                     });
                 }}
               >
                 <RefreshCw className="size-3" />
-                {indexStatusQuery.data?.status === 'indexed'
-                  ? 'Reindexar'
-                  : 'Indexar'}
+                {indexStatusQuery.data?.status === 'indexed' ? 'Reindexar' : 'Indexar'}
               </Button>
               {indexStatusQuery.data?.status === 'indexed' ? (
                 <Button

@@ -15,10 +15,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  formatClock,
-  parsePomodoroDurationInput,
-} from '@/features/pomodoro/lib/formatTime';
+import { formatClock, parsePomodoroDurationInput } from '@/features/pomodoro/lib/formatTime';
 import {
   useCreateStudySession,
   usePomodoroBookOptions,
@@ -26,10 +23,7 @@ import {
 import { cn } from '@/lib/utils';
 import { isTauriRuntime } from '@/ipc/client';
 import { useNavigationStore } from '@/store/navigationStore';
-import {
-  POMODORO_PHASE_MAX_MINUTES,
-  usePomodoroSessionStore,
-} from '@/store/pomodoroSessionStore';
+import { POMODORO_PHASE_MAX_MINUTES, usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import type { PomodoroPhase } from '@/types/domain';
 
@@ -62,14 +56,7 @@ interface DurationFieldProps {
   onCommit: (next: number) => void;
 }
 
-function DurationField({
-  id,
-  label,
-  value,
-  min,
-  max,
-  onCommit,
-}: DurationFieldProps) {
+function DurationField({ id, label, value, min, max, onCommit }: DurationFieldProps) {
   const [draft, setDraft] = useState(String(value));
 
   useEffect(() => {
@@ -131,30 +118,18 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
   const status = usePomodoroSessionStore((s) => s.status);
   const remainingSeconds = usePomodoroSessionStore((s) => s.remainingSeconds);
   const plannedSeconds = usePomodoroSessionStore((s) => s.plannedSeconds);
-  const cyclesBeforeLongBreak = usePreferencesStore(
-    (s) => s.cyclesBeforeLongBreak,
-  );
-  const completedFocusCycles = usePomodoroSessionStore(
-    (s) => s.completedFocusCycles,
-  );
+  const cyclesBeforeLongBreak = usePreferencesStore((s) => s.cyclesBeforeLongBreak);
+  const completedFocusCycles = usePomodoroSessionStore((s) => s.completedFocusCycles);
 
   const start = usePomodoroSessionStore((s) => s.start);
   const pause = usePomodoroSessionStore((s) => s.pause);
   const reset = usePomodoroSessionStore((s) => s.reset);
   const skipPhase = usePomodoroSessionStore((s) => s.skipPhase);
-  const preparePartialSession = usePomodoroSessionStore(
-    (s) => s.preparePartialSession,
-  );
-  const commitPartialSession = usePomodoroSessionStore(
-    (s) => s.commitPartialSession,
-  );
+  const preparePartialSession = usePomodoroSessionStore((s) => s.preparePartialSession);
+  const commitPartialSession = usePomodoroSessionStore((s) => s.commitPartialSession);
   const setNotice = usePomodoroSessionStore((s) => s.setNotice);
-  const setCustomPhaseDuration = usePomodoroSessionStore(
-    (s) => s.setCustomPhaseDuration,
-  );
-  const getElapsedFocusSeconds = usePomodoroSessionStore(
-    (s) => s.getElapsedFocusSeconds,
-  );
+  const setCustomPhaseDuration = usePomodoroSessionStore((s) => s.setCustomPhaseDuration);
+  const getElapsedFocusSeconds = usePomodoroSessionStore((s) => s.getElapsedFocusSeconds);
 
   const createStudySessionMutation = useCreateStudySession();
 
@@ -190,11 +165,7 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
   };
 
   const commitEditTime = () => {
-    const parsed = parsePomodoroDurationInput(
-      timeDraft,
-      1,
-      POMODORO_PHASE_MAX_MINUTES[phase],
-    );
+    const parsed = parsePomodoroDurationInput(timeDraft, 1, POMODORO_PHASE_MAX_MINUTES[phase]);
     if (parsed) {
       setCustomPhaseDuration(parsed.totalSeconds);
     }
@@ -203,31 +174,17 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
 
   const isFocus = phase === 'focus';
   const phaseLabel =
-    phase === 'focus'
-      ? 'Enfoque'
-      : phase === 'short_break'
-        ? 'Descanso corto'
-        : 'Descanso largo';
+    phase === 'focus' ? 'Enfoque' : phase === 'short_break' ? 'Descanso corto' : 'Descanso largo';
 
-  const elapsedFocusSeconds =
-    phase === 'focus' && status !== 'idle' ? getElapsedFocusSeconds() : 0;
-  const canSavePartial =
-    phase === 'focus' && status !== 'idle' && elapsedFocusSeconds >= 60;
-  const elapsedMinutesRounded = Math.max(
-    1,
-    Math.round(elapsedFocusSeconds / 60),
-  );
+  const elapsedFocusSeconds = phase === 'focus' && status !== 'idle' ? getElapsedFocusSeconds() : 0;
+  const canSavePartial = phase === 'focus' && status !== 'idle' && elapsedFocusSeconds >= 60;
+  const elapsedMinutesRounded = Math.max(1, Math.round(elapsedFocusSeconds / 60));
 
   const progressPct =
     plannedSeconds > 0
       ? Math.min(
           100,
-          Math.max(
-            0,
-            Math.round(
-              ((plannedSeconds - remainingSeconds) / plannedSeconds) * 100,
-            ),
-          ),
+          Math.max(0, Math.round(((plannedSeconds - remainingSeconds) / plannedSeconds) * 100)),
         )
       : 0;
 
@@ -283,8 +240,7 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
           >
             {Array.from({ length: cyclesBeforeLongBreak }, (_, index) => {
               const filled = index < cycleProgress;
-              const activeCurrent =
-                index === cycleProgress && isFocus && status !== 'idle';
+              const activeCurrent = index === cycleProgress && isFocus && status !== 'idle';
               return (
                 <span
                   key={index}
@@ -461,9 +417,7 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
  */
 const PomodoroBookSelector = memo(function PomodoroBookSelector() {
   const readerBook = usePomodoroSessionStore((s) => s.readerBook);
-  const manualBookOverrideInReader = usePomodoroSessionStore(
-    (s) => s.manualBookOverrideInReader,
-  );
+  const manualBookOverrideInReader = usePomodoroSessionStore((s) => s.manualBookOverrideInReader);
   const linkedItemId = usePreferencesStore((s) => s.linkedItemId);
   const linkedItemTitle = usePreferencesStore((s) => s.linkedItemTitle);
   const setLinkedBook = usePomodoroSessionStore((s) => s.setLinkedBook);
@@ -478,9 +432,7 @@ const PomodoroBookSelector = memo(function PomodoroBookSelector() {
         ? { id: linkedItemId, title: linkedItemTitle }
         : null;
 
-  const isAutoLinkedToReader = Boolean(
-    readerBook && !manualBookOverrideInReader,
-  );
+  const isAutoLinkedToReader = Boolean(readerBook && !manualBookOverrideInReader);
   const effectiveBookInOptions =
     effectiveBook && bookOptions.some((b) => b.id === effectiveBook.id);
 
@@ -543,9 +495,7 @@ const PomodoroSettingsPanel = memo(function PomodoroSettingsPanel() {
   const focusMinutes = usePreferencesStore((s) => s.focusMinutes);
   const shortBreakMinutes = usePreferencesStore((s) => s.shortBreakMinutes);
   const longBreakMinutes = usePreferencesStore((s) => s.longBreakMinutes);
-  const cyclesBeforeLongBreak = usePreferencesStore(
-    (s) => s.cyclesBeforeLongBreak,
-  );
+  const cyclesBeforeLongBreak = usePreferencesStore((s) => s.cyclesBeforeLongBreak);
   const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
   const autoStartNext = usePreferencesStore((s) => s.autoStartNext);
   const applyPreset = usePomodoroSessionStore((s) => s.applyPreset);
@@ -554,21 +504,16 @@ const PomodoroSettingsPanel = memo(function PomodoroSettingsPanel() {
   return (
     <div className="space-y-3 border-t border-border/60 pt-3">
       <div className="flex items-center justify-between gap-1.5">
-        <span className="text-[11px] font-medium text-muted-foreground">
-          Presets
-        </span>
+        <span className="text-[11px] font-medium text-muted-foreground">Presets</span>
         <div className="flex items-center gap-1">
           {PRESETS.map((preset) => {
             const isActivePreset =
-              focusMinutes === preset.focus &&
-              shortBreakMinutes === preset.short;
+              focusMinutes === preset.focus && shortBreakMinutes === preset.short;
             return (
               <button
                 key={preset.label}
                 type="button"
-                onClick={() =>
-                  applyPreset(preset.focus, preset.short, preset.long)
-                }
+                onClick={() => applyPreset(preset.focus, preset.short, preset.long)}
                 className={cn(
                   'rounded-md border px-2 py-0.5 font-mono text-[10.5px] transition-colors',
                   isActivePreset
@@ -620,15 +565,11 @@ const PomodoroSettingsPanel = memo(function PomodoroSettingsPanel() {
 
       <div className="space-y-1.5 text-xs">
         <label className="flex cursor-pointer items-center justify-between rounded-md px-1 py-0.5 hover:bg-secondary/50">
-          <span className="text-foreground">
-            Iniciar siguiente fase automáticamente
-          </span>
+          <span className="text-foreground">Iniciar siguiente fase automáticamente</span>
           <input
             type="checkbox"
             checked={autoStartNext}
-            onChange={(e) =>
-              updateSettings({ autoStartNext: e.target.checked })
-            }
+            onChange={(e) => updateSettings({ autoStartNext: e.target.checked })}
             className="size-3.5 accent-emerald-600"
           />
         </label>
@@ -655,9 +596,7 @@ export function PomodoroPopoverBody({
 
   const phase = usePomodoroSessionStore((s) => s.phase);
   const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
-  const completedFocusCycles = usePomodoroSessionStore(
-    (s) => s.completedFocusCycles,
-  );
+  const completedFocusCycles = usePomodoroSessionStore((s) => s.completedFocusCycles);
   const selectPhase = usePomodoroSessionStore((s) => s.selectPhase);
   const updateSettings = usePomodoroSessionStore((s) => s.updateSettings);
   const navigate = useNavigationStore((s) => s.navigate);
@@ -708,11 +647,7 @@ export function PomodoroPopoverBody({
             onClick={() => updateSettings({ soundEnabled: !soundEnabled })}
             className="text-muted-foreground hover:text-foreground"
           >
-            {soundEnabled ? (
-              <Volume2 className="size-3.5" />
-            ) : (
-              <VolumeX className="size-3.5" />
-            )}
+            {soundEnabled ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
           </Button>
 
           <Button

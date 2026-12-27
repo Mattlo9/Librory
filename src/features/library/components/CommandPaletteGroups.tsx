@@ -87,10 +87,8 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
   onSelectShelf,
   onSelectTag,
 }: CommandPaletteGroupsProps) {
-  const showLibraryLoading =
-    (isDebouncingFts || isSearchingItems) && ftsResults.length === 0;
-  const showLibraryGroup =
-    trimmedQuery.length > 0 && (ftsResults.length > 0 || showLibraryLoading);
+  const showLibraryLoading = (isDebouncingFts || isSearchingItems) && ftsResults.length === 0;
+  const showLibraryGroup = trimmedQuery.length > 0 && (ftsResults.length > 0 || showLibraryLoading);
 
   return (
     <>
@@ -115,9 +113,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
               <div className="flex min-w-0 items-center gap-2.5">
                 <BookOpen className="size-4 shrink-0 text-accent-brand" />
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-foreground">
-                    {item.title}
-                  </p>
+                  <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
                   {item.author ? (
                     <p className="truncate font-serif text-xs italic text-muted-foreground">
                       {item.author}
@@ -145,8 +141,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
                 hit.item_file_path,
                 hit.item_file_format,
               );
-              const unitLabel =
-                hit.item_file_format === 'epub' ? 'cap.' : 'pág.';
+              const unitLabel = hit.item_file_format === 'epub' ? 'cap.' : 'pág.';
               return (
                 <CommandItem
                   key={`content:${hit.section_id}`}
@@ -154,11 +149,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
                   onSelect={() =>
                     onRunAndClose(() =>
                       canReadLocally
-                        ? onOpenReader(
-                            hit.item_id,
-                            hit.page_number,
-                            trimmedDebounced,
-                          )
+                        ? onOpenReader(hit.item_id, hit.page_number, trimmedDebounced)
                         : onSelectItem(hit.item_id),
                     )
                   }
@@ -172,8 +163,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
                       </p>
                       <p className="truncate text-[11px] text-muted-foreground">
                         {hit.item_title}
-                        {hit.section_title &&
-                        hit.section_title !== `Página ${hit.page_number}`
+                        {hit.section_title && hit.section_title !== `Página ${hit.page_number}`
                           ? ` · ${hit.section_title}`
                           : ''}
                       </p>
@@ -191,9 +181,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
             {totalContentHits > 0 ? (
               <CommandItem
                 value="content-view-all"
-                onSelect={() =>
-                  onRunAndClose(() => onOpenContentSearch(trimmedDebounced, null))
-                }
+                onSelect={() => onRunAndClose(() => onOpenContentSearch(trimmedDebounced, null))}
                 className="cursor-pointer justify-between text-xs text-accent-brand"
               >
                 <span className="flex items-center gap-2">
@@ -222,8 +210,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
                 entry.item_file_path,
                 entry.item_file_format,
               );
-              const unitLabel =
-                entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
+              const unitLabel = entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
               return (
                 <CommandItem
                   key={entry.id}
@@ -231,10 +218,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
                   onSelect={() =>
                     onRunAndClose(() =>
                       canReadLocally
-                        ? onOpenReader(
-                            entry.item_id,
-                            entry.page_number ?? undefined,
-                          )
+                        ? onOpenReader(entry.item_id, entry.page_number ?? undefined)
                         : onSelectItem(entry.item_id),
                     )
                   }
@@ -275,8 +259,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
                 entry.item_file_path,
                 entry.item_file_format,
               );
-              const unitLabel =
-                entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
+              const unitLabel = entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
               const label =
                 entry.title.trim() ||
                 (unitLabel === 'cap.'
@@ -298,9 +281,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
                   <div className="flex min-w-0 items-center gap-2.5">
                     <BookmarkIcon className="size-4 shrink-0 fill-accent-brand/25 text-accent-brand" />
                     <div className="min-w-0">
-                      <p className="truncate text-[13px] font-medium text-foreground">
-                        {label}
-                      </p>
+                      <p className="truncate text-[13px] font-medium text-foreground">{label}</p>
                       <p className="truncate text-[11px] text-muted-foreground">
                         {entry.item_title}
                         {entry.note.trim() ? ` · ${entry.note.trim()}` : ''}
@@ -378,9 +359,7 @@ export const CommandPaletteGroups = memo(function CommandPaletteGroups({
               >
                 {action.icon}
                 <span>{action.label}</span>
-                {action.shortcut ? (
-                  <CommandShortcut>{action.shortcut}</CommandShortcut>
-                ) : null}
+                {action.shortcut ? <CommandShortcut>{action.shortcut}</CommandShortcut> : null}
               </CommandItem>
             ))}
           </CommandGroup>

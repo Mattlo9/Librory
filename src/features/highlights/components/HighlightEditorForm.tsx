@@ -4,10 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MarkdownPreview } from '@/components/ui/markdown-preview';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  HIGHLIGHT_COLOR_LABELS,
-  HIGHLIGHT_DOT_CLASS,
-} from '@/lib/highlights';
+import { HIGHLIGHT_COLOR_LABELS, HIGHLIGHT_DOT_CLASS } from '@/lib/highlights';
 import { cn } from '@/lib/utils';
 import { HIGHLIGHT_COLORS, type HighlightColor } from '@/types/domain';
 
@@ -51,9 +48,7 @@ export function HighlightEditorForm({
   const [noteMarkdown, setNoteMarkdown] = useState(initialNote);
   const [color, setColor] = useState<HighlightColor>(initialColor);
   const [pageInput, setPageInput] = useState(
-    initialPageNumber !== null && initialPageNumber > 0
-      ? String(initialPageNumber)
-      : '',
+    initialPageNumber !== null && initialPageNumber > 0 ? String(initialPageNumber) : '',
   );
   const [noteTab, setNoteTab] = useState<'write' | 'preview'>('write');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -108,11 +103,7 @@ export function HighlightEditorForm({
       className="space-y-3 rounded-xl border border-border bg-secondary/45 p-3.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="group"
-          aria-label="Color de subrayado"
-          className="flex items-center gap-1.5"
-        >
+        <div role="group" aria-label="Color de subrayado" className="flex items-center gap-1.5">
           {HIGHLIGHT_COLORS.map((c) => {
             const active = color === c;
             return (
@@ -140,10 +131,7 @@ export function HighlightEditorForm({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <label
-            htmlFor={pageId}
-            className="font-mono text-[11px] text-muted-foreground"
-          >
+          <label htmlFor={pageId} className="font-mono text-[11px] text-muted-foreground">
             pág.
           </label>
           <Input
@@ -256,17 +244,9 @@ export function HighlightEditorForm({
       ) : null}
 
       <div className="flex items-center justify-between gap-2 pt-0.5">
-        <span className="font-mono text-[10px] text-muted-foreground">
-          Ctrl+Enter para guardar
-        </span>
+        <span className="font-mono text-[10px] text-muted-foreground">Ctrl+Enter para guardar</span>
         <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={isPending}
-            onClick={onCancel}
-          >
+          <Button type="button" variant="ghost" size="xs" disabled={isPending} onClick={onCancel}>
             <X className="size-3" />
             Cancelar
           </Button>

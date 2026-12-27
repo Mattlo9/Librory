@@ -28,7 +28,8 @@ export const ImportDropOverlay = memo(function ImportDropOverlay({
             : 'Suelta archivos PDF o EPUB para importar'}
         </h2>
         <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-muted-foreground">
-          Se copiarán a tu biblioteca local, extraerán sus metadatos y miniatura, y quedarán listos en Inbox.
+          Se copiarán a tu biblioteca local, extraerán sus metadatos y miniatura, y quedarán listos
+          en Inbox.
         </p>
       </div>
     </div>

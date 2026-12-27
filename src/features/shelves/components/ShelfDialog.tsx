@@ -9,17 +9,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import {
-  useCreateShelf,
-  useUpdateShelf,
-} from '@/features/shelves/hooks/useShelvesAndTags';
+import { useCreateShelf, useUpdateShelf } from '@/features/shelves/hooks/useShelvesAndTags';
 import { collectDescendantShelfIds, getShelfBreadcrumb } from '@/lib/shelfTree';
 import { SHELF_CATEGORY_LABELS } from '@/lib/text';
-import {
-  SHELF_CATEGORIES,
-  type ShelfCategory,
-  type ShelfWithCount,
-} from '@/types/domain';
+import { SHELF_CATEGORIES, type ShelfCategory, type ShelfWithCount } from '@/types/domain';
 
 interface ShelfDialogProps {
   open: boolean;
@@ -47,9 +40,7 @@ function ShelfDialogForm({
   onSubmitShelf,
 }: ShelfDialogFormProps) {
   const [name, setName] = useState(editingShelf?.name ?? '');
-  const [category, setCategory] = useState<ShelfCategory>(
-    editingShelf?.category ?? 'custom',
-  );
+  const [category, setCategory] = useState<ShelfCategory>(editingShelf?.category ?? 'custom');
   const [parentId, setParentId] = useState<string>(
     editingShelf ? (editingShelf.parent_id ?? '') : (initialParentId ?? ''),
   );
@@ -95,10 +86,7 @@ function ShelfDialogForm({
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
       <div className="space-y-1.5">
-        <label
-          htmlFor="shelf-name"
-          className="block text-xs font-medium text-muted-foreground"
-        >
+        <label htmlFor="shelf-name" className="block text-xs font-medium text-muted-foreground">
           Nombre
         </label>
         <Input
@@ -140,10 +128,7 @@ function ShelfDialogForm({
         </div>
 
         <div className="space-y-1.5">
-          <label
-            htmlFor="shelf-parent"
-            className="block text-xs font-medium text-muted-foreground"
-          >
+          <label htmlFor="shelf-parent" className="block text-xs font-medium text-muted-foreground">
             Estantería padre
           </label>
           <select
@@ -179,11 +164,7 @@ function ShelfDialogForm({
           Cancelar
         </Button>
         <Button type="submit" size="sm" disabled={isPending}>
-          {isPending
-            ? 'Guardando...'
-            : isEditing
-              ? 'Guardar cambios'
-              : 'Crear estantería'}
+          {isPending ? 'Guardando...' : isEditing ? 'Guardar cambios' : 'Crear estantería'}
         </Button>
       </DialogFooter>
     </form>

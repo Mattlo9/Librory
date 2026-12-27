@@ -1,9 +1,4 @@
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isTauriRuntime } from '@/ipc/client';
 import { sanitizeFtsQuery } from '@/lib/text';
 import {
@@ -74,14 +69,8 @@ export function useCreateHighlight() {
 export function useUpdateHighlight() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      id,
-      patch,
-    }: {
-      id: string;
-      itemId: string;
-      patch: UpdateHighlightInput;
-    }) => updateHighlight(id, patch),
+    mutationFn: ({ id, patch }: { id: string; itemId: string; patch: UpdateHighlightInput }) =>
+      updateHighlight(id, patch),
     onSuccess: (_data, variables) => {
       void invalidateUpdateHighlight(queryClient, variables.itemId);
     },

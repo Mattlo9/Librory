@@ -212,9 +212,7 @@ function CoverEditorBody({
   const [imageDirty, setImageDirty] = useState(false);
 
   // Template editor state
-  const [useAutoTemplate, setUseAutoTemplate] = useState(
-    () => !initialResolvedPreset,
-  );
+  const [useAutoTemplate, setUseAutoTemplate] = useState(() => !initialResolvedPreset);
   const [selectedStyle, setSelectedStyle] = useState<CoverPresetStyle>(
     () => initialResolvedPreset?.style ?? 'collage',
   );
@@ -239,9 +237,7 @@ function CoverEditorBody({
       initialResolvedPreset?.pattern ??
       getCoverPresetStyle(initialResolvedPreset?.style ?? 'collage').defaultPattern,
   );
-  const [customBg, setCustomBg] = useState<string | null>(
-    () => initialResolvedPreset?.bg ?? null,
-  );
+  const [customBg, setCustomBg] = useState<string | null>(() => initialResolvedPreset?.bg ?? null);
   const [customAccent, setCustomAccent] = useState<string | null>(
     () => initialResolvedPreset?.accent ?? null,
   );
@@ -370,16 +366,9 @@ function CoverEditorBody({
         fgCacheRef.current.canvas.height = 0;
       }
       const needsHalving =
-        bitmap.width > drawRect.width * 1.9 &&
-        bitmap.height > drawRect.height * 1.9;
+        bitmap.width > drawRect.width * 1.9 && bitmap.height > drawRect.height * 1.9;
       const halved = needsHalving
-        ? drawImageHighQuality(
-            bitmap,
-            bitmap.width,
-            bitmap.height,
-            targetFgW,
-            targetFgH,
-          )
+        ? drawImageHighQuality(bitmap, bitmap.width, bitmap.height, targetFgW, targetFgH)
         : null;
       fgCacheRef.current = {
         key: fgKey,
@@ -433,10 +422,7 @@ function CoverEditorBody({
   }, [releaseCanvasCaches]);
 
   const loadImageBytes = useCallback(
-    async (
-      bytes: Uint8Array,
-      { markDirty }: { markDirty: boolean },
-    ): Promise<boolean> => {
+    async (bytes: Uint8Array, { markDirty }: { markDirty: boolean }): Promise<boolean> => {
       if (bytes.byteLength === 0) return false;
       if (bytes.byteLength > MAX_UPLOAD_BYTES) {
         setError('La imagen supera el tamaño máximo permitido (15 MB).');
@@ -455,11 +441,7 @@ function CoverEditorBody({
           bitmap.close();
           return false;
         }
-        if (
-          bitmap.width <= 0 ||
-          bitmap.height <= 0 ||
-          bitmap.width * bitmap.height > 25_000_000
-        ) {
+        if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.width * bitmap.height > 25_000_000) {
           bitmap.close();
           setError('La imagen tiene dimensiones inválidas o demasiado grandes.');
           return false;
@@ -478,9 +460,7 @@ function CoverEditorBody({
         return true;
       } catch {
         if (loadTokenRef.current === token) {
-          setError(
-            'No se pudo decodificar la imagen. Usa un archivo PNG, JPG o WebP válido.',
-          );
+          setError('No se pudo decodificar la imagen. Usa un archivo PNG, JPG o WebP válido.');
         }
         return false;
       } finally {
@@ -610,9 +590,7 @@ function CoverEditorBody({
         if (entry?.kind !== 'file') continue;
         if (entry.type.startsWith('image/')) {
           if (!SUPPORTED_IMAGE_MIME_RE.test(entry.type)) {
-            setError(
-              'Formato de imagen del portapapeles no compatible. Usa PNG, JPG o WebP.',
-            );
+            setError('Formato de imagen del portapapeles no compatible. Usa PNG, JPG o WebP.');
             return;
           }
           imageFile = entry.getAsFile();
@@ -683,10 +661,7 @@ function CoverEditorBody({
     setIsDragOver(false);
     const file = event.dataTransfer.files[0];
     if (!file) return;
-    if (
-      !SUPPORTED_IMAGE_MIME_RE.test(file.type) &&
-      !SUPPORTED_IMAGE_EXT_RE.test(file.name)
-    ) {
+    if (!SUPPORTED_IMAGE_MIME_RE.test(file.type) && !SUPPORTED_IMAGE_EXT_RE.test(file.name)) {
       setError('Formato no soportado. Arrastra una imagen PNG, JPG o WebP.');
       return;
     }
@@ -703,9 +678,7 @@ function CoverEditorBody({
     setExtracting(true);
     setError(null);
     try {
-      const { extractCoverBytesFromBookFile } = await import(
-        '@/services/importService'
-      );
+      const { extractCoverBytesFromBookFile } = await import('@/services/importService');
       const bytes = await extractCoverBytesFromBookFile(item);
       if (!bytes) {
         setError('Este archivo no incluye una imagen de portada extraíble.');
@@ -807,20 +780,17 @@ function CoverEditorBody({
     [selectedAlign, selectedFont, selectedPattern, selectedStyle],
   );
 
-  const handleSelectFeaturedPreset = useCallback(
-    (featured: FeaturedCoverPreset) => {
-      const styleSpec = getCoverPresetStyle(featured.style);
-      setUseAutoTemplate(false);
-      setSelectedStyle(featured.style);
-      setSelectedPalette(featured.palette);
-      setSelectedFont(featured.options?.font ?? styleSpec.defaultFont);
-      setSelectedAlign(featured.options?.align ?? styleSpec.defaultAlign);
-      setSelectedPattern(featured.options?.pattern ?? styleSpec.defaultPattern);
-      setCustomBg(featured.options?.bg ?? null);
-      setCustomAccent(featured.options?.accent ?? null);
-    },
-    [],
-  );
+  const handleSelectFeaturedPreset = useCallback((featured: FeaturedCoverPreset) => {
+    const styleSpec = getCoverPresetStyle(featured.style);
+    setUseAutoTemplate(false);
+    setSelectedStyle(featured.style);
+    setSelectedPalette(featured.palette);
+    setSelectedFont(featured.options?.font ?? styleSpec.defaultFont);
+    setSelectedAlign(featured.options?.align ?? styleSpec.defaultAlign);
+    setSelectedPattern(featured.options?.pattern ?? styleSpec.defaultPattern);
+    setCustomBg(featured.options?.bg ?? null);
+    setCustomAccent(featured.options?.accent ?? null);
+  }, []);
 
   const handleResetTemplateCustomizations = useCallback(() => {
     const spec = getCoverPresetStyle(selectedStyle);
@@ -836,11 +806,7 @@ function CoverEditorBody({
 
   const effectiveTemplatePalette = useMemo(
     () =>
-      buildEffectiveCoverPalette(
-        selectedPalette,
-        customBg ?? undefined,
-        customAccent ?? undefined,
-      ),
+      buildEffectiveCoverPalette(selectedPalette, customBg ?? undefined, customAccent ?? undefined),
     [customAccent, customBg, selectedPalette],
   );
 
@@ -1034,9 +1000,7 @@ function CoverEditorBody({
                   ) : (
                     <ImagePlus className="size-7 stroke-[1.5]" />
                   )}
-                  <span className="text-xs font-medium">
-                    Sube o arrastra una imagen aquí
-                  </span>
+                  <span className="text-xs font-medium">Sube o arrastra una imagen aquí</span>
                   <span className="text-[10.5px] leading-snug text-muted-foreground/80">
                     PNG, JPG o WebP · También puedes pegar con Ctrl+V
                   </span>
@@ -1070,9 +1034,7 @@ function CoverEditorBody({
                 <span>Arrastra para encuadrar · Rueda para zoom</span>
               </>
             ) : activeTab === 'template' ? (
-              <span className="text-center">
-                Se actualiza sola si editas el título o autor.
-              </span>
+              <span className="text-center">Se actualiza sola si editas el título o autor.</span>
             ) : (
               <span className="flex items-center gap-1">
                 <ClipboardPaste className="size-3" />
@@ -1204,9 +1166,7 @@ function CoverEditorBody({
 
                 {fitMode === 'contain' ? (
                   <div className="space-y-2 border-t border-border/60 pt-3">
-                    <p className="text-[11px] font-medium text-foreground">
-                      Fondo de relleno
-                    </p>
+                    <p className="text-[11px] font-medium text-foreground">Fondo de relleno</p>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
@@ -1278,9 +1238,7 @@ function CoverEditorBody({
 
                 <div className="space-y-2 border-t border-border/60 pt-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium text-foreground">
-                      Zoom
-                    </span>
+                    <span className="text-[11px] font-medium text-foreground">Zoom</span>
                     <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                       {Math.round(zoom * 100)}%
                     </span>
@@ -1318,8 +1276,13 @@ function CoverEditorBody({
               </div>
 
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                Al guardar se genera una portada WebP optimizada en {NORMALIZED_COVER_WIDTH}×{NORMALIZED_COVER_HEIGHT} (2:3).
-                {imageDirty ? '' : hasLocalBookFile ? ' También puedes pulsar «Extraer del archivo» para recuperar la original.' : ''}
+                Al guardar se genera una portada WebP optimizada en {NORMALIZED_COVER_WIDTH}×
+                {NORMALIZED_COVER_HEIGHT} (2:3).
+                {imageDirty
+                  ? ''
+                  : hasLocalBookFile
+                    ? ' También puedes pulsar «Extraer del archivo» para recuperar la original.'
+                    : ''}
               </p>
             </div>
           ) : (
@@ -1338,9 +1301,7 @@ function CoverEditorBody({
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Sparkles className="size-4 shrink-0 text-accent-brand" />
                   <div className="min-w-0">
-                    <p className="text-xs font-medium text-foreground">
-                      Automática según tipo
-                    </p>
+                    <p className="text-xs font-medium text-foreground">Automática según tipo</p>
                     <p className="truncate text-[11px] text-muted-foreground">
                       Diseño ilustrado elegido automáticamente para este recurso.
                     </p>
@@ -1413,8 +1374,7 @@ function CoverEditorBody({
                   </p>
                   <div className="grid grid-cols-4 gap-1.5">
                     {COVER_PRESET_SIZES.map((sizeSpec) => {
-                      const active =
-                        !useAutoTemplate && selectedSize === sizeSpec.id;
+                      const active = !useAutoTemplate && selectedSize === sizeSpec.id;
                       return (
                         <button
                           key={sizeSpec.id}
@@ -1444,13 +1404,10 @@ function CoverEditorBody({
                 {/* Font family & Alignment */}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <p className="text-[11px] font-medium text-foreground">
-                      Fuente
-                    </p>
+                    <p className="text-[11px] font-medium text-foreground">Fuente</p>
                     <div className="grid grid-cols-3 gap-1">
                       {COVER_PRESET_FONTS.map((fontSpec) => {
-                        const active =
-                          !useAutoTemplate && selectedFont === fontSpec.id;
+                        const active = !useAutoTemplate && selectedFont === fontSpec.id;
                         return (
                           <button
                             key={fontSpec.id}
@@ -1478,13 +1435,10 @@ function CoverEditorBody({
                   </div>
 
                   <div className="space-y-1.5">
-                    <p className="text-[11px] font-medium text-foreground">
-                      Alineación
-                    </p>
+                    <p className="text-[11px] font-medium text-foreground">Alineación</p>
                     <div className="grid grid-cols-3 gap-1">
                       {COVER_PRESET_ALIGNS.map((alignSpec) => {
-                        const active =
-                          !useAutoTemplate && selectedAlign === alignSpec.id;
+                        const active = !useAutoTemplate && selectedAlign === alignSpec.id;
                         const Icon =
                           alignSpec.id === 'left'
                             ? AlignLeft
@@ -1519,13 +1473,10 @@ function CoverEditorBody({
 
                 {/* Background texture pattern */}
                 <div className="space-y-1.5">
-                  <p className="text-[11px] font-medium text-foreground">
-                    Trama de fondo
-                  </p>
+                  <p className="text-[11px] font-medium text-foreground">Trama de fondo</p>
                   <div className="grid grid-cols-5 gap-1">
                     {COVER_PRESET_PATTERNS.map((patternSpec) => {
-                      const active =
-                        !useAutoTemplate && selectedPattern === patternSpec.id;
+                      const active = !useAutoTemplate && selectedPattern === patternSpec.id;
                       return (
                         <button
                           key={patternSpec.id}
@@ -1565,11 +1516,7 @@ function CoverEditorBody({
                         : 'border-border bg-background text-muted-foreground hover:text-foreground',
                     )}
                   >
-                    {showAuthor ? (
-                      <Eye className="size-3" />
-                    ) : (
-                      <EyeOff className="size-3" />
-                    )}
+                    {showAuthor ? <Eye className="size-3" /> : <EyeOff className="size-3" />}
                     Mostrar autor
                   </button>
                   <button
@@ -1586,11 +1533,7 @@ function CoverEditorBody({
                         : 'border-border bg-background text-muted-foreground hover:text-foreground',
                     )}
                   >
-                    {showBadge ? (
-                      <Eye className="size-3" />
-                    ) : (
-                      <EyeOff className="size-3" />
-                    )}
+                    {showBadge ? <Eye className="size-3" /> : <EyeOff className="size-3" />}
                     Mostrar etiqueta
                   </button>
                 </div>
@@ -1603,8 +1546,7 @@ function CoverEditorBody({
                 </p>
                 <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
                   {COVER_PRESET_STYLES.map((styleSpec) => {
-                    const active =
-                      !useAutoTemplate && selectedStyle === styleSpec.id;
+                    const active = !useAutoTemplate && selectedStyle === styleSpec.id;
                     return (
                       <button
                         key={styleSpec.id}
@@ -1737,21 +1679,10 @@ function CoverEditorBody({
       </div>
 
       <DialogFooter className="shrink-0 border-t border-border bg-secondary/20 px-6 py-3.5">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isSaving}
-          onClick={onClose}
-        >
+        <Button type="button" variant="outline" size="sm" disabled={isSaving} onClick={onClose}>
           Cancelar
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          disabled={!canSave}
-          onClick={() => void handleSave()}
-        >
+        <Button type="button" size="sm" disabled={!canSave} onClick={() => void handleSave()}>
           {isSaving ? (
             <>
               <Loader2 className="size-3.5 animate-spin" />
@@ -1791,12 +1722,8 @@ export const CoverEditorDialog = memo(function CoverEditorDialog({
       ) : itemId ? (
         <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
-            <DialogTitle className="text-base font-semibold">
-              Cambiar portada
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Cargando recurso...
-            </DialogDescription>
+            <DialogTitle className="text-base font-semibold">Cambiar portada</DialogTitle>
+            <DialogDescription className="text-xs">Cargando recurso...</DialogDescription>
           </DialogHeader>
           <div className="flex items-center justify-center py-8">
             <Loader2 className="size-5 animate-spin text-accent-brand" />

@@ -13,10 +13,7 @@ interface ErrorBoundaryState {
  * Top-level React ErrorBoundary preventing corrupted localStorage/render state from causing
  * an unrecoverable white screen in the Tauri WebView.
  */
-export class AppErrorBoundary extends Component<
-  ErrorBoundaryProps,
-  ErrorBoundaryState
-> {
+export class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override state: ErrorBoundaryState = { hasError: false };
 
   static getDerivedStateFromError(): ErrorBoundaryState {
@@ -49,8 +46,8 @@ export class AppErrorBoundary extends Component<
               Ocurrió un error inesperado en la interfaz
             </h1>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Tu biblioteca y base de datos local siguen intactas. Puedes recargar
-              la aplicación o restablecer las preferencias locales de la interfaz.
+              Tu biblioteca y base de datos local siguen intactas. Puedes recargar la aplicación o
+              restablecer las preferencias locales de la interfaz.
             </p>
           </div>
           <div className="flex items-center gap-2">

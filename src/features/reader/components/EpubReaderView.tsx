@@ -41,10 +41,7 @@ import {
   useDeleteBookmark,
   useItemBookmarks,
 } from '@/features/bookmarks/hooks/useBookmarks';
-import {
-  useCreateHighlight,
-  useItemHighlights,
-} from '@/features/highlights/hooks/useHighlights';
+import { useCreateHighlight, useItemHighlights } from '@/features/highlights/hooks/useHighlights';
 import { useOpenBookExternally } from '@/features/library/hooks/useLibraryMutations';
 import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import { useItemNotesCount } from '@/features/notes/hooks/useNotes';
@@ -80,27 +77,11 @@ import {
 import { extractSearchTokens } from '@/features/search/lib/snippet';
 import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
 import { cn } from '@/lib/utils';
-import {
-  isSafeHttpUrl,
-  isSafeItemId,
-  isSafeStoredBookPath,
-} from '@/lib/validation';
-import {
-  parseChapterDocument,
-  sanitizeChapterMarkupToHtml,
-} from '@/services/epubSanitizer';
-import {
-  buildEpubAssetUrl,
-  epubGetChapter,
-  epubOpenBook,
-} from '@/services/fileService';
+import { isSafeHttpUrl, isSafeItemId, isSafeStoredBookPath } from '@/lib/validation';
+import { parseChapterDocument, sanitizeChapterMarkupToHtml } from '@/services/epubSanitizer';
+import { buildEpubAssetUrl, epubGetChapter, epubOpenBook } from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
-import type {
-  Bookmark,
-  EpubBookManifest,
-  Highlight,
-  HighlightColor,
-} from '@/types/domain';
+import type { Bookmark, EpubBookManifest, Highlight, HighlightColor } from '@/types/domain';
 
 interface EpubReaderViewProps {
   itemId: string;
@@ -189,17 +170,11 @@ const SEARCH_BLOCK_HIGHLIGHT_CLASSES = [
 
 const scrollSnapshotCache = new Map<string, ScrollSnapshot>();
 let legacyScrollMapLoaded = false;
-let legacyScrollMap: Record<
-  string,
-  { chapterIndex?: number; ratio?: number }
-> | null = null;
+let legacyScrollMap: Record<string, { chapterIndex?: number; ratio?: number }> | null = null;
 
 function scheduleIdleWork(cb: () => void, fallbackMs: number): () => void {
   const g = window as Window & {
-    requestIdleCallback?: (
-      callback: () => void,
-      options?: { timeout?: number },
-    ) => number;
+    requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number;
     cancelIdleCallback?: (handle: number) => void;
   };
   if (typeof g.requestIdleCallback === 'function') {
@@ -214,9 +189,7 @@ function scheduleIdleWork(cb: () => void, fallbackMs: number): () => void {
   };
 }
 
-function normalizeScrollSnapshot(
-  entry: unknown,
-): ScrollSnapshot | null {
+function normalizeScrollSnapshot(entry: unknown): ScrollSnapshot | null {
   if (!entry || typeof entry !== 'object') return null;
   const rec = entry as {
     chapterIndex?: unknown;
@@ -231,11 +204,7 @@ function normalizeScrollSnapshot(
         ? rec.chapterIndex
         : Number.NaN;
   const rawRatio =
-    typeof rec.r === 'number'
-      ? rec.r
-      : typeof rec.ratio === 'number'
-        ? rec.ratio
-        : Number.NaN;
+    typeof rec.r === 'number' ? rec.r : typeof rec.ratio === 'number' ? rec.ratio : Number.NaN;
   if (!Number.isFinite(rawChapter) || !Number.isFinite(rawRatio)) {
     return null;
   }
@@ -260,10 +229,7 @@ function getLegacyScrollEntry(itemId: string): ScrollSnapshot | null {
       if (raw) {
         const parsed = JSON.parse(raw) as unknown;
         if (parsed && typeof parsed === 'object') {
-          legacyScrollMap = parsed as Record<
-            string,
-            { chapterIndex?: number; ratio?: number }
-          >;
+          legacyScrollMap = parsed as Record<string, { chapterIndex?: number; ratio?: number }>;
         }
       }
     } catch {
@@ -291,9 +257,7 @@ function loadPrefs(): EpubReaderPrefs {
           ? parsed.fontFamily
           : DEFAULT_PREFS.fontFamily,
       maxWidth:
-        parsed.maxWidth === 'narrow' ||
-        parsed.maxWidth === 'medium' ||
-        parsed.maxWidth === 'wide'
+        parsed.maxWidth === 'narrow' || parsed.maxWidth === 'medium' || parsed.maxWidth === 'wide'
           ? parsed.maxWidth
           : DEFAULT_PREFS.maxWidth,
       surface:
@@ -352,19 +316,11 @@ function loadScrollSnapshot(itemId: string): ScrollSnapshot | null {
   return null;
 }
 
-function saveScrollSnapshot(
-  itemId: string,
-  chapterIndex: number,
-  ratio: number,
-): void {
+function saveScrollSnapshot(itemId: string, chapterIndex: number, ratio: number): void {
   if (!isSafeItemId(itemId)) return;
   const clampedRatio = Math.min(1, Math.max(0, Number(ratio.toFixed(4))));
   const existing = scrollSnapshotCache.get(itemId);
-  if (
-    existing &&
-    existing.chapterIndex === chapterIndex &&
-    existing.ratio === clampedRatio
-  ) {
+  if (existing && existing.chapterIndex === chapterIndex && existing.ratio === clampedRatio) {
     return;
   }
 
@@ -393,10 +349,7 @@ function clampChapterIndex(index: number, totalChapters: number): number {
   return Math.min(totalChapters - 1, Math.max(0, Math.floor(index)));
 }
 
-function applySearchBlockHighlight(
-  el: HTMLElement | null,
-  active: boolean,
-): void {
+function applySearchBlockHighlight(el: HTMLElement | null, active: boolean): void {
   if (!el) return;
   if (active) {
     el.classList.add(...SEARCH_BLOCK_HIGHLIGHT_CLASSES);
@@ -405,10 +358,7 @@ function applySearchBlockHighlight(
   }
 }
 
-function scrollRangeIntoContainer(
-  container: HTMLElement,
-  range: Range,
-): void {
+function scrollRangeIntoContainer(container: HTMLElement, range: Range): void {
   const rect = range.getBoundingClientRect();
   if (!rect || (rect.width === 0 && rect.height === 0)) return;
   const containerRect = container.getBoundingClientRect();
@@ -461,9 +411,7 @@ export function EpubReaderView({
 
   const item = detailQuery.data ?? null;
   const isReadableEpub = Boolean(
-    item &&
-      item.file_format === 'epub' &&
-      isSafeStoredBookPath(item.file_path),
+    item && item.file_format === 'epub' && isSafeStoredBookPath(item.file_path),
   );
   const highlights = highlightsQuery.data ?? EMPTY_HIGHLIGHTS;
   const bookmarks = bookmarksQuery.data ?? EMPTY_BOOKMARKS;
@@ -475,31 +423,19 @@ export function EpubReaderView({
   const [loadingChapter, setLoadingChapter] = useState(false);
   const [bookError, setBookError] = useState<string | null>(null);
   const [chapterIndex, setChapterIndex] = useState<number>(() =>
-    Math.max(
-      0,
-      (initialPage ?? (item && item.current_page > 0 ? item.current_page : 1)) -
-        1,
-    ),
+    Math.max(0, (initialPage ?? (item && item.current_page > 0 ? item.current_page : 1)) - 1),
   );
-  const [chapterContent, setChapterContent] =
-    useState<RenderedChapterEntry | null>(null);
-  const [leftDrawerTab, setLeftDrawerTab] =
-    useState<ReaderLeftDrawerTab | null>(null);
-  const [sidePanelTab, setSidePanelTab] =
-    useState<ReaderSidePanelTab | null>(null);
-  const [composerDraft, setComposerDraft] =
-    useState<ReaderHighlightDraft | null>(null);
-  const [pendingNoteQuote, setPendingNoteQuote] =
-    useState<ReaderNoteQuoteInsert | null>(null);
-  const [selectionPrompt, setSelectionPrompt] =
-    useState<ReaderSelectionPromptState | null>(null);
+  const [chapterContent, setChapterContent] = useState<RenderedChapterEntry | null>(null);
+  const [leftDrawerTab, setLeftDrawerTab] = useState<ReaderLeftDrawerTab | null>(null);
+  const [sidePanelTab, setSidePanelTab] = useState<ReaderSidePanelTab | null>(null);
+  const [composerDraft, setComposerDraft] = useState<ReaderHighlightDraft | null>(null);
+  const [pendingNoteQuote, setPendingNoteQuote] = useState<ReaderNoteQuoteInsert | null>(null);
+  const [selectionPrompt, setSelectionPrompt] = useState<ReaderSelectionPromptState | null>(null);
   const [quickToast, setQuickToast] = useState<{
     message: string;
     action: 'highlights' | 'bookmarks';
   } | null>(null);
-  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
-    null,
-  );
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(null);
   const [activeSearchQuery, setActiveSearchQuery] = useState(
     () => initialSearchQuery?.trim() ?? '',
   );
@@ -535,14 +471,13 @@ export function EpubReaderView({
   const totalChapters = manifest?.chapterCount ?? item?.page_count ?? 0;
   const currentChapterNumber = chapterIndex + 1;
 
-  const { isSavingProgress, flushPendingProgress, toggleFinished } =
-    useReaderProgress({
-      item,
-      enabled: isReadableEpub && syncReadingProgress,
-      ready: Boolean(manifest && initialRestoreDoneRef.current),
-      currentPage: currentChapterNumber,
-      pageCount: manifest?.chapterCount ?? 0,
-    });
+  const { isSavingProgress, flushPendingProgress, toggleFinished } = useReaderProgress({
+    item,
+    enabled: isReadableEpub && syncReadingProgress,
+    ready: Boolean(manifest && initialRestoreDoneRef.current),
+    currentPage: currentChapterNumber,
+    pageCount: manifest?.chapterCount ?? 0,
+  });
 
   useEffect(() => {
     if (!hasMountedPrefsRef.current) {
@@ -637,11 +572,7 @@ export function EpubReaderView({
       .catch((err: unknown) => {
         if (cancelled) return;
         setManifest(null);
-        setBookError(
-          err instanceof Error
-            ? err.message
-            : 'No se pudo abrir el archivo EPUB.',
-        );
+        setBookError(err instanceof Error ? err.message : 'No se pudo abrir el archivo EPUB.');
         setLoadingManifest(false);
       });
 
@@ -653,17 +584,12 @@ export function EpubReaderView({
   // Restore initial chapter once manifest + library record arrive.
   useEffect(() => {
     if (!manifest || !item || initialRestoreDoneRef.current) return;
-    const targetPage =
-      initialPage ?? (item.current_page > 0 ? item.current_page : 1);
-    const clampedIndex = clampChapterIndex(
-      targetPage - 1,
-      manifest.chapterCount,
-    );
+    const targetPage = initialPage ?? (item.current_page > 0 ? item.current_page : 1);
+    const clampedIndex = clampChapterIndex(targetPage - 1, manifest.chapterCount);
     setChapterIndex(clampedIndex);
     lastInitialPageKeyRef.current = `${initialPage ?? ''}:${jumpNonce ?? 0}`;
     initialRestoreDoneRef.current = true;
-    pendingInitialScrollRef.current =
-      syncReadingProgress && initialPage === undefined;
+    pendingInitialScrollRef.current = syncReadingProgress && initialPage === undefined;
   }, [manifest, item, initialPage, jumpNonce, syncReadingProgress]);
 
   useEffect(() => {
@@ -689,10 +615,7 @@ export function EpubReaderView({
   }, [manifest, initialPage, jumpNonce]);
 
   const fetchAndSanitizeChapter = useCallback(
-    async (
-      filePath: string,
-      targetIndex: number,
-    ): Promise<RenderedChapterEntry> => {
+    async (filePath: string, targetIndex: number): Promise<RenderedChapterEntry> => {
       const cached = getCachedEpubChapter(filePath, targetIndex);
       if (cached) {
         return {
@@ -709,13 +632,7 @@ export function EpubReaderView({
       const html = sanitizeChapterMarkupToHtml(doc, payload.zipPath, (imgZip) =>
         buildEpubAssetUrl(filePath, imgZip),
       );
-      const stored = setCachedEpubChapter(
-        filePath,
-        targetIndex,
-        payload,
-        html,
-        headings,
-      );
+      const stored = setCachedEpubChapter(filePath, targetIndex, payload, html, headings);
       return {
         chapterIndex: targetIndex,
         version: stored.version,
@@ -779,9 +696,7 @@ export function EpubReaderView({
         .catch((err: unknown) => {
           if (cancelled) return;
           setBookError(
-            err instanceof Error
-              ? err.message
-              : 'No se pudo leer el capítulo solicitado.',
+            err instanceof Error ? err.message : 'No se pudo leer el capítulo solicitado.',
           );
           setLoadingChapter(false);
         });
@@ -829,7 +744,7 @@ export function EpubReaderView({
   // Flash active highlight using cached Range map without re-walking the DOM or touching scrollTop.
   useEffect(() => {
     const activeRange = activeHighlightId
-      ? highlightRangeMapRef.current.get(activeHighlightId) ?? null
+      ? (highlightRangeMapRef.current.get(activeHighlightId) ?? null)
       : null;
     setEpubActiveHighlight(activeRange, epubInstanceId);
   }, [activeHighlightId, epubInstanceId]);
@@ -850,10 +765,7 @@ export function EpubReaderView({
     if (bookmarkRatio !== null) {
       pendingBookmarkScrollRatioRef.current = null;
       pendingInitialScrollRef.current = false;
-      const maxScroll = Math.max(
-        0,
-        container.scrollHeight - container.clientHeight,
-      );
+      const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
       container.scrollTop = Math.round(maxScroll * bookmarkRatio);
       return;
     }
@@ -891,18 +803,13 @@ export function EpubReaderView({
       pendingInitialScrollRef.current = false;
       const saved = loadScrollSnapshot(itemId);
       if (saved && saved.chapterIndex === chapterIndex && saved.ratio > 0) {
-        const maxScroll = Math.max(
-          0,
-          container.scrollHeight - container.clientHeight,
-        );
+        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
         container.scrollTop = Math.round(maxScroll * saved.ratio);
         return;
       }
     }
 
-    const tokens = activeSearchQuery
-      ? extractSearchTokens(activeSearchQuery)
-      : [];
+    const tokens = activeSearchQuery ? extractSearchTokens(activeSearchQuery) : [];
     if (tokens.length > 0) {
       const candidateBlocks = new Set<HTMLElement>();
       const walker = document.createTreeWalker(proseEl, NodeFilter.SHOW_TEXT);
@@ -935,8 +842,7 @@ export function EpubReaderView({
         }
       }
 
-      const resolved =
-        allTokenMatches.length > 0 ? allTokenMatches : anyTokenMatches;
+      const resolved = allTokenMatches.length > 0 ? allTokenMatches : anyTokenMatches;
       if (resolved.length > 0) {
         matchBlocksRef.current = resolved;
         setSearchMatchTotal(resolved.length);
@@ -999,9 +905,7 @@ export function EpubReaderView({
         window.getSelection()?.removeAllRanges();
         if (anchorId && proseRef.current) {
           const escaped = escapeCssAttributeValue(anchorId);
-          const targetEl = proseRef.current.querySelector(
-            `[data-epub-id="${escaped}"]`,
-          );
+          const targetEl = proseRef.current.querySelector(`[data-epub-id="${escaped}"]`);
           if (targetEl instanceof HTMLElement) {
             targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
             return;
@@ -1023,10 +927,7 @@ export function EpubReaderView({
     (entry: Highlight) => {
       const parsed = parseEpubHighlightAnchor(entry.location_cfi);
       const targetChapter = parsed?.chapter ?? entry.page_number ?? currentChapterNumber;
-      const targetIndex = clampChapterIndex(
-        targetChapter - 1,
-        Math.max(1, totalChapters),
-      );
+      const targetIndex = clampChapterIndex(targetChapter - 1, Math.max(1, totalChapters));
       flashHighlight(entry.id);
 
       if (targetIndex === chapterIndex && scrollContainerRef.current) {
@@ -1040,13 +941,7 @@ export function EpubReaderView({
       pendingHighlightJumpRef.current = entry.id;
       navigateToChapter(targetIndex);
     },
-    [
-      chapterIndex,
-      currentChapterNumber,
-      flashHighlight,
-      navigateToChapter,
-      totalChapters,
-    ],
+    [chapterIndex, currentChapterNumber, flashHighlight, navigateToChapter, totalChapters],
   );
 
   const getCurrentScrollCfi = useCallback((): string | null => {
@@ -1059,17 +954,11 @@ export function EpubReaderView({
 
   const handleJumpToBookmark = useCallback(
     (entry: Bookmark) => {
-      const targetIndex = clampChapterIndex(
-        entry.page_number - 1,
-        Math.max(1, totalChapters),
-      );
+      const targetIndex = clampChapterIndex(entry.page_number - 1, Math.max(1, totalChapters));
       const scrollRatio = parseEpubBookmarkScrollRatio(entry.location_cfi);
       if (targetIndex === chapterIndex && scrollContainerRef.current) {
         const container = scrollContainerRef.current;
-        const maxScroll = Math.max(
-          0,
-          container.scrollHeight - container.clientHeight,
-        );
+        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
         container.scrollTo({
           top: scrollRatio !== null ? Math.round(maxScroll * scrollRatio) : 0,
           behavior: 'smooth',
@@ -1102,13 +991,11 @@ export function EpubReaderView({
   );
 
   const currentChapterBookmarks = useMemo(
-    () =>
-      bookmarks.filter((entry) => entry.page_number === currentChapterNumber),
+    () => bookmarks.filter((entry) => entry.page_number === currentChapterNumber),
     [bookmarks, currentChapterNumber],
   );
   const isCurrentChapterBookmarked = currentChapterBookmarks.length > 0;
-  const defaultBookmarkTitle =
-    chapterContent?.title?.trim() || `Capítulo ${currentChapterNumber}`;
+  const defaultBookmarkTitle = chapterContent?.title?.trim() || `Capítulo ${currentChapterNumber}`;
 
   const handleToggleBookmark = useCallback(async () => {
     if (!manifest || !item) return;
@@ -1120,15 +1007,10 @@ export function EpubReaderView({
           location_cfi: getCurrentScrollCfi(),
           title: defaultBookmarkTitle,
         });
-        showToastMessage(
-          `Marcador guardado (cap. ${currentChapterNumber})`,
-          'bookmarks',
-        );
+        showToastMessage(`Marcador guardado (cap. ${currentChapterNumber})`, 'bookmarks');
       } catch (err) {
         showToastMessage(
-          err instanceof Error
-            ? err.message
-            : 'No se pudo guardar el marcador.',
+          err instanceof Error ? err.message : 'No se pudo guardar el marcador.',
           'bookmarks',
         );
       }
@@ -1142,9 +1024,7 @@ export function EpubReaderView({
         showToastMessage('Marcador eliminado', 'bookmarks');
       } catch (err) {
         showToastMessage(
-          err instanceof Error
-            ? err.message
-            : 'No se pudo eliminar el marcador.',
+          err instanceof Error ? err.message : 'No se pudo eliminar el marcador.',
           'bookmarks',
         );
       }
@@ -1198,9 +1078,7 @@ export function EpubReaderView({
       const lower = event.key.toLowerCase();
       if (lower === 'h') {
         event.preventDefault();
-        setSidePanelTab((prev) =>
-          prev === 'highlights' ? null : 'highlights',
-        );
+        setSidePanelTab((prev) => (prev === 'highlights' ? null : 'highlights'));
         return;
       }
       if (lower === 'n') {
@@ -1264,11 +1142,7 @@ export function EpubReaderView({
     }
 
     const proseEl = proseRef.current;
-    if (
-      !proseEl ||
-      !selection.anchorNode ||
-      !proseEl.contains(selection.anchorNode)
-    ) {
+    if (!proseEl || !selection.anchorNode || !proseEl.contains(selection.anchorNode)) {
       return;
     }
 
@@ -1280,12 +1154,8 @@ export function EpubReaderView({
 
     const range = selection.getRangeAt(0);
     const locationCfi =
-      captureEpubSelectionAnchor(
-        proseEl,
-        range,
-        currentChapterNumber,
-        chapterContent?.version,
-      ) ?? `chapter:${currentChapterNumber}`;
+      captureEpubSelectionAnchor(proseEl, range, currentChapterNumber, chapterContent?.version) ??
+      `chapter:${currentChapterNumber}`;
 
     setSelectionPrompt({
       quote: normalized,
@@ -1312,9 +1182,7 @@ export function EpubReaderView({
 
     const targetPath = anchor.dataset.epubPath;
     if (targetPath) {
-      const targetIndex = chapterIndexByPath.get(
-        targetPath.replace(/\\/g, '/').toLowerCase(),
-      );
+      const targetIndex = chapterIndexByPath.get(targetPath.replace(/\\/g, '/').toLowerCase());
       if (targetIndex !== undefined) {
         navigateToChapter(targetIndex, anchor.dataset.epubHash ?? null);
       }
@@ -1348,11 +1216,7 @@ export function EpubReaderView({
           const pending = pendingScrollRef.current;
           if (pending) {
             pendingScrollRef.current = null;
-            saveScrollSnapshot(
-              pending.itemId,
-              pending.chapterIndex,
-              pending.ratio,
-            );
+            saveScrollSnapshot(pending.itemId, pending.chapterIndex, pending.ratio);
           }
         }, SCROLL_IDLE_WRITE_FALLBACK_MS);
       }, 250);
@@ -1375,9 +1239,7 @@ export function EpubReaderView({
         });
         showToastMessage('Subrayado guardado en Highlights');
       } catch (err) {
-        showToastMessage(
-          err instanceof Error ? err.message : 'No se pudo guardar el subrayado.',
-        );
+        showToastMessage(err instanceof Error ? err.message : 'No se pudo guardar el subrayado.');
       }
     },
     [createHighlight, item, showToastMessage],
@@ -1425,16 +1287,13 @@ export function EpubReaderView({
           const isActive =
             entry.chapterIndex === chapterIndex &&
             (manifest.chapterCount > 1
-              ? entry.anchorId === null ||
-                !chaptersWithRootEntry.has(entry.chapterIndex)
+              ? entry.anchorId === null || !chaptersWithRootEntry.has(entry.chapterIndex)
               : entry.anchorId === null);
           return (
             <li key={entry.id}>
               <button
                 type="button"
-                onClick={() =>
-                  navigateToChapter(entry.chapterIndex, entry.anchorId)
-                }
+                onClick={() => navigateToChapter(entry.chapterIndex, entry.anchorId)}
                 style={{
                   paddingLeft: `${10 + Math.min(3, entry.depth) * 14}px`,
                 }}
@@ -1452,13 +1311,7 @@ export function EpubReaderView({
         })}
       </ul>
     );
-  }, [
-    chapterIndex,
-    chaptersWithRootEntry,
-    leftDrawerTab,
-    manifest,
-    navigateToChapter,
-  ]);
+  }, [chapterIndex, chaptersWithRootEntry, leftDrawerTab, manifest, navigateToChapter]);
 
   if (detailQuery.isLoading) {
     return (
@@ -1520,9 +1373,7 @@ export function EpubReaderView({
           size="xs"
           title="Abrir artículo original en el navegador"
           onClick={() =>
-            useNavigationStore
-              .getState()
-              .requestOpenExternalUrl(item.source_url ?? '')
+            useNavigationStore.getState().requestOpenExternalUrl(item.source_url ?? '')
           }
           className="gap-1.5"
         >
@@ -1624,9 +1475,7 @@ export function EpubReaderView({
           </DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={prefs.maxWidth}
-            onValueChange={(value) =>
-              setPrefs((p) => ({ ...p, maxWidth: value as EpubMaxWidth }))
-            }
+            onValueChange={(value) => setPrefs((p) => ({ ...p, maxWidth: value as EpubMaxWidth }))}
           >
             <DropdownMenuRadioItem value="narrow" className="text-xs">
               Estrecho (600px)
@@ -1645,9 +1494,7 @@ export function EpubReaderView({
           </DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={prefs.surface}
-            onValueChange={(value) =>
-              setPrefs((p) => ({ ...p, surface: value as EpubSurface }))
-            }
+            onValueChange={(value) => setPrefs((p) => ({ ...p, surface: value as EpubSurface }))}
           >
             {(['auto', 'paper', 'sepia', 'dark'] as const).map((mode) => (
               <DropdownMenuRadioItem key={mode} value={mode} className="text-xs">
@@ -1703,9 +1550,7 @@ export function EpubReaderView({
       onSendSelectionToNote={handleSendSelectionToNote}
       onDismissSelection={handleDismissSelection}
       quickToast={quickToast?.message ?? null}
-      toastActionLabel={
-        quickToast?.action === 'bookmarks' ? 'Ver marcadores' : 'Ver panel'
-      }
+      toastActionLabel={quickToast?.action === 'bookmarks' ? 'Ver marcadores' : 'Ver panel'}
       onDismissQuickToastToPanel={() => {
         if (quickToast?.action === 'bookmarks') {
           setLeftDrawerTab('bookmarks');
@@ -1728,9 +1573,7 @@ export function EpubReaderView({
       {loadingManifest || (loadingChapter && !chapterContent) ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 bg-background p-8">
           <Skeleton className="h-[72%] w-[680px] max-w-full rounded-md" />
-          <p className="font-mono text-xs text-muted-foreground">
-            Cargando EPUB local...
-          </p>
+          <p className="font-mono text-xs text-muted-foreground">Cargando EPUB local...</p>
         </div>
       ) : bookError ? (
         <div className="flex flex-1 items-center justify-center bg-background p-6">
@@ -1767,9 +1610,7 @@ export function EpubReaderView({
               className="absolute top-3 right-4 z-30 flex items-center gap-1.5 rounded-full border border-border bg-popover/95 px-3 py-1 text-xs text-foreground shadow-lg backdrop-blur-md"
             >
               <TextSearch className="size-3.5 shrink-0 text-accent-brand" />
-              <span className="max-w-[180px] truncate font-medium">
-                «{activeSearchQuery}»
-              </span>
+              <span className="max-w-[180px] truncate font-medium">«{activeSearchQuery}»</span>
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                 {searchMatchTotal > 0
                   ? `${searchMatchIndex + 1}/${searchMatchTotal}`
@@ -1814,16 +1655,9 @@ export function EpubReaderView({
               SURFACE_CLASS[prefs.surface],
             )}
           >
-            <div
-              className={cn(
-                'mx-auto w-full px-6 py-10 sm:px-10',
-                WIDTH_CLASS[prefs.maxWidth],
-              )}
-            >
+            <div className={cn('mx-auto w-full px-6 py-10 sm:px-10', WIDTH_CLASS[prefs.maxWidth])}>
               <div className="mb-6 flex items-center justify-between border-b border-current/10 pb-3 text-[11px] opacity-60">
-                <span className="truncate font-medium">
-                  {chapterContent.title}
-                </span>
+                <span className="truncate font-medium">{chapterContent.title}</span>
                 <span className="shrink-0 font-mono tabular-nums">
                   Capítulo {currentChapterNumber} de {manifest.chapterCount}
                 </span>
@@ -1881,10 +1715,8 @@ export function EpubReaderView({
                     <button
                       type="button"
                       onClick={() =>
-            useNavigationStore
-              .getState()
-              .requestOpenExternalUrl(item.source_url ?? '')
-          }
+                        useNavigationStore.getState().requestOpenExternalUrl(item.source_url ?? '')
+                      }
                       className="inline-flex items-center gap-1 font-medium text-accent-brand hover:underline"
                     >
                       <Globe className="size-3" />

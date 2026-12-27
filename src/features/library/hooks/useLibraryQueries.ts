@@ -71,10 +71,7 @@ export function findCachedItemById(
   return undefined;
 }
 
-export function patchItemInCaches(
-  queryClient: QueryClient,
-  updated: LibraryItem,
-): void {
+export function patchItemInCaches(queryClient: QueryClient, updated: LibraryItem): void {
   queryClient.setQueryData<LibraryItemWithRelations | null>(
     queryKeys.itemDetail(updated.id),
     (prev) =>
@@ -131,25 +128,22 @@ export function patchNavCountsDelta(
   queryClient: QueryClient,
   delta: Partial<Record<keyof NavigationCounts, number>>,
 ): void {
-  queryClient.setQueriesData<NavigationCounts>(
-    { queryKey: queryKeys.navCountsRoot },
-    (prev) => {
-      if (!prev) return prev;
-      let changed = false;
-      const next: NavigationCounts = { ...prev };
-      for (const [key, diff] of Object.entries(delta) as Array<
-        [keyof NavigationCounts, number | undefined]
-      >) {
-        if (!diff) continue;
-        const clamped = Math.max(0, prev[key] + diff);
-        if (clamped !== prev[key]) {
-          next[key] = clamped;
-          changed = true;
-        }
+  queryClient.setQueriesData<NavigationCounts>({ queryKey: queryKeys.navCountsRoot }, (prev) => {
+    if (!prev) return prev;
+    let changed = false;
+    const next: NavigationCounts = { ...prev };
+    for (const [key, diff] of Object.entries(delta) as Array<
+      [keyof NavigationCounts, number | undefined]
+    >) {
+      if (!diff) continue;
+      const clamped = Math.max(0, prev[key] + diff);
+      if (clamped !== prev[key]) {
+        next[key] = clamped;
+        changed = true;
       }
-      return changed ? next : prev;
-    },
-  );
+    }
+    return changed ? next : prev;
+  });
 }
 
 export interface LibraryViewCacheTarget {
@@ -214,16 +208,11 @@ export function seedBootstrapCaches(
   payload: LibraryBootstrapPayload,
   target: Omit<LibraryViewCacheTarget, 'shelves'> & { localDate: string },
 ): void {
-  usePreferencesStore
-    .getState()
-    .pruneExpandedShelfIds(payload.shelves.map((shelf) => shelf.id));
+  usePreferencesStore.getState().pruneExpandedShelfIds(payload.shelves.map((shelf) => shelf.id));
 
   queryClient.setQueryData(queryKeys.shelves, payload.shelves);
   queryClient.setQueryData(queryKeys.tags, payload.tags);
-  queryClient.setQueryData(
-    queryKeys.navCounts(target.localDate),
-    payload.nav_counts,
-  );
+  queryClient.setQueryData(queryKeys.navCounts(target.localDate), payload.nav_counts);
   queryClient.setQueryData(queryKeys.hasSample, payload.has_sample);
 
   if (!isSecondarySection(target.section)) {
@@ -281,8 +270,7 @@ export function buildSectionFilter(
       base.recentOnly = true;
     } else if (typeof section === 'object' && section.kind === 'shelf') {
       const descendantIds = collectDescendantShelfIds(shelves, section.shelfId);
-      base.shelfIds =
-        descendantIds.length > 0 ? descendantIds : [section.shelfId];
+      base.shelfIds = descendantIds.length > 0 ? descendantIds : [section.shelfId];
     } else if (typeof section === 'object' && section.kind === 'tag') {
       base.tagId = section.tagId;
     }
@@ -305,13 +293,7 @@ export function useLibraryBootstrap(
   return useQuery({
     queryKey: queryKeys.libraryBootstrap,
     queryFn: async () => {
-      const filter = buildSectionFilter(
-        section,
-        [],
-        typeFilter,
-        statusFilter,
-        sortBy,
-      );
+      const filter = buildSectionFilter(section, [], typeFilter, statusFilter, sortBy);
       if (typeof section === 'object' && section.kind === 'shelf') {
         delete filter.shelfIds;
         filter.shelfId = section.shelfId;
@@ -377,11 +359,7 @@ export function useLibraryViewSnapshot(
       );
       return snapshot;
     },
-    enabled:
-      tauriActive &&
-      enabled &&
-      !isSecondarySection(section) &&
-      shelfDescendantsReady,
+    enabled: tauriActive && enabled && !isSecondarySection(section) && shelfDescendantsReady,
     placeholderData: keepPreviousData,
   });
 }
@@ -407,23 +385,19 @@ export function useTypeCounts(
   const sectionKey = getNavigationSectionKey(section);
   const isShelfSection = typeof section === 'object' && section.kind === 'shelf';
   const baseFilter = useMemo(() => {
-    const { type: _ignoredType, sortBy: _ignoredSort, ...rest } =
-      buildSectionFilter(section, shelves, 'all', statusFilter, 'created_desc');
+    const {
+      type: _ignoredType,
+      sortBy: _ignoredSort,
+      ...rest
+    } = buildSectionFilter(section, shelves, 'all', statusFilter, 'created_desc');
     return rest;
   }, [section, shelves, statusFilter]);
 
   return useQuery({
-    queryKey: queryKeys.typeCounts(
-      sectionKey,
-      statusFilter,
-      baseFilter.shelfIds,
-    ),
+    queryKey: queryKeys.typeCounts(sectionKey, statusFilter, baseFilter.shelfIds),
     queryFn: () => getItemCountsByType(baseFilter),
     enabled:
-      tauriActive &&
-      enabled &&
-      !isSecondarySection(section) &&
-      (!isShelfSection || shelvesReady),
+      tauriActive && enabled && !isSecondarySection(section) && (!isShelfSection || shelvesReady),
     placeholderData: keepPreviousData,
   });
 }
@@ -439,17 +413,16 @@ export function useStatusCounts(
   const sectionKey = getNavigationSectionKey(section);
   const isShelfSection = typeof section === 'object' && section.kind === 'shelf';
   const baseFilter = useMemo(() => {
-    const { status: _ignoredStatus, sortBy: _ignoredSort, ...rest } =
-      buildSectionFilter(section, shelves, typeFilter, 'all', 'created_desc');
+    const {
+      status: _ignoredStatus,
+      sortBy: _ignoredSort,
+      ...rest
+    } = buildSectionFilter(section, shelves, typeFilter, 'all', 'created_desc');
     return rest;
   }, [section, shelves, typeFilter]);
 
   return useQuery({
-    queryKey: queryKeys.statusCounts(
-      sectionKey,
-      typeFilter,
-      baseFilter.shelfIds,
-    ),
+    queryKey: queryKeys.statusCounts(sectionKey, typeFilter, baseFilter.shelfIds),
     queryFn: () => getItemCountsByStatus(baseFilter),
     enabled:
       tauriActive &&
@@ -479,19 +452,10 @@ export function useLibraryItems(
   );
 
   return useQuery({
-    queryKey: queryKeys.items(
-      sectionKey,
-      typeFilter,
-      statusFilter,
-      sortBy,
-      filter.shelfIds,
-    ),
+    queryKey: queryKeys.items(sectionKey, typeFilter, statusFilter, sortBy, filter.shelfIds),
     queryFn: () => listItemsWithRelations(filter),
     enabled:
-      tauriActive &&
-      enabled &&
-      !isSecondarySection(section) &&
-      (!isShelfSection || shelvesReady),
+      tauriActive && enabled && !isSecondarySection(section) && (!isShelfSection || shelvesReady),
     placeholderData: keepPreviousData,
   });
 }

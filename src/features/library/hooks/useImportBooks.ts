@@ -1,10 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invalidateBookImport } from '@/query/invalidations';
-import {
-  pickImportableFiles,
-  subscribeToFileDrops,
-} from '@/services/fileService';
+import { pickImportableFiles, subscribeToFileDrops } from '@/services/fileService';
 import type { ImportBatchProgress, ImportBatchSummary } from '@/types/domain';
 
 const IDLE_PROGRESS: ImportBatchProgress = {
@@ -55,9 +52,7 @@ export function useImportBooks(enabled: boolean) {
         setSummary(result);
 
         if (result.imported.length > 0) {
-          const pendingToIndex = result.imported.filter(
-            (item) => !preIndexedIds.has(item.id),
-          );
+          const pendingToIndex = result.imported.filter((item) => !preIndexedIds.has(item.id));
           if (pendingToIndex.length > 0) {
             const { enqueueBooks } = await import('@/services/bookIndexingService');
             enqueueBooks(

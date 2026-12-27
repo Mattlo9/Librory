@@ -13,17 +13,13 @@ interface ViewErrorBoundaryState {
   failedSectionKey: string;
 }
 
-const GENERIC_VIEW_ERROR_MESSAGE =
-  'Ocurrió un error al renderizar esta vista.';
+const GENERIC_VIEW_ERROR_MESSAGE = 'Ocurrió un error al renderizar esta vista.';
 
 /**
  * Isolates rendering failures inside an individual view (Stats, Notes, Review, Library)
  * so the navigation sidebar and other sections remain usable.
  */
-export class ViewErrorBoundary extends Component<
-  ViewErrorBoundaryProps,
-  ViewErrorBoundaryState
-> {
+export class ViewErrorBoundary extends Component<ViewErrorBoundaryProps, ViewErrorBoundaryState> {
   override state: ViewErrorBoundaryState = {
     hasError: false,
     errorMessage: '',
@@ -58,11 +54,7 @@ export class ViewErrorBoundary extends Component<
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     if (import.meta.env.DEV) {
-      console.error(
-        `[ViewErrorBoundary:${this.props.sectionKey}]`,
-        error,
-        info.componentStack,
-      );
+      console.error(`[ViewErrorBoundary:${this.props.sectionKey}]`, error, info.componentStack);
     }
   }
 
@@ -85,19 +77,10 @@ export class ViewErrorBoundary extends Component<
             <AlertTriangle className="size-5" />
           </div>
           <div className="max-w-md space-y-1">
-            <h2 className="text-sm font-semibold text-foreground">
-              No se pudo mostrar esta vista
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              {this.state.errorMessage}
-            </p>
+            <h2 className="text-sm font-semibold text-foreground">No se pudo mostrar esta vista</h2>
+            <p className="text-xs text-muted-foreground">{this.state.errorMessage}</p>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={this.handleRetry}
-          >
+          <Button type="button" variant="outline" size="sm" onClick={this.handleRetry}>
             <RotateCcw className="size-3.5" />
             Reintentar vista
           </Button>

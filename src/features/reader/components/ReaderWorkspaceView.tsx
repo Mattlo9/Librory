@@ -43,10 +43,7 @@ const MAX_KEEP_ALIVE_TABS = 3;
 
 function clampRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_RATIO;
-  return Math.min(
-    MAX_SPLIT_RATIO,
-    Math.max(MIN_SPLIT_RATIO, Math.round(ratio * 1000) / 1000),
-  );
+  return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, Math.round(ratio * 1000) / 1000));
 }
 
 interface ReaderWorkspaceViewProps {
@@ -64,10 +61,7 @@ const ReaderTabButton = memo(function ReaderTabButton({
   isActive: boolean;
   onSelect: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
-  onSyncMeta: (
-    tabId: string,
-    meta: { title?: string; fileFormat?: FileFormat },
-  ) => void;
+  onSyncMeta: (tabId: string, meta: { title?: string; fileFormat?: FileFormat }) => void;
 }) {
   const hasSnapshot = Boolean(tab.title);
   // Skip parallel useItemDetail IPCs on workspace restore when metadata snapshot exists.
@@ -160,9 +154,7 @@ const SecondaryBookPickerLabel = memo(function SecondaryBookPickerLabel({
       )}
     >
       <BookOpen className="size-3 shrink-0 text-accent-brand" />
-      <span className="truncate">
-        {isSameAsPrimary ? `${title} (copia)` : title}
-      </span>
+      <span className="truncate">{isSameAsPrimary ? `${title} (copia)` : title}</span>
       <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
     </button>
   );
@@ -192,9 +184,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
   const setSplitRatio = useReaderWorkspaceStore((s) => s.setSplitRatio);
   const setFocusedPane = useReaderWorkspaceStore((s) => s.setFocusedPane);
   const updateTabMeta = useReaderWorkspaceStore((s) => s.updateTabMeta);
-  const sendQuoteToSplitNote = useReaderWorkspaceStore(
-    (s) => s.sendQuoteToSplitNote,
-  );
+  const sendQuoteToSplitNote = useReaderWorkspaceStore((s) => s.sendQuoteToSplitNote);
 
   const setSelectedItemId = useNavigationStore((s) => s.setSelectedItemId);
 
@@ -210,9 +200,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
   );
 
   // Keep a bounded LRU of up to 3 mounted primary book tabs for instant 0ms tab switching.
-  const [lruTabIds, setLruTabIds] = useState<string[]>(() =>
-    activeTab ? [activeTab.id] : [],
-  );
+  const [lruTabIds, setLruTabIds] = useState<string[]>(() => (activeTab ? [activeTab.id] : []));
 
   useEffect(() => {
     const validIds = new Set(tabs.map((t) => t.id));
@@ -222,13 +210,8 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
         next.push(activeTab.id);
       }
       const trimmed =
-        next.length > MAX_KEEP_ALIVE_TABS
-          ? next.slice(next.length - MAX_KEEP_ALIVE_TABS)
-          : next;
-      if (
-        trimmed.length === prev.length &&
-        trimmed.every((id, idx) => id === prev[idx])
-      ) {
+        next.length > MAX_KEEP_ALIVE_TABS ? next.slice(next.length - MAX_KEEP_ALIVE_TABS) : next;
+      if (trimmed.length === prev.length && trimmed.every((id, idx) => id === prev[idx])) {
         return prev;
       }
       return trimmed;
@@ -251,10 +234,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
   useEffect(() => {
     if (!isDraggingRef.current) {
       dragRatioRef.current = splitRatio;
-      workspaceRef.current?.style.setProperty(
-        '--split-ratio',
-        `${splitRatio * 100}%`,
-      );
+      workspaceRef.current?.style.setProperty('--split-ratio', `${splitRatio * 100}%`);
     }
   }, [splitRatio]);
 
@@ -293,7 +273,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
     splitPane?.kind === 'book' &&
     secondaryItemQuery.data
       ? secondaryItemQuery.data
-      : primaryItemQuery.data ?? null;
+      : (primaryItemQuery.data ?? null);
 
   useEffect(() => {
     if (focusedBookItem) {
@@ -336,9 +316,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
   const handleSelectTab = useCallback(
     (tabId: string) => {
       setActiveTab(tabId);
-      const target = useReaderWorkspaceStore
-        .getState()
-        .tabs.find((t) => t.id === tabId);
+      const target = useReaderWorkspaceStore.getState().tabs.find((t) => t.id === tabId);
       if (target) {
         useNavigationStore.setState({
           readerTarget: { itemId: target.itemId },
@@ -354,11 +332,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
       if (useNavigationStore.getState().commandPaletteOpen) return;
       if (hasOpenModalDialog()) return;
 
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        event.key === '\\'
-      ) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === '\\') {
         event.preventDefault();
         toggleSplit();
         return;
@@ -408,24 +382,18 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
     [splitRatio],
   );
 
-  const handleDividerPointerMove = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (!isDraggingRef.current || !workspaceRef.current) return;
-      const rect = workspaceRef.current.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      dragRatioRef.current = clampRatio((event.clientX - rect.left) / rect.width);
-      if (dragRafRef.current === null) {
-        dragRafRef.current = window.requestAnimationFrame(() => {
-          dragRafRef.current = null;
-          workspaceRef.current?.style.setProperty(
-            '--split-ratio',
-            `${dragRatioRef.current * 100}%`,
-          );
-        });
-      }
-    },
-    [],
-  );
+  const handleDividerPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isDraggingRef.current || !workspaceRef.current) return;
+    const rect = workspaceRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    dragRatioRef.current = clampRatio((event.clientX - rect.left) / rect.width);
+    if (dragRafRef.current === null) {
+      dragRafRef.current = window.requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        workspaceRef.current?.style.setProperty('--split-ratio', `${dragRatioRef.current * 100}%`);
+      });
+    }
+  }, []);
 
   const handleDividerPointerUp = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -439,10 +407,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
       }
       isDraggingRef.current = false;
       const committed = dragRatioRef.current;
-      workspaceRef.current?.style.setProperty(
-        '--split-ratio',
-        `${committed * 100}%`,
-      );
+      workspaceRef.current?.style.setProperty('--split-ratio', `${committed * 100}%`);
       setSplitRatio(committed);
       setIsDraggingSplit(false);
     },
@@ -600,9 +565,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
               aria-hidden="true"
               className={cn(
                 'h-[2px] w-full shrink-0 transition-colors',
-                focusedPane === 'primary'
-                  ? 'bg-accent-brand'
-                  : 'bg-transparent',
+                focusedPane === 'primary' ? 'bg-accent-brand' : 'bg-transparent',
               )}
             />
           ) : null}
@@ -623,16 +586,12 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
                     initialSearchQuery={mountedTab.searchQuery}
                     jumpNonce={mountedTab.jumpNonce}
                     paneRole="primary"
-                    isFocused={
-                      isTabActive && (!splitOpen || focusedPane === 'primary')
-                    }
+                    isFocused={isTabActive && (!splitOpen || focusedPane === 'primary')}
                     embedded
                     compact={splitOpen}
                     syncReadingProgress
                     onSendSelectionToSplitNote={
-                      isSplitNoteActive
-                        ? handleSendSelectionToSplitNote
-                        : undefined
+                      isSplitNoteActive ? handleSendSelectionToSplitNote : undefined
                     }
                     onClose={onClose}
                   />
@@ -693,9 +652,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
                 aria-hidden="true"
                 className={cn(
                   'h-[2px] w-full shrink-0 transition-colors',
-                  focusedPane === 'secondary'
-                    ? 'bg-accent-brand'
-                    : 'bg-transparent',
+                  focusedPane === 'secondary' ? 'bg-accent-brand' : 'bg-transparent',
                 )}
               />
 
@@ -713,9 +670,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
                       aria-selected={splitPane.kind === 'book'}
                       onClick={() => {
                         if (splitPane.kind !== 'book') {
-                          const otherTab = tabs.find(
-                            (t) => t.id !== activeTab.id,
-                          );
+                          const otherTab = tabs.find((t) => t.id !== activeTab.id);
                           openSplitBook(otherTab?.itemId ?? activeTab.itemId);
                         }
                       }}
@@ -839,10 +794,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
 
         {/* Drag overlay shield prevents PDF/WebView layers from swallowing pointer events while resizing */}
         {isDraggingSplit ? (
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 z-50 cursor-col-resize select-none"
-          />
+          <div aria-hidden="true" className="absolute inset-0 z-50 cursor-col-resize select-none" />
         ) : null}
       </div>
     </div>

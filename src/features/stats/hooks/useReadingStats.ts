@@ -45,24 +45,9 @@ function shouldBatchFetchStats(
   if (!tauriActive || !enabled) return false;
   const staleCount =
     Number(!isCacheFresh(queryClient, queryKeys.readingStats)) +
-    Number(
-      !isCacheFresh(
-        queryClient,
-        queryKeys.activityStats(DEFAULT_ACTIVITY_RANGE, dateKey),
-      ),
-    ) +
-    Number(
-      !isCacheFresh(
-        queryClient,
-        queryKeys.studyOverview(DEFAULT_STUDY_RANGE, dateKey),
-      ),
-    ) +
-    Number(
-      !isCacheFresh(
-        queryClient,
-        queryKeys.studyEvolution(DEFAULT_GRANULARITY, dateKey),
-      ),
-    );
+    Number(!isCacheFresh(queryClient, queryKeys.activityStats(DEFAULT_ACTIVITY_RANGE, dateKey))) +
+    Number(!isCacheFresh(queryClient, queryKeys.studyOverview(DEFAULT_STUDY_RANGE, dateKey))) +
+    Number(!isCacheFresh(queryClient, queryKeys.studyEvolution(DEFAULT_GRANULARITY, dateKey)));
   return staleCount >= 2;
 }
 
@@ -99,10 +84,7 @@ export function useStatsDashboard(enabled: boolean): { ready: boolean } {
         if (cancelled) return;
         const activitySnapshot: ActivityStatsSnapshot = {
           range: dashboard.activity.range,
-          buckets: decorateActivityBuckets(
-            dashboard.activity.buckets,
-            dashboard.activity.range,
-          ),
+          buckets: decorateActivityBuckets(dashboard.activity.buckets, dashboard.activity.range),
           totals: dashboard.activity.totals,
         };
         queryClient.setQueryData(queryKeys.readingStats, dashboard.reading);

@@ -88,10 +88,7 @@ interface NoteEditorPaneProps {
   onTagInputChange: (value: string) => void;
   onAddTag: (raw: string) => void;
   onRemoveTag: (tag: string) => void;
-  onInsertText: (
-    snippet: string,
-    wrapSelection?: { before: string; after: string },
-  ) => void;
+  onInsertText: (snippet: string, wrapSelection?: { before: string; after: string }) => void;
   onWikilinkClick: (target: string) => void;
   onToggleChecklist: (lineIndex: number, checked: boolean) => void;
   onOpenItem: (itemId: string) => void;
@@ -153,11 +150,7 @@ export const NoteEditorPane = memo(function NoteEditorPane({
 
   const activeWikilinkQuery = useMemo(() => {
     if (!isTextareaFocused || viewMode === 'preview') return null;
-    return detectActiveWikilinkQuery(
-      draft.content,
-      selection.start,
-      selection.end,
-    );
+    return detectActiveWikilinkQuery(draft.content, selection.start, selection.end);
   }, [isTextareaFocused, viewMode, draft.content, selection.start, selection.end]);
 
   const isWikilinkMenuOpen =
@@ -213,143 +206,133 @@ export const NoteEditorPane = memo(function NoteEditorPane({
     offset: number;
   } | null>(null);
 
-  const measureCaretNow = useCallback(
-    (el: HTMLTextAreaElement, offset: number) => {
-      if (typeof document === 'undefined' || !el.clientWidth || !el.clientHeight) {
-        setMenuPosition((prev) =>
-          prev.top === 40 && prev.left === 24 && !prev.openUpward
-            ? prev
-            : { top: 40, left: 24 },
-        );
-        return;
-      }
-
-      const scrollTop = el.scrollTop;
-      const scrollLeft = el.scrollLeft;
-      const clientWidth = el.clientWidth;
-      const clientHeight = el.clientHeight;
-      const prefix = el.value.slice(0, offset);
-      let prefixHash = 2166136261;
-      for (let i = 0; i < prefix.length; i += 1) {
-        prefixHash ^= prefix.charCodeAt(i);
-        prefixHash = Math.imul(prefixHash, 16777619);
-      }
-
-      const prevMeasure = lastCaretMeasureRef.current;
-      if (
-        !mirrorStylesDirtyRef.current &&
-        prevMeasure &&
-        prevMeasure.el === el &&
-        prevMeasure.offset === offset &&
-        prevMeasure.prefixLen === prefix.length &&
-        prevMeasure.prefixHash === prefixHash &&
-        prevMeasure.scrollTop === scrollTop &&
-        prevMeasure.scrollLeft === scrollLeft &&
-        prevMeasure.clientWidth === clientWidth &&
-        prevMeasure.clientHeight === clientHeight
-      ) {
-        return;
-      }
-
-      let mirror = mirrorRef.current;
-      let marker = markerRef.current;
-      if (!mirror || !marker) {
-        mirror = document.createElement('div');
-        mirror.setAttribute('aria-hidden', 'true');
-        mirror.style.position = 'fixed';
-        mirror.style.top = '-9999px';
-        mirror.style.left = '-9999px';
-        mirror.style.visibility = 'hidden';
-        mirror.style.pointerEvents = 'none';
-        mirror.style.whiteSpace = 'pre-wrap';
-        mirror.style.overflowWrap = 'break-word';
-        marker = document.createElement('span');
-        marker.textContent = '\u200b';
-        mirror.appendChild(document.createTextNode(''));
-        mirror.appendChild(marker);
-        document.body.appendChild(mirror);
-        mirrorRef.current = mirror;
-        markerRef.current = marker;
-        mirrorStylesDirtyRef.current = true;
-      }
-
-      if (mirrorStylesDirtyRef.current || mirrorTextareaElRef.current !== el) {
-        const computed = window.getComputedStyle(el);
-        const styleProps = [
-          'boxSizing',
-          'width',
-          'paddingTop',
-          'paddingRight',
-          'paddingBottom',
-          'paddingLeft',
-          'borderTopWidth',
-          'borderRightWidth',
-          'borderBottomWidth',
-          'borderLeftWidth',
-          'fontStyle',
-          'fontVariant',
-          'fontWeight',
-          'fontStretch',
-          'fontSize',
-          'lineHeight',
-          'fontFamily',
-          'letterSpacing',
-          'wordSpacing',
-          'tabSize',
-        ] as const;
-        for (const prop of styleProps) {
-          mirror.style[prop] = computed[prop];
-        }
-        mirrorLineHeightRef.current = Number.parseFloat(computed.lineHeight) || 21;
-        mirrorTextareaElRef.current = el;
-        mirrorStylesDirtyRef.current = false;
-      }
-
-      const textNode = mirror.firstChild;
-      if (textNode && textNode.nodeType === 3) {
-        textNode.nodeValue = prefix;
-      } else {
-        mirror.insertBefore(document.createTextNode(prefix), marker);
-      }
-
-      const lineHeight = mirrorLineHeightRef.current;
-      const markerTop = marker.offsetTop;
-      const markerLeft = marker.offsetLeft;
-      const rawTop = markerTop - scrollTop + lineHeight + 4;
-      const rawLeft = markerLeft - scrollLeft;
-
-      lastCaretMeasureRef.current = {
-        el,
-        offset,
-        prefixLen: prefix.length,
-        prefixHash,
-        scrollTop,
-        scrollLeft,
-        clientWidth,
-        clientHeight,
-      };
-
-      const menuWidth = 320;
-      const maxLeft = Math.max(
-        12,
-        clientWidth - Math.min(menuWidth, clientWidth - 24) - 12,
-      );
-      const left = Math.min(Math.max(12, rawLeft), maxLeft);
-      const openUpward = rawTop + 260 > clientHeight && markerTop - scrollTop > 220;
-      const top = openUpward
-        ? Math.max(12, markerTop - scrollTop - 6)
-        : Math.min(Math.max(12, rawTop), Math.max(12, clientHeight - 64));
-
+  const measureCaretNow = useCallback((el: HTMLTextAreaElement, offset: number) => {
+    if (typeof document === 'undefined' || !el.clientWidth || !el.clientHeight) {
       setMenuPosition((prev) =>
-        prev.top === top &&
-        prev.left === left &&
-        Boolean(prev.openUpward) === openUpward
-          ? prev
-          : { top, left, openUpward },
+        prev.top === 40 && prev.left === 24 && !prev.openUpward ? prev : { top: 40, left: 24 },
       );
-    },
-    [],
-  );
+      return;
+    }
+
+    const scrollTop = el.scrollTop;
+    const scrollLeft = el.scrollLeft;
+    const clientWidth = el.clientWidth;
+    const clientHeight = el.clientHeight;
+    const prefix = el.value.slice(0, offset);
+    let prefixHash = 2166136261;
+    for (let i = 0; i < prefix.length; i += 1) {
+      prefixHash ^= prefix.charCodeAt(i);
+      prefixHash = Math.imul(prefixHash, 16777619);
+    }
+
+    const prevMeasure = lastCaretMeasureRef.current;
+    if (
+      !mirrorStylesDirtyRef.current &&
+      prevMeasure &&
+      prevMeasure.el === el &&
+      prevMeasure.offset === offset &&
+      prevMeasure.prefixLen === prefix.length &&
+      prevMeasure.prefixHash === prefixHash &&
+      prevMeasure.scrollTop === scrollTop &&
+      prevMeasure.scrollLeft === scrollLeft &&
+      prevMeasure.clientWidth === clientWidth &&
+      prevMeasure.clientHeight === clientHeight
+    ) {
+      return;
+    }
+
+    let mirror = mirrorRef.current;
+    let marker = markerRef.current;
+    if (!mirror || !marker) {
+      mirror = document.createElement('div');
+      mirror.setAttribute('aria-hidden', 'true');
+      mirror.style.position = 'fixed';
+      mirror.style.top = '-9999px';
+      mirror.style.left = '-9999px';
+      mirror.style.visibility = 'hidden';
+      mirror.style.pointerEvents = 'none';
+      mirror.style.whiteSpace = 'pre-wrap';
+      mirror.style.overflowWrap = 'break-word';
+      marker = document.createElement('span');
+      marker.textContent = '\u200b';
+      mirror.appendChild(document.createTextNode(''));
+      mirror.appendChild(marker);
+      document.body.appendChild(mirror);
+      mirrorRef.current = mirror;
+      markerRef.current = marker;
+      mirrorStylesDirtyRef.current = true;
+    }
+
+    if (mirrorStylesDirtyRef.current || mirrorTextareaElRef.current !== el) {
+      const computed = window.getComputedStyle(el);
+      const styleProps = [
+        'boxSizing',
+        'width',
+        'paddingTop',
+        'paddingRight',
+        'paddingBottom',
+        'paddingLeft',
+        'borderTopWidth',
+        'borderRightWidth',
+        'borderBottomWidth',
+        'borderLeftWidth',
+        'fontStyle',
+        'fontVariant',
+        'fontWeight',
+        'fontStretch',
+        'fontSize',
+        'lineHeight',
+        'fontFamily',
+        'letterSpacing',
+        'wordSpacing',
+        'tabSize',
+      ] as const;
+      for (const prop of styleProps) {
+        mirror.style[prop] = computed[prop];
+      }
+      mirrorLineHeightRef.current = Number.parseFloat(computed.lineHeight) || 21;
+      mirrorTextareaElRef.current = el;
+      mirrorStylesDirtyRef.current = false;
+    }
+
+    const textNode = mirror.firstChild;
+    if (textNode && textNode.nodeType === 3) {
+      textNode.nodeValue = prefix;
+    } else {
+      mirror.insertBefore(document.createTextNode(prefix), marker);
+    }
+
+    const lineHeight = mirrorLineHeightRef.current;
+    const markerTop = marker.offsetTop;
+    const markerLeft = marker.offsetLeft;
+    const rawTop = markerTop - scrollTop + lineHeight + 4;
+    const rawLeft = markerLeft - scrollLeft;
+
+    lastCaretMeasureRef.current = {
+      el,
+      offset,
+      prefixLen: prefix.length,
+      prefixHash,
+      scrollTop,
+      scrollLeft,
+      clientWidth,
+      clientHeight,
+    };
+
+    const menuWidth = 320;
+    const maxLeft = Math.max(12, clientWidth - Math.min(menuWidth, clientWidth - 24) - 12);
+    const left = Math.min(Math.max(12, rawLeft), maxLeft);
+    const openUpward = rawTop + 260 > clientHeight && markerTop - scrollTop > 220;
+    const top = openUpward
+      ? Math.max(12, markerTop - scrollTop - 6)
+      : Math.min(Math.max(12, rawTop), Math.max(12, clientHeight - 64));
+
+    setMenuPosition((prev) =>
+      prev.top === top && prev.left === left && Boolean(prev.openUpward) === openUpward
+        ? prev
+        : { top, left, openUpward },
+    );
+  }, []);
 
   const updateCaretPosition = useCallback(
     (el: HTMLTextAreaElement, offset: number) => {
@@ -405,10 +388,7 @@ export const NoteEditorPane = memo(function NoteEditorPane({
     };
   }, []);
 
-  const handleTitleChange = useCallback(
-    (title: string) => onPatchDraft({ title }),
-    [onPatchDraft],
-  );
+  const handleTitleChange = useCallback((title: string) => onPatchDraft({ title }), [onPatchDraft]);
   const handleFolderChange = useCallback(
     (folder: string) => onPatchDraft({ folder }),
     [onPatchDraft],
@@ -693,9 +673,7 @@ export const NoteEditorPane = memo(function NoteEditorPane({
             variant="ghost"
             size="icon-xs"
             title="Bloque de código"
-            onClick={() =>
-              onInsertText('código', { before: '\n```\n', after: '\n```\n' })
-            }
+            onClick={() => onInsertText('código', { before: '\n```\n', after: '\n```\n' })}
           >
             <Code className="size-3.5" />
           </Button>
@@ -704,9 +682,7 @@ export const NoteEditorPane = memo(function NoteEditorPane({
             variant="ghost"
             size="xs"
             title="Insertar enlace interno [[Wikilink]]"
-            onClick={() =>
-              onInsertText('Nombre de nota', { before: '[[', after: ']]' })
-            }
+            onClick={() => onInsertText('Nombre de nota', { before: '[[', after: ']]' })}
             className="gap-1 px-2 font-mono text-[11px] text-muted-foreground hover:text-foreground"
           >
             <Link2 className="size-3" />
@@ -756,17 +732,14 @@ export const NoteEditorPane = memo(function NoteEditorPane({
                     if (wikilinkSuggestions.length > 0) {
                       if (e.key === 'ArrowDown') {
                         e.preventDefault();
-                        setActiveSuggestionIndex(
-                          (prev) => (prev + 1) % wikilinkSuggestions.length,
-                        );
+                        setActiveSuggestionIndex((prev) => (prev + 1) % wikilinkSuggestions.length);
                         return;
                       }
                       if (e.key === 'ArrowUp') {
                         e.preventDefault();
                         setActiveSuggestionIndex(
                           (prev) =>
-                            (prev - 1 + wikilinkSuggestions.length) %
-                            wikilinkSuggestions.length,
+                            (prev - 1 + wikilinkSuggestions.length) % wikilinkSuggestions.length,
                         );
                         return;
                       }
@@ -829,8 +802,8 @@ export const NoteEditorPane = memo(function NoteEditorPane({
                   />
                 ) : (
                   <p className="text-xs italic text-muted-foreground">
-                    Esta nota aún no tiene contenido. Empieza a escribir en
-                    Markdown para ver la vista previa.
+                    Esta nota aún no tiene contenido. Empieza a escribir en Markdown para ver la
+                    vista previa.
                   </p>
                 )}
               </div>

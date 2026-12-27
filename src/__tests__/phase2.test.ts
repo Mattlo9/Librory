@@ -1,10 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import {
-  ALT_SHORTCUT_TO_SECTION,
-  isSecondarySection,
-  SECTION_REGISTRY,
-} from '@/app/sections';
+import { ALT_SHORTCUT_TO_SECTION, isSecondarySection, SECTION_REGISTRY } from '@/app/sections';
 import {
   __resetPomodoroSoundForTest,
   playPomodoroChime,
@@ -63,9 +59,7 @@ describe('Phase 2 state split & zero-churn hot paths', () => {
     try {
       const { usePreferencesStore } = await import('@/store/preferencesStore');
       await usePreferencesStore.persist.rehydrate();
-      const { usePomodoroSessionStore } = await import(
-        '@/store/pomodoroSessionStore'
-      );
+      const { usePomodoroSessionStore } = await import('@/store/pomodoroSessionStore');
       const { useNavigationStore } = await import('@/store/navigationStore');
 
       const pomo = usePomodoroSessionStore.getState();
@@ -187,9 +181,7 @@ describe('Phase 2 state split & zero-churn hot paths', () => {
       expect(Object.hasOwn(prefs.expandedShelfIds, 'prototype')).toBe(false);
 
       prefs.removeExpandedShelfId('shelf-valid');
-      expect(usePreferencesStore.getState().expandedShelfIds['shelf-valid']).toBe(
-        undefined,
-      );
+      expect(usePreferencesStore.getState().expandedShelfIds['shelf-valid']).toBe(undefined);
 
       usePreferencesStore.getState().setShelfExpanded('shelf-keep', false);
       usePreferencesStore.getState().setShelfExpanded('shelf-drop', true);
@@ -262,14 +254,16 @@ describe('Phase 2 navigation SSOT & query key contracts', () => {
   });
 
   test('queryKeys produce deterministic cache tuple shapes', () => {
-    expect(queryKeys.navCounts('2026-12-14')).toEqual([
+    expect(queryKeys.navCounts('2026-12-14')).toEqual(['library', 'nav-counts', '2026-12-14']);
+    expect(queryKeys.items('all', 'book', 'reading', 'created_desc', ['s1'])).toEqual([
       'library',
-      'nav-counts',
-      '2026-12-14',
+      'items',
+      'all',
+      'book',
+      'reading',
+      'created_desc',
+      ['s1'],
     ]);
-    expect(
-      queryKeys.items('all', 'book', 'reading', 'created_desc', ['s1']),
-    ).toEqual(['library', 'items', 'all', 'book', 'reading', 'created_desc', ['s1']]);
     expect(queryKeys.searchHighlightsFts('epistemologia', 'amber', null, 200)).toEqual([
       'library',
       'search-highlights-fts',
@@ -319,28 +313,25 @@ describe('Phase 2 SQLite migration 009 schema & trigger guarantees', () => {
     ).run();
 
     const migration009Sql = await Bun.file(
-      new URL(
-        '../../src-tauri/migrations/009_phase2_schema_and_indexes.sql',
-        import.meta.url,
-      ),
+      new URL('../../src-tauri/migrations/009_phase2_schema_and_indexes.sql', import.meta.url),
     ).text();
     db.exec(migration009Sql);
 
     // Check backfill of items.finished_at
-    const finRow = db
-      .query(`SELECT finished_at FROM items WHERE id = 'fin-1'`)
-      .get() as { finished_at: string | null } | null;
-    const readRow = db
-      .query(`SELECT finished_at FROM items WHERE id = 'read-1'`)
-      .get() as { finished_at: string | null } | null;
+    const finRow = db.query(`SELECT finished_at FROM items WHERE id = 'fin-1'`).get() as {
+      finished_at: string | null;
+    } | null;
+    const readRow = db.query(`SELECT finished_at FROM items WHERE id = 'read-1'`).get() as {
+      finished_at: string | null;
+    } | null;
     expect(finRow?.finished_at).toBe('2026-10-01T12:00:00Z');
     expect(readRow?.finished_at).toBeNull();
 
     // Check dropped vs created indexes
     const indexes = (
-      db
-        .query(`SELECT name FROM sqlite_master WHERE type = 'index'`)
-        .all() as Array<{ name: string }>
+      db.query(`SELECT name FROM sqlite_master WHERE type = 'index'`).all() as Array<{
+        name: string;
+      }>
     ).map((r) => r.name);
     const indexSet = new Set(indexes);
 
@@ -392,11 +383,7 @@ describe('Phase 2 SQLite migration 009 schema & trigger guarantees', () => {
     ).toThrow(/ease_factor/);
 
     expect(() =>
-      db
-        .query(
-          `UPDATE flashcards SET interval_days = 4000 WHERE id = 'fc-ok'`,
-        )
-        .run(),
+      db.query(`UPDATE flashcards SET interval_days = 4000 WHERE id = 'fc-ok'`).run(),
     ).toThrow(/interval_days/);
 
     expect(() =>
@@ -474,10 +461,7 @@ describe('Phase 2 pomodoroSound generation guard', () => {
 
       await playPomodoroChime('focus_complete');
       expect(scheduled.size).toBe(1);
-      const firstTimerEntry = scheduled.entries().next().value as [
-        number,
-        () => void,
-      ];
+      const firstTimerEntry = scheduled.entries().next().value as [number, () => void];
 
       await playPomodoroChime('break_complete');
       expect(clearedTimers).toBe(1);
@@ -488,10 +472,7 @@ describe('Phase 2 pomodoroSound generation guard', () => {
       expect(suspendCalls).toBe(0);
 
       // Firing the current active chime timer suspends cleanly once finished.
-      const currentTimerEntry = scheduled.entries().next().value as [
-        number,
-        () => void,
-      ];
+      const currentTimerEntry = scheduled.entries().next().value as [number, () => void];
       currentTimerEntry[1]();
       expect(suspendCalls).toBe(1);
     } finally {

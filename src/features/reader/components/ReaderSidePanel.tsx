@@ -28,10 +28,7 @@ interface ReaderSidePanelProps {
   notesCount: number;
   draft: ReaderHighlightDraft | null;
   onDraftChange: (draft: ReaderHighlightDraft | null) => void;
-  onHighlightCreated?: (
-    color: HighlightColor,
-    fromSelection: boolean,
-  ) => void | Promise<void>;
+  onHighlightCreated?: (color: HighlightColor, fromSelection: boolean) => void | Promise<void>;
   onJumpToPage: (page: number) => void;
   onJumpToHighlight?: (entry: Highlight) => void;
   pendingQuoteInsert: ReaderNoteQuoteInsert | null;
@@ -147,10 +144,7 @@ export function ReaderSidePanel({
       </div>
 
       <div
-        className={cn(
-          'min-h-0 flex-1 flex-col',
-          activeTab === 'highlights' ? 'flex' : 'hidden',
-        )}
+        className={cn('min-h-0 flex-1 flex-col', activeTab === 'highlights' ? 'flex' : 'hidden')}
       >
         <ReaderHighlightsPanel
           embedded
@@ -172,12 +166,7 @@ export function ReaderSidePanel({
       </div>
 
       {showNotes ? (
-        <div
-          className={cn(
-            'min-h-0 flex-1 flex-col',
-            activeTab === 'notes' ? 'flex' : 'hidden',
-          )}
-        >
+        <div className={cn('min-h-0 flex-1 flex-col', activeTab === 'notes' ? 'flex' : 'hidden')}>
           <ReaderNotesSection
             itemId={itemId}
             itemTitle={itemTitle}

@@ -20,9 +20,7 @@ function makeFakeUpdate(
     version: string;
     body: string | null;
     close: () => Promise<void>;
-    downloadAndInstall: (
-      cb: (event: DownloadEvent) => void,
-    ) => Promise<void>;
+    downloadAndInstall: (cb: (event: DownloadEvent) => void) => Promise<void>;
   }> = {},
 ): Update {
   return {

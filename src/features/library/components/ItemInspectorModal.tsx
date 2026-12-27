@@ -15,11 +15,7 @@ import { InspectorMetadataForm } from '@/features/library/components/InspectorMe
 import { InspectorNotesSection } from '@/features/library/components/InspectorNotesSection';
 import { InspectorRelationsSection } from '@/features/library/components/InspectorRelationsSection';
 import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
-import type {
-  LibraryItemWithRelations,
-  ShelfWithCount,
-  TagWithCount,
-} from '@/types/domain';
+import type { LibraryItemWithRelations, ShelfWithCount, TagWithCount } from '@/types/domain';
 
 interface ItemInspectorModalProps {
   itemId: string | null;
@@ -56,8 +52,7 @@ export const ItemInspectorModal = memo(function ItemInspectorModal({
   onOpenReader,
 }: ItemInspectorModalProps) {
   const detailQuery = useItemDetail(itemId);
-  const [lastLoadedItem, setLastLoadedItem] =
-    useState<LibraryItemWithRelations | null>(null);
+  const [lastLoadedItem, setLastLoadedItem] = useState<LibraryItemWithRelations | null>(null);
   const [isPending, setIsPending] = useState(false);
 
   useEffect(() => {
@@ -77,13 +72,7 @@ export const ItemInspectorModal = memo(function ItemInspectorModal({
       setLastLoadedItem(null);
       onClose();
     }
-  }, [
-    detailQuery.data,
-    detailQuery.isLoading,
-    detailQuery.isPlaceholderData,
-    itemId,
-    onClose,
-  ]);
+  }, [detailQuery.data, detailQuery.isLoading, detailQuery.isPlaceholderData, itemId, onClose]);
 
   const activeItem = itemId ? detailQuery.data : lastLoadedItem;
   const isHydratingDetail = Boolean(itemId) && detailQuery.isPlaceholderData;
@@ -130,10 +119,7 @@ export const ItemInspectorModal = memo(function ItemInspectorModal({
                 tags={tags}
               />
               <Separator />
-              <InspectorBookmarksSection
-                item={activeItem}
-                onOpenReader={onOpenReader}
-              />
+              <InspectorBookmarksSection item={activeItem} onOpenReader={onOpenReader} />
               <Separator />
               <InspectorNotesSection item={activeItem} />
             </div>

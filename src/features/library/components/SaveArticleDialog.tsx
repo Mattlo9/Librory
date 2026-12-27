@@ -16,14 +16,7 @@ import {
   Loader2,
   Sparkles,
 } from 'lucide-react';
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -40,10 +33,7 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { ITEM_STATUS_LABELS } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { getDisplayDomain, isSafeHttpUrl } from '@/lib/validation';
-import {
-  invalidateBookImport,
-  invalidateBookIndexed,
-} from '@/query/invalidations';
+import { invalidateBookImport, invalidateBookIndexed } from '@/query/invalidations';
 import { queryKeys } from '@/query/keys';
 import {
   buildArticleFromManualInput,
@@ -51,10 +41,7 @@ import {
   type ExtractedWebArticle,
 } from '@/services/articleExtractor';
 import { findItemsBySourceUrl } from '@/services/bookRepository';
-import {
-  fetchWebArticleHtml,
-  fetchWebImagePreview,
-} from '@/services/fileService';
+import { fetchWebArticleHtml, fetchWebImagePreview } from '@/services/fileService';
 import { saveWebArticleToLibrary } from '@/services/webArticleService';
 import { useNavigationStore } from '@/store/navigationStore';
 import {
@@ -197,9 +184,7 @@ function SaveArticleDialogContent({
   const [useExtractedCover, setUseExtractedCover] = useState(true);
 
   // Cover preview state
-  const [coverPreviewBytes, setCoverPreviewBytes] = useState<Uint8Array | null>(
-    null,
-  );
+  const [coverPreviewBytes, setCoverPreviewBytes] = useState<Uint8Array | null>(null);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
   const [isLoadingCover, setIsLoadingCover] = useState(false);
   const coverObjectUrlRef = useRef<string | null>(null);
@@ -232,9 +217,7 @@ function SaveArticleDialogContent({
         return;
       }
       if (text.includes('\n') || text.includes('\r') || !isSafeHttpUrl(text)) {
-        setPasteError(
-          'El portapapeles no contiene una URL http:// o https:// válida.',
-        );
+        setPasteError('El portapapeles no contiene una URL http:// o https:// válida.');
         return;
       }
       setUrlInput(text);
@@ -386,9 +369,7 @@ function SaveArticleDialogContent({
 
   const handleToggleShelf = (shelfId: string) => {
     setSelectedShelfIds((prev) =>
-      prev.includes(shelfId)
-        ? prev.filter((id) => id !== shelfId)
-        : [...prev, shelfId],
+      prev.includes(shelfId) ? prev.filter((id) => id !== shelfId) : [...prev, shelfId],
     );
   };
 
@@ -509,10 +490,7 @@ function SaveArticleDialogContent({
           </div>
 
           {inputTab === 'url' ? (
-            <form
-              onSubmit={(e) => void handleExtractFromUrl(e)}
-              className="space-y-3.5"
-            >
+            <form onSubmit={(e) => void handleExtractFromUrl(e)} className="space-y-3.5">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label
@@ -566,14 +544,12 @@ function SaveArticleDialogContent({
                   </p>
                 ) : null}
                 <p className="text-[11px] text-muted-foreground">
-                  El artículo se limpia localmente y las imágenes se incrustan en el EPUB para lectura 100% sin conexión.
+                  El artículo se limpia localmente y las imágenes se incrustan en el EPUB para
+                  lectura 100% sin conexión.
                 </p>
               </div>
 
-              <DuplicateUrlBanner
-                matches={duplicateMatches}
-                onOpenExisting={handleOpenExisting}
-              />
+              <DuplicateUrlBanner matches={duplicateMatches} onOpenExisting={handleOpenExisting} />
 
               {extractError ? (
                 <div
@@ -606,11 +582,7 @@ function SaveArticleDialogContent({
                 >
                   Cancelar
                 </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={isExtracting || !urlInput.trim()}
-                >
+                <Button type="submit" size="sm" disabled={isExtracting || !urlInput.trim()}>
                   {isExtracting ? (
                     <>
                       <Loader2 className="size-3.5 animate-spin" />
@@ -628,7 +600,8 @@ function SaveArticleDialogContent({
           ) : (
             <form onSubmit={handleExtractManual} className="space-y-3">
               <p className="text-[11px] text-muted-foreground">
-                Útil para artículos detrás de paywall, inicio de sesión o bloqueos anti-bot. Puedes pegar texto plano (separando párrafos con línea en blanco) o HTML copiado.
+                Útil para artículos detrás de paywall, inicio de sesión o bloqueos anti-bot. Puedes
+                pegar texto plano (separando párrafos con línea en blanco) o HTML copiado.
               </p>
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -683,10 +656,7 @@ function SaveArticleDialogContent({
                 />
               </div>
 
-              <DuplicateUrlBanner
-                matches={duplicateMatches}
-                onOpenExisting={handleOpenExisting}
-              />
+              <DuplicateUrlBanner matches={duplicateMatches} onOpenExisting={handleOpenExisting} />
 
               <div className="space-y-1.5">
                 <label
@@ -718,11 +688,7 @@ function SaveArticleDialogContent({
                 <Button type="button" variant="ghost" size="sm" onClick={onClose}>
                   Cancelar
                 </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!manualContent.trim()}
-                >
+                <Button type="submit" size="sm" disabled={!manualContent.trim()}>
                   <Sparkles className="size-3.5" />
                   Previsualizar
                 </Button>
@@ -770,8 +736,7 @@ function SaveArticleDialogContent({
                   variant="outline"
                   className="rounded-md font-mono text-[10px] tabular-nums text-muted-foreground"
                 >
-                  ~{article.readingMinutes} min ·{' '}
-                  {article.wordCount.toLocaleString('es-ES')} pal.
+                  ~{article.readingMinutes} min · {article.wordCount.toLocaleString('es-ES')} pal.
                 </Badge>
                 {article.tocEntries.length > 0 ? (
                   <Badge
@@ -799,10 +764,7 @@ function SaveArticleDialogContent({
             </div>
           </div>
 
-          <DuplicateUrlBanner
-            matches={duplicateMatches}
-            onOpenExisting={handleOpenExisting}
-          />
+          <DuplicateUrlBanner matches={duplicateMatches} onOpenExisting={handleOpenExisting} />
 
           <div className="space-y-3">
             <div className="space-y-1.5">
@@ -875,9 +837,7 @@ function SaveArticleDialogContent({
                       onChange={(e) => setIncludeImages(e.target.checked)}
                       className="size-3.5 rounded border-input accent-accent-brand"
                     />
-                    <span>
-                      Incrustar imágenes offline ({article.imageUrls.length})
-                    </span>
+                    <span>Incrustar imágenes offline ({article.imageUrls.length})</span>
                   </label>
                 ) : null}
                 {coverPreviewUrl ? (
@@ -1029,11 +989,7 @@ export const SaveArticleDialog = memo(function SaveArticleDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       {open ? (
-        <SaveArticleDialogContent
-          shelves={shelves}
-          tags={tags}
-          onClose={handleClose}
-        />
+        <SaveArticleDialogContent shelves={shelves} tags={tags} onClose={handleClose} />
       ) : null}
     </Dialog>
   );

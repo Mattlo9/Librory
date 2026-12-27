@@ -12,13 +12,7 @@ interface EmptyStateProps {
 /**
  * Minimalist card empty state modeled after ShadcnSpace empty-state-01.
  */
-export function EmptyState({
-  icon,
-  title,
-  description,
-  actions,
-  className,
-}: EmptyStateProps) {
+export function EmptyState({ icon, title, description, actions, className }: EmptyStateProps) {
   return (
     <div className={cn('mx-auto w-full max-w-md', className)}>
       <div className="rounded-2xl border border-border bg-card p-8 shadow-sm">

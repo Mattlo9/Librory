@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { LocalEngine } from '@embedpdf/engine';
 import { Window } from 'happy-dom';
-import {
-  extractReadableArticleFromHtml,
-  serializeNodeToXhtml,
-} from '@/services/articleExtractor';
+import { extractReadableArticleFromHtml, serializeNodeToXhtml } from '@/services/articleExtractor';
 import {
   __setIndexingDepsForTest,
   cancelIndexing,
@@ -64,24 +61,14 @@ function makeFakeIndexStatus(itemId: string): BookIndexStatus {
 
 describe('PDF raw RGBA visual content detection parity', () => {
   test('detects blank, transparent, low-noise, ink, and padded-stride buffers accurately', () => {
-    expect(hasMeaningfulVisualContentInRgba(new Uint8Array(0), 0, 0)).toBe(
+    expect(hasMeaningfulVisualContentInRgba(new Uint8Array(0), 0, 0)).toBe(false);
+    expect(hasMeaningfulVisualContentInRgba(makeSolidRgba(48, 64, 255, 255, 255), 48, 64)).toBe(
       false,
     );
-    expect(
-      hasMeaningfulVisualContentInRgba(makeSolidRgba(48, 64, 255, 255, 255), 48, 64),
-    ).toBe(false);
-    expect(
-      hasMeaningfulVisualContentInRgba(makeSolidRgba(48, 64, 12, 18, 30), 48, 64),
-    ).toBe(false);
+    expect(hasMeaningfulVisualContentInRgba(makeSolidRgba(48, 64, 12, 18, 30), 48, 64)).toBe(false);
 
     // Fully transparent page matches compositing over white (blank).
-    expect(
-      hasMeaningfulVisualContentInRgba(
-        makeSolidRgba(48, 64, 0, 0, 0, 0),
-        48,
-        64,
-      ),
-    ).toBe(false);
+    expect(hasMeaningfulVisualContentInRgba(makeSolidRgba(48, 64, 0, 0, 0, 0), 48, 64)).toBe(false);
 
     // Transparent background with dark opaque ink band (>= 0.6% samples).
     const transparentWithInk = makeSolidRgba(48, 64, 0, 0, 0, 0);
@@ -94,9 +81,7 @@ describe('PDF raw RGBA visual content detection parity', () => {
         transparentWithInk[i + 3] = 255;
       }
     }
-    expect(hasMeaningfulVisualContentInRgba(transparentWithInk, 48, 64)).toBe(
-      true,
-    );
+    expect(hasMeaningfulVisualContentInRgba(transparentWithInk, 48, 64)).toBe(true);
 
     // Noise within threshold (sum abs delta <= 14) must be ignored.
     const subtleNoise = makeSolidRgba(48, 64, 250, 250, 250, 255);
@@ -114,29 +99,14 @@ describe('PDF raw RGBA visual content detection parity', () => {
     const width = 48;
     const height = 64;
     const paddedStride = width * 4 + 32;
-    const blankPadded = makeSolidRgba(
-      width,
-      height,
-      255,
-      255,
-      255,
-      255,
-      paddedStride,
-    );
+    const blankPadded = makeSolidRgba(width, height, 255, 255, 255, 255, paddedStride);
     for (let y = 0; y < height; y += 1) {
       const padStart = y * paddedStride + width * 4;
       for (let p = 0; p < 32; p += 1) {
         blankPadded[padStart + p] = 0;
       }
     }
-    expect(
-      hasMeaningfulVisualContentInRgba(
-        blankPadded,
-        width,
-        height,
-        paddedStride,
-      ),
-    ).toBe(false);
+    expect(hasMeaningfulVisualContentInRgba(blankPadded, width, height, paddedStride)).toBe(false);
 
     // Ink inside visible region with padded stride must return true.
     for (let y = 16; y < 28; y += 1) {
@@ -148,14 +118,7 @@ describe('PDF raw RGBA visual content detection parity', () => {
         blankPadded[i + 3] = 255;
       }
     }
-    expect(
-      hasMeaningfulVisualContentInRgba(
-        blankPadded,
-        width,
-        height,
-        paddedStride,
-      ),
-    ).toBe(true);
+    expect(hasMeaningfulVisualContentInRgba(blankPadded, width, height, paddedStride)).toBe(true);
   });
 });
 
@@ -326,8 +289,7 @@ describe('bookIndexingService split lanes and throttled progress', () => {
           });
         },
         indexEpubBook: async (itemId) => makeFakeIndexStatus(itemId),
-        replaceBookContentIndex: async (input) =>
-          makeFakeIndexStatus(input.item_id),
+        replaceBookContentIndex: async (input) => makeFakeIndexStatus(input.item_id),
       });
 
       enqueueBooks([
@@ -365,9 +327,7 @@ describe('bookIndexingService split lanes and throttled progress', () => {
       expect(indexedOrder).toEqual(['fast-epub-1', 'fast-epub-2']);
       expect(getIndexingSnapshot().isRunning).toBe(true);
 
-      releasePdf([
-        { page_number: 1, section_title: 'Página 1', content: 'Listo' },
-      ]);
+      releasePdf([{ page_number: 1, section_title: 'Página 1', content: 'Listo' }]);
 
       for (let i = 0; i < 40; i += 1) {
         if (!getIndexingSnapshot().isRunning) break;
@@ -406,9 +366,7 @@ describe('bookIndexingService split lanes and throttled progress', () => {
           for (let page = 251; page <= 500; page += 1) {
             options?.onProgress?.(page, 500);
           }
-          return [
-            { page_number: 1, section_title: 'Página 1', content: 'Texto' },
-          ];
+          return [{ page_number: 1, section_title: 'Página 1', content: 'Texto' }];
         },
         replaceBookContentIndex: async (input) => {
           markIndexed();
@@ -436,9 +394,7 @@ describe('bookIndexingService split lanes and throttled progress', () => {
       expect(progressEvents.length).toBeGreaterThanOrEqual(2);
       expect(progressEvents.length).toBeLessThanOrEqual(6);
       expect(progressEvents[0]).toEqual({ unit: 1, total: 500 });
-      expect(progressEvents.some((e) => e.unit === 250 && e.total === 500)).toBe(
-        true,
-      );
+      expect(progressEvents.some((e) => e.unit === 250 && e.total === 500)).toBe(true);
       expect(progressEvents[progressEvents.length - 1]).toEqual({
         unit: 500,
         total: 500,
@@ -485,9 +441,7 @@ describe('articleExtractor single parse & linear XHTML serialization', () => {
 
       expect(parseCalls).toBe(1);
       expect(article.title).toBe('Prueba de Parseo');
-      expect(article.tocEntries).toEqual([
-        { id: 'sec-1', label: 'Sección intermedia', depth: 1 },
-      ]);
+      expect(article.tocEntries).toEqual([{ id: 'sec-1', label: 'Sección intermedia', depth: 1 }]);
       const wrapped = `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body>${article.bodyXhtml}</body></html>`;
       expect(
         innerParser
@@ -516,12 +470,12 @@ describe('articleExtractor single parse & linear XHTML serialization', () => {
       const xml = serializeNodeToXhtml(root);
       const elapsedMs = performance.now() - start;
 
-      expect(xml.startsWith('<div><p id="p-0" data-note="a &quot;q&quot; &amp; &#39;0&#39;">Párrafo &lt;0&gt; &amp; texto</p>')).toBe(
-        true,
-      );
-      expect(xml.endsWith('Párrafo &lt;2999&gt; &amp; texto</p></div>')).toBe(
-        true,
-      );
+      expect(
+        xml.startsWith(
+          '<div><p id="p-0" data-note="a &quot;q&quot; &amp; &#39;0&#39;">Párrafo &lt;0&gt; &amp; texto</p>',
+        ),
+      ).toBe(true);
+      expect(xml.endsWith('Párrafo &lt;2999&gt; &amp; texto</p></div>')).toBe(true);
       expect(elapsedMs).toBeLessThan(500);
     } finally {
       win.close();
@@ -534,7 +488,9 @@ describe('webArticleService cover re-download skip', () => {
     const win = new Window();
     const g = globalThis as unknown as {
       window?: unknown;
-      __TAURI_INTERNALS__?: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
+      __TAURI_INTERNALS__?: {
+        invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+      };
     };
     const prevWindow = Object.getOwnPropertyDescriptor(g, 'window');
     const prevTauri = Object.getOwnPropertyDescriptor(g, '__TAURI_INTERNALS__');
@@ -580,8 +536,7 @@ describe('webArticleService cover re-download skip', () => {
           return null;
         },
       };
-      (win as unknown as { __TAURI_INTERNALS__: typeof internals }).__TAURI_INTERNALS__ =
-        internals;
+      (win as unknown as { __TAURI_INTERNALS__: typeof internals }).__TAURI_INTERNALS__ = internals;
       g.window = win;
       g.__TAURI_INTERNALS__ = internals;
 
@@ -630,9 +585,7 @@ describe('webArticleService cover re-download skip', () => {
         useExtractedCover: true,
         previewCoverBytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
       });
-      expect(capturedInputs[1]?.coverImageUrl).toBe(
-        'https://example.org/hero.jpg',
-      );
+      expect(capturedInputs[1]?.coverImageUrl).toBe('https://example.org/hero.jpg');
 
       // Case 3: previewCoverBytes missing -> Rust fetches leadImageUrl as fallback.
       await saveWebArticleToLibrary({
@@ -646,9 +599,7 @@ describe('webArticleService cover re-download skip', () => {
         useExtractedCover: true,
         previewCoverBytes: null,
       });
-      expect(capturedInputs[2]?.coverImageUrl).toBe(
-        'https://example.org/hero.jpg',
-      );
+      expect(capturedInputs[2]?.coverImageUrl).toBe('https://example.org/hero.jpg');
     } finally {
       win.close();
       if (prevWindow) Object.defineProperty(g, 'window', prevWindow);

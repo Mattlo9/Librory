@@ -51,9 +51,7 @@ export function isSafeAssetUrl(url: string | null | undefined): url is string {
   );
 }
 
-export function isSafeBookProtocolUrl(
-  url: string | null | undefined,
-): url is string {
+export function isSafeBookProtocolUrl(url: string | null | undefined): url is string {
   if (!url) return false;
   return (
     url.startsWith('librory-book://localhost/') ||
@@ -90,12 +88,7 @@ function parseIpv4Octets(quad: string): [number, number, number, number] | null 
     if (n < 0 || n > 255) return null;
     octets.push(n);
   }
-  return [
-    octets[0] ?? 0,
-    octets[1] ?? 0,
-    octets[2] ?? 0,
-    octets[3] ?? 0,
-  ];
+  return [octets[0] ?? 0, octets[1] ?? 0, octets[2] ?? 0, octets[3] ?? 0];
 }
 
 function parseIpv4TailToWords(quad: string): [number, number] | null {
@@ -120,10 +113,7 @@ function isBlockedEmbeddedIpv4(hiWord: number, loWord: number): boolean {
   );
 }
 
-function parseIpv6SegmentList(
-  raw: string,
-  allowIpv4Tail: boolean,
-): number[] | null {
+function parseIpv6SegmentList(raw: string, allowIpv4Tail: boolean): number[] | null {
   if (!raw) return [];
   const tokens = raw.split(':');
   const out: number[] = [];
@@ -200,10 +190,8 @@ function isLoopbackOrUnspecifiedHost(hostname: string): boolean {
       return true;
     }
 
-    const allZeroPrefix6 =
-      w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0;
-    const isIpv4Mapped =
-      w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0xffff;
+    const allZeroPrefix6 = w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0;
+    const isIpv4Mapped = w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0xffff;
     const isIpv4Translated =
       w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0xffff && w5 === 0;
     const isNat64WellKnown =
@@ -212,12 +200,7 @@ function isLoopbackOrUnspecifiedHost(hostname: string): boolean {
 
     // Reject ::ffff:0:0/96 (IPv4-mapped), ::ffff:0:0:0/96 (IPv4-translated),
     // 64:ff9b::/96 (NAT64 well-known), and 64:ff9b:1::/48 (NAT64 local-use).
-    if (
-      isIpv4Mapped ||
-      isIpv4Translated ||
-      isNat64WellKnown ||
-      isNat64LocalUse
-    ) {
+    if (isIpv4Mapped || isIpv4Translated || isNat64WellKnown || isNat64LocalUse) {
       return true;
     }
 
@@ -264,14 +247,7 @@ export function isSafeHttpUrl(rawUrl: string): boolean {
   }
 }
 
-const TRACKING_QUERY_PARAMS = new Set([
-  'fbclid',
-  'gclid',
-  'mc_cid',
-  'mc_eid',
-  'ref_src',
-  'igshid',
-]);
+const TRACKING_QUERY_PARAMS = new Set(['fbclid', 'gclid', 'mc_cid', 'mc_eid', 'ref_src', 'igshid']);
 
 /**
  * Normalizes an article `source_url` for storage and duplicate detection:
@@ -367,15 +343,9 @@ export function escapeYamlString(value: string): string {
  */
 export function sanitizeNoteFilename(title: string): string {
   const trimmed = title.trim();
-  const withoutExt = trimmed.toLowerCase().endsWith('.md')
-    ? trimmed.slice(0, -3)
-    : trimmed;
-  const cleaned = withoutExt
-    .replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, ' ')
-    .replace(/\s+/g, ' ');
-  const stripped = trimDotsAndSpaces(
-    trimDotsAndSpaces(cleaned).slice(0, MAX_FILENAME_STEM_CHARS),
-  );
+  const withoutExt = trimmed.toLowerCase().endsWith('.md') ? trimmed.slice(0, -3) : trimmed;
+  const cleaned = withoutExt.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ');
+  const stripped = trimDotsAndSpaces(trimDotsAndSpaces(cleaned).slice(0, MAX_FILENAME_STEM_CHARS));
 
   if (!stripped) {
     return 'Nota sin titulo.md';
@@ -392,12 +362,8 @@ export function sanitizeNoteFilename(title: string): string {
 export function sanitizeNoteFolder(folder: string): string {
   const out: string[] = [];
   for (const rawSeg of folder.split(/[\\/]/)) {
-    const cleaned = rawSeg
-      .replace(/[<>:"|?*\u0000-\u001f\u007f]/g, ' ')
-      .replace(/\s+/g, ' ');
-    const seg = trimDotsAndSpaces(
-      trimDotsAndSpaces(cleaned).slice(0, MAX_FOLDER_SEG_CHARS),
-    );
+    const cleaned = rawSeg.replace(/[<>:"|?*\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ');
+    const seg = trimDotsAndSpaces(trimDotsAndSpaces(cleaned).slice(0, MAX_FOLDER_SEG_CHARS));
     if (!seg || seg === '.' || seg === '..') {
       continue;
     }

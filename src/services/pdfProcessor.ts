@@ -7,10 +7,7 @@ import {
   MAX_RASTER_COVER_PIXELS,
 } from '@/lib/imageEncoding';
 import { cleanMetadataString } from '@/lib/validation';
-import type {
-  BookContentSectionInput,
-  ExtractedDocumentMeta,
-} from '@/types/domain';
+import type { BookContentSectionInput, ExtractedDocumentMeta } from '@/types/domain';
 
 export const MAX_INDEX_SECTIONS = 2_000;
 export const MAX_SECTION_CHARS = 65_536;
@@ -32,9 +29,7 @@ export interface ExtractPdfOptions {
   transferData?: boolean;
 }
 
-export interface ExtractPdfTextOptions
-  extends ExtractPdfOptions,
-    ExtractBookTextOptions {}
+export interface ExtractPdfTextOptions extends ExtractPdfOptions, ExtractBookTextOptions {}
 
 export interface ProcessPdfForImportOptions extends ExtractPdfTextOptions {
   /** When false, skips per-page full-text extraction and returns empty sections. Defaults to true. */
@@ -77,9 +72,7 @@ export function __setPdfProcessorPoolConfigForTest(
   overrides: Partial<PdfProcessorPoolConfig> | null,
 ): void {
   destroyPdfProcessorEngine();
-  poolConfig = overrides
-    ? { ...defaultPoolConfig, ...overrides }
-    : defaultPoolConfig;
+  poolConfig = overrides ? { ...defaultPoolConfig, ...overrides } : defaultPoolConfig;
 }
 
 export function createPdfEngine(): LocalEngine {
@@ -89,9 +82,7 @@ export function createPdfEngine(): LocalEngine {
   });
 }
 
-export function destroyPdfEngine(
-  engine: LocalEngine | null | undefined,
-): void {
+export function destroyPdfEngine(engine: LocalEngine | null | undefined): void {
   if (!engine) return;
   void engine.destroy().catch(() => {});
 }
@@ -162,11 +153,7 @@ function cleanPdfMetaString(
   if (!trimmed) return null;
 
   const lower = trimmed.toLowerCase();
-  if (
-    lower === 'untitled' ||
-    lower === 'sin título' ||
-    lower === 'unknown'
-  ) {
+  if (lower === 'untitled' || lower === 'sin título' || lower === 'unknown') {
     return null;
   }
 
@@ -183,11 +170,7 @@ function cleanPdfMetaString(
 }
 
 function stripForbiddenSearchChars(text: string): string {
-  if (
-    !text.includes('\0') &&
-    !text.includes('\uE000') &&
-    !text.includes('\uE001')
-  ) {
+  if (!text.includes('\0') && !text.includes('\uE000') && !text.includes('\uE001')) {
     return text;
   }
   return text.replace(/[\0\uE000\uE001]/g, '');
@@ -237,18 +220,12 @@ export function hasMeaningfulVisualContentInRgba(
     for (let x = 0; x < width; x += stepX) {
       const idx = rowOffset + x * 4;
       const a = idx + 3 < data.length ? (data[idx + 3] ?? 255) : 255;
-      const r =
-        idx < data.length ? blendOverWhite(data[idx] ?? 255, a) : baseR;
-      const g =
-        idx + 1 < data.length ? blendOverWhite(data[idx + 1] ?? 255, a) : baseG;
-      const b =
-        idx + 2 < data.length ? blendOverWhite(data[idx + 2] ?? 255, a) : baseB;
+      const r = idx < data.length ? blendOverWhite(data[idx] ?? 255, a) : baseR;
+      const g = idx + 1 < data.length ? blendOverWhite(data[idx + 1] ?? 255, a) : baseG;
+      const b = idx + 2 < data.length ? blendOverWhite(data[idx + 2] ?? 255, a) : baseB;
       totalSamples += 1;
 
-      if (
-        Math.abs(r - baseR) + Math.abs(g - baseG) + Math.abs(b - baseB) >
-        14
-      ) {
+      if (Math.abs(r - baseR) + Math.abs(g - baseG) + Math.abs(b - baseB) > 14) {
         differing += 1;
       }
     }
@@ -328,13 +305,7 @@ function drawRasterToWhiteCanvas(
     }
     const imgData = dstCtx.createImageData(targetWidth, targetHeight);
     for (let y = 0; y < raster.height; y += 1) {
-      compositeRowOverWhite(
-        srcBytes,
-        y * raster.stride,
-        imgData.data,
-        y * rowBytes,
-        rowBytes,
-      );
+      compositeRowOverWhite(srcBytes, y * raster.stride, imgData.data, y * rowBytes, rowBytes);
     }
     dstCtx.putImageData(imgData, 0, 0);
     return true;
@@ -356,10 +327,7 @@ function drawRasterToWhiteCanvas(
     } else {
       for (let y = 0; y < raster.height; y += 1) {
         const srcStart = y * raster.stride;
-        imgData.data.set(
-          srcBytes.subarray(srcStart, srcStart + rowBytes),
-          y * rowBytes,
-        );
+        imgData.data.set(srcBytes.subarray(srcStart, srcStart + rowBytes), y * rowBytes);
       }
     }
     srcCtx.putImageData(imgData, 0, 0);
@@ -428,14 +396,7 @@ async function extractCoverFromOpenDoc(
     ]);
 
     const srcBytes = new Uint8ClampedArray(raster.data);
-    if (
-      !hasMeaningfulVisualContentInRgba(
-        srcBytes,
-        raster.width,
-        raster.height,
-        raster.stride,
-      )
-    ) {
+    if (!hasMeaningfulVisualContentInRgba(srcBytes, raster.width, raster.height, raster.stride)) {
       return null;
     }
 
@@ -535,18 +496,10 @@ export async function processPdfForImport(
       doc.pages.list(),
     ]);
 
-    const title = metaResult
-      ? cleanPdfMetaString(metaResult.title, 512, true)
-      : null;
-    const author = metaResult
-      ? cleanPdfMetaString(metaResult.author, 256, false)
-      : null;
+    const title = metaResult ? cleanPdfMetaString(metaResult.title, 512, true) : null;
+    const author = metaResult ? cleanPdfMetaString(metaResult.author, 256, false) : null;
 
-    const coverWebpBytes = await extractCoverFromOpenDoc(
-      doc,
-      pageList.pages[0],
-      options?.canvas,
-    );
+    const coverWebpBytes = await extractCoverFromOpenDoc(doc, pageList.pages[0], options?.canvas);
 
     let sections: BookContentSectionInput[] = [];
     let truncated = false;
@@ -554,11 +507,7 @@ export async function processPdfForImport(
 
     if (shouldExtractText) {
       try {
-        const extractedText = await extractTextFromOpenDoc(
-          doc,
-          pageList,
-          options,
-        );
+        const extractedText = await extractTextFromOpenDoc(doc, pageList, options);
         sections = extractedText.sections;
         truncated = extractedText.truncated;
       } catch (err) {

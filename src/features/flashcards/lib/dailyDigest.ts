@@ -125,10 +125,7 @@ export function writeDailyDigestState(state: DailyDigestState): void {
       dailySize: state.dailySize === 10 ? 10 : 5,
       reviewedIds: state.reviewedIds.slice(0, MAX_DIGEST_REVIEWED_IDS),
     };
-    window.localStorage.setItem(
-      DAILY_DIGEST_STORAGE_KEY,
-      JSON.stringify(sanitized),
-    );
+    window.localStorage.setItem(DAILY_DIGEST_STORAGE_KEY, JSON.stringify(sanitized));
   } catch {
     // Ignore storage quota errors in restricted WebViews.
   }

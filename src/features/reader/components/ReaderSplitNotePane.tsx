@@ -1,20 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  ChevronDown,
-  FileText,
-  Maximize2,
-  NotebookPen,
-  Plus,
-  Search,
-} from 'lucide-react';
-import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { ChevronDown, FileText, Maximize2, NotebookPen, Plus, Search } from 'lucide-react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -27,11 +13,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -87,11 +69,7 @@ const EMPTY_BOOK_OPTIONS: PomodoroBookOption[] = [];
 
 function appendQuoteBlock(existing: string, snippet: string): string {
   if (!existing.trim()) return snippet;
-  const prefix = existing.endsWith('\n\n')
-    ? ''
-    : existing.endsWith('\n')
-      ? '\n'
-      : '\n\n';
+  const prefix = existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
   return `${existing}${prefix}${snippet}`;
 }
 
@@ -114,25 +92,18 @@ export function ReaderSplitNotePane({
   const [viewMode, setViewMode] = useState<NoteEditorViewMode>('edit');
   const [draft, setDraft] = useState<NoteDraft | null>(null);
   const [tagInput, setTagInput] = useState('');
-  const [notePendingDelete, setNotePendingDelete] =
-    useState<NoteMetaWithItem | null>(null);
+  const [notePendingDelete, setNotePendingDelete] = useState<NoteMetaWithItem | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
   const notesMetaQuery = useNotesMetaList(true);
-  const bookOptionsQuery = usePomodoroBookOptions(
-    pickerOpen || bookOptionsEnabled,
-  );
+  const bookOptionsQuery = usePomodoroBookOptions(pickerOpen || bookOptionsEnabled);
   const createNoteMutation = useCreateNote();
   const updateNoteMutation = useUpdateNote();
   const deleteNoteMutation = useDeleteNote();
 
-  const pendingSplitNoteQuote = useReaderWorkspaceStore(
-    (s) => s.pendingSplitNoteQuote,
-  );
-  const consumeSplitNoteQuote = useReaderWorkspaceStore(
-    (s) => s.consumeSplitNoteQuote,
-  );
+  const pendingSplitNoteQuote = useReaderWorkspaceStore((s) => s.pendingSplitNoteQuote);
+  const consumeSplitNoteQuote = useReaderWorkspaceStore((s) => s.consumeSplitNoteQuote);
 
   const noteDetailQuery = useNoteDetail(noteId);
   const selectedNote = noteDetailQuery.data ?? null;
@@ -143,9 +114,7 @@ export function ReaderSplitNotePane({
   const draftRef = useRef<NoteDraft | null>(null);
   const selectedNoteIdRef = useRef<string | null>(noteId);
   const selectedNoteRef = useRef<NoteWithItem | null>(selectedNote);
-  const bookOptionsRef = useRef<PomodoroBookOption[]>(
-    bookOptionsQuery.data ?? EMPTY_BOOK_OPTIONS,
-  );
+  const bookOptionsRef = useRef<PomodoroBookOption[]>(bookOptionsQuery.data ?? EMPTY_BOOK_OPTIONS);
   const updateMutateAsyncRef = useRef(updateNoteMutation.mutateAsync);
   const createMutateAsyncRef = useRef(createNoteMutation.mutateAsync);
   const lastConsumedQuoteIdRef = useRef<number | null>(null);
@@ -219,20 +188,15 @@ export function ReaderSplitNotePane({
     (targetId: string, patch: UpdateNoteInput) => {
       const updatedAt = new Date().toISOString();
       const applyPatchToMeta = (meta: NoteMetaWithItem): NoteMetaWithItem => {
-        const nextItemId =
-          patch.item_id !== undefined ? patch.item_id : meta.item_id;
+        const nextItemId = patch.item_id !== undefined ? patch.item_id : meta.item_id;
         const matchedBook =
           patch.item_id !== undefined && nextItemId
             ? bookOptionsRef.current.find((b) => b.id === nextItemId)
             : null;
         return {
           ...meta,
-          ...(patch.title !== undefined
-            ? { title: patch.title.trim() || 'Nota sin título' }
-            : {}),
-          ...(patch.content !== undefined
-            ? { snippet: patch.content.slice(0, 180) }
-            : {}),
+          ...(patch.title !== undefined ? { title: patch.title.trim() || 'Nota sin título' } : {}),
+          ...(patch.content !== undefined ? { snippet: patch.content.slice(0, 180) } : {}),
           ...(patch.folder !== undefined ? { folder: patch.folder.trim() } : {}),
           ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
           item_id: nextItemId,
@@ -253,22 +217,17 @@ export function ReaderSplitNotePane({
       };
 
       queryClient.setQueryData<NoteMetaWithItem[]>(queryKeys.notesMeta, (prev) =>
-        prev?.map((entry) =>
-          entry.id === targetId ? applyPatchToMeta(entry) : entry,
-        ),
+        prev?.map((entry) => (entry.id === targetId ? applyPatchToMeta(entry) : entry)),
       );
-      queryClient.setQueryData<NoteWithItem | null>(
-        queryKeys.noteDetail(targetId),
-        (prev) => {
-          if (!prev) return prev;
-          const nextMeta = applyPatchToMeta(toNoteMeta(prev));
-          return {
-            ...prev,
-            ...nextMeta,
-            ...(patch.content !== undefined ? { content: patch.content } : {}),
-          };
-        },
-      );
+      queryClient.setQueryData<NoteWithItem | null>(queryKeys.noteDetail(targetId), (prev) => {
+        if (!prev) return prev;
+        const nextMeta = applyPatchToMeta(toNoteMeta(prev));
+        return {
+          ...prev,
+          ...nextMeta,
+          ...(patch.content !== undefined ? { content: patch.content } : {}),
+        };
+      });
     },
     [queryClient],
   );
@@ -282,8 +241,7 @@ export function ReaderSplitNotePane({
     getPendingPatch,
     getNoteStatus,
   } = useNoteAutosave({
-    persist: (targetId, patch) =>
-      updateMutateAsyncRef.current({ id: targetId, patch }),
+    persist: (targetId, patch) => updateMutateAsyncRef.current({ id: targetId, patch }),
     onOptimisticPatch: applyOptimisticCachePatch,
     onError: (_targetId, error) => {
       console.error('Error guardando nota en vista dividida:', error);
@@ -305,10 +263,7 @@ export function ReaderSplitNotePane({
   // Clear selection if a previously selected note no longer exists after reload.
   useEffect(() => {
     if (noteDetailQuery.isLoading || notesMetaQuery.isLoading || !noteId) return;
-    if (
-      noteDetailQuery.data === null &&
-      !allNotes.some((n) => n.id === noteId)
-    ) {
+    if (noteDetailQuery.data === null && !allNotes.some((n) => n.id === noteId)) {
       onSelectNoteId(null);
     }
   }, [
@@ -339,10 +294,7 @@ export function ReaderSplitNotePane({
       content: pendingPatch?.content ?? selectedNote.content,
       folder: pendingPatch?.folder ?? selectedNote.folder,
       tags: pendingPatch?.tags ?? selectedNote.tags,
-      itemId:
-        pendingPatch?.item_id !== undefined
-          ? pendingPatch.item_id
-          : selectedNote.item_id,
+      itemId: pendingPatch?.item_id !== undefined ? pendingPatch.item_id : selectedNote.item_id,
     };
     draftRef.current = nextDraft;
     setDraft(nextDraft);
@@ -440,13 +392,10 @@ export function ReaderSplitNotePane({
       await flushPendingSave();
       const linkedTitle = primaryItemTitle?.trim();
       const defaultTitle =
-        prefillTitle?.trim() ||
-        (linkedTitle ? `Notas — ${linkedTitle}` : 'Nueva nota');
+        prefillTitle?.trim() || (linkedTitle ? `Notas — ${linkedTitle}` : 'Nueva nota');
       const created = await createMutateAsyncRef.current({
         title: defaultTitle,
-        content:
-          initialContent ||
-          (prefillTitle?.trim() ? `# ${prefillTitle.trim()}\n\n` : ''),
+        content: initialContent || (prefillTitle?.trim() ? `# ${prefillTitle.trim()}\n\n` : ''),
         item_id: primaryItemId,
       });
       draftRef.current = null;
@@ -494,8 +443,7 @@ export function ReaderSplitNotePane({
       .split(/\r?\n/)
       .map((line) => `> ${line}`);
     const originSuffix =
-      pendingSplitNoteQuote.itemTitle &&
-      draftRef.current?.itemId !== primaryItemId
+      pendingSplitNoteQuote.itemTitle && draftRef.current?.itemId !== primaryItemId
         ? ` (${pendingSplitNoteQuote.itemTitle})`
         : '';
     lines.push(
@@ -556,10 +504,7 @@ export function ReaderSplitNotePane({
       const lines = current.content.split(/\r?\n/);
       const targetLine = lines[lineIndex];
       if (targetLine === undefined) return;
-      const updatedLine = targetLine.replace(
-        CHECKLIST_LINE_RE,
-        `$1${checked ? 'x' : ' '}$2`,
-      );
+      const updatedLine = targetLine.replace(CHECKLIST_LINE_RE, `$1${checked ? 'x' : ' '}$2`);
       if (updatedLine === targetLine) return;
       lines[lineIndex] = updatedLine;
       scheduleDraftPatch({ content: lines.join('\n') });
@@ -573,8 +518,7 @@ export function ReaderSplitNotePane({
       if (!current) return;
       const textarea = textareaRef.current;
       if (!textarea) {
-        const prefix =
-          current.content && !current.content.endsWith('\n') ? '\n\n' : '';
+        const prefix = current.content && !current.content.endsWith('\n') ? '\n\n' : '';
         scheduleDraftPatch({ content: `${current.content}${prefix}${snippet}` });
         return;
       }
@@ -595,8 +539,7 @@ export function ReaderSplitNotePane({
         nextStart = start + wrapSelection.before.length;
         nextEnd = nextStart + inner.length;
       } else {
-        nextContent =
-          current.content.slice(0, start) + snippet + current.content.slice(end);
+        nextContent = current.content.slice(0, start) + snippet + current.content.slice(end);
         nextStart = start + snippet.length;
         nextEnd = nextStart;
       }
@@ -611,32 +554,25 @@ export function ReaderSplitNotePane({
     [scheduleDraftPatch],
   );
 
-  const resolveNoteSnapshot = useCallback(
-    (note: NoteWithItem): NoteWithItem => {
-      const currentDraft = draftRef.current;
-      if (!currentDraft || currentDraft.id !== note.id) return note;
-      const matchedBook = currentDraft.itemId
-        ? bookOptionsRef.current.find((b) => b.id === currentDraft.itemId)
-        : null;
-      return {
-        ...note,
-        title: currentDraft.title.trim() || 'Nota sin título',
-        content: currentDraft.content,
-        folder: currentDraft.folder.trim(),
-        tags: currentDraft.tags,
-        item_id: currentDraft.itemId,
-        item_title:
-          currentDraft.itemId === note.item_id
-            ? note.item_title
-            : (matchedBook?.title ?? null),
-        item_author:
-          currentDraft.itemId === note.item_id
-            ? note.item_author
-            : (matchedBook?.author ?? null),
-      };
-    },
-    [],
-  );
+  const resolveNoteSnapshot = useCallback((note: NoteWithItem): NoteWithItem => {
+    const currentDraft = draftRef.current;
+    if (!currentDraft || currentDraft.id !== note.id) return note;
+    const matchedBook = currentDraft.itemId
+      ? bookOptionsRef.current.find((b) => b.id === currentDraft.itemId)
+      : null;
+    return {
+      ...note,
+      title: currentDraft.title.trim() || 'Nota sin título',
+      content: currentDraft.content,
+      folder: currentDraft.folder.trim(),
+      tags: currentDraft.tags,
+      item_id: currentDraft.itemId,
+      item_title:
+        currentDraft.itemId === note.item_id ? note.item_title : (matchedBook?.title ?? null),
+      item_author:
+        currentDraft.itemId === note.item_id ? note.item_author : (matchedBook?.author ?? null),
+    };
+  }, []);
 
   const handleTogglePin = useCallback(async () => {
     const active = selectedNoteRef.current;
@@ -660,9 +596,7 @@ export function ReaderSplitNotePane({
     const active = selectedNoteRef.current;
     if (!active) return;
     try {
-      await navigator.clipboard.writeText(
-        buildObsidianMarkdown(resolveNoteSnapshot(active)),
-      );
+      await navigator.clipboard.writeText(buildObsidianMarkdown(resolveNoteSnapshot(active)));
       showFeedback('Markdown copiado al portapapeles.');
     } catch {
       showFeedback('No se pudo copiar al portapapeles.');
@@ -760,9 +694,7 @@ export function ReaderSplitNotePane({
                         className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
                       >
                         <div className="min-w-0">
-                          <p className="truncate font-medium text-foreground">
-                            {entry.title}
-                          </p>
+                          <p className="truncate font-medium text-foreground">{entry.title}</p>
                           {entry.folder ? (
                             <p className="truncate text-[10px] text-muted-foreground">
                               {entry.folder}
@@ -770,10 +702,7 @@ export function ReaderSplitNotePane({
                           ) : null}
                         </div>
                         {entry.id === noteId ? (
-                          <Badge
-                            variant="secondary"
-                            className="h-4 shrink-0 px-1 text-[9.5px]"
-                          >
+                          <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9.5px]">
                             Activa
                           </Badge>
                         ) : null}
@@ -795,18 +724,13 @@ export function ReaderSplitNotePane({
                         className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
                       >
                         <div className="min-w-0">
-                          <p className="truncate font-medium text-foreground">
-                            {entry.title}
-                          </p>
+                          <p className="truncate font-medium text-foreground">{entry.title}</p>
                           <p className="truncate text-[10px] text-muted-foreground">
                             {entry.item_title ?? entry.folder ?? 'Nota suelta'}
                           </p>
                         </div>
                         {entry.id === noteId ? (
-                          <Badge
-                            variant="secondary"
-                            className="h-4 shrink-0 px-1 text-[9.5px]"
-                          >
+                          <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9.5px]">
                             Activa
                           </Badge>
                         ) : null}
@@ -815,8 +739,7 @@ export function ReaderSplitNotePane({
                   </div>
                 ) : null}
 
-                {bookLinkedNotes.length === 0 &&
-                otherVaultNotes.length === 0 ? (
+                {bookLinkedNotes.length === 0 && otherVaultNotes.length === 0 ? (
                   <p className="px-3 py-6 text-center text-xs text-muted-foreground">
                     Sin notas coincidentes.
                   </p>
@@ -853,12 +776,8 @@ export function ReaderSplitNotePane({
                 >
                   <FileText className="mt-0.5 size-3.5 shrink-0 text-accent-brand" />
                   <div className="min-w-0">
-                    <p className="font-medium text-foreground">
-                      {template.name}
-                    </p>
-                    <p className="text-[10.5px] text-muted-foreground">
-                      {template.description}
-                    </p>
+                    <p className="font-medium text-foreground">{template.name}</p>
+                    <p className="text-[10.5px] text-muted-foreground">{template.description}</p>
                   </div>
                 </DropdownMenuItem>
               ))}
@@ -878,8 +797,7 @@ export function ReaderSplitNotePane({
         </div>
       </div>
 
-      {notesMetaQuery.isLoading ||
-      (noteId && (!selectedNote || !draft || draft.id !== noteId)) ? (
+      {notesMetaQuery.isLoading || (noteId && (!selectedNote || !draft || draft.id !== noteId)) ? (
         <div className="flex-1 space-y-3 p-5">
           <Skeleton className="h-8 w-52" />
           <Skeleton className="h-9 w-full rounded-md" />
@@ -893,9 +811,8 @@ export function ReaderSplitNotePane({
               Trabaja con una nota larga junto al documento
             </p>
             <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              Crea una nota vinculada a este libro o elige cualquier nota de tu
-              vault. Las citas que envíes desde el lector aparecerán aquí al
-              instante.
+              Crea una nota vinculada a este libro o elige cualquier nota de tu vault. Las citas que
+              envíes desde el lector aparecerán aquí al instante.
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               <Button

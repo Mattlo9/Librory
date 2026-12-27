@@ -74,28 +74,22 @@ export const COVER_PRESET_PATTERNS: ReadonlyArray<{
   { id: 'diagonal', label: 'Diagonal' },
 ] as const;
 
-const STYLE_LABELS: Record<
-  CoverPresetStyle,
-  { label: string; description: string }
-> = {
+const STYLE_LABELS: Record<CoverPresetStyle, { label: string; description: string }> = {
   orbit: {
     label: 'Órbita',
     description: 'Anillos geométricos entrelazados en dos tonos con titular audaz.',
   },
   manifesto: {
     label: 'Manifiesto',
-    description:
-      'Póster tipográfico de alto impacto con líneas diagonales y barra de acento.',
+    description: 'Póster tipográfico de alto impacto con líneas diagonales y barra de acento.',
   },
   collage: {
     label: 'Galería',
-    description:
-      'Lámina artística geométrica mid-century enmarcada con acento editorial.',
+    description: 'Lámina artística geométrica mid-century enmarcada con acento editorial.',
   },
   compass: {
     label: 'Brújula',
-    description:
-      'Astrolabio dorado centrado sobre constelación geométrica punteada.',
+    description: 'Astrolabio dorado centrado sobre constelación geométrica punteada.',
   },
   horizon: {
     label: 'Horizonte',
@@ -103,18 +97,15 @@ const STYLE_LABELS: Record<
   },
   arc: {
     label: 'Escena',
-    description:
-      'Haces luminosos con curva narrativa y tarjeta inferior de título.',
+    description: 'Haces luminosos con curva narrativa y tarjeta inferior de título.',
   },
   bauhaus: {
     label: 'Bauhaus',
-    description:
-      'Mosaico geométrico modernista de formas primarias y pastilla superior.',
+    description: 'Mosaico geométrico modernista de formas primarias y pastilla superior.',
   },
   network: {
     label: 'Grafo',
-    description:
-      'Diagrama limpio de red distribuida y nodos conectados para papers y guías.',
+    description: 'Diagrama limpio de red distribuida y nodos conectados para papers y guías.',
   },
   editorial: {
     label: 'Editorial',
@@ -126,8 +117,7 @@ const STYLE_LABELS: Record<
   },
   framed: {
     label: 'Enmarcado',
-    description:
-      'Doble marco interior de colección clásica con blasón tipográfico.',
+    description: 'Doble marco interior de colección clásica con blasón tipográfico.',
   },
   grid: {
     label: 'Cuadrícula',
@@ -135,18 +125,15 @@ const STYLE_LABELS: Record<
   },
   paper: {
     label: 'Académica',
-    description:
-      'Esquina doblada y líneas simuladas de artículo o monografía.',
+    description: 'Esquina doblada y líneas simuladas de artículo o monografía.',
   },
   gradient: {
     label: 'Gradiente',
-    description:
-      'Degradado atmosférico con halo de acento y gran protagonismo tipográfico.',
+    description: 'Degradado atmosférico con halo de acento y gran protagonismo tipográfico.',
   },
   swiss: {
     label: 'Suizo',
-    description:
-      'Diseño tipográfico suizo asimétrico con cabecera de color bold.',
+    description: 'Diseño tipográfico suizo asimétrico con cabecera de color bold.',
   },
 };
 
@@ -168,11 +155,12 @@ const PALETTE_LABELS: Record<CoverPresetPalette, string> = {
   blush: 'Rosa',
 };
 
-export const COVER_PRESET_STYLES: readonly CoverPresetStyleSpec[] =
-  COVER_PRESET_STYLE_SPECS.map((spec) => ({
+export const COVER_PRESET_STYLES: readonly CoverPresetStyleSpec[] = COVER_PRESET_STYLE_SPECS.map(
+  (spec) => ({
     ...spec,
     ...STYLE_LABELS[spec.id],
-  }));
+  }),
+);
 
 export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteCatalogSpec[] =
   COVER_PRESET_PALETTE_SPECS.map((spec) => ({
@@ -180,9 +168,7 @@ export const COVER_PRESET_PALETTES: readonly CoverPresetPaletteCatalogSpec[] =
     label: PALETTE_LABELS[spec.id],
   }));
 
-function defineFeatured(
-  entry: Omit<FeaturedCoverPreset, 'presetKey'>,
-): FeaturedCoverPreset {
+function defineFeatured(entry: Omit<FeaturedCoverPreset, 'presetKey'>): FeaturedCoverPreset {
   return {
     ...entry,
     presetKey: formatCoverPreset(entry.style, entry.palette, entry.options),

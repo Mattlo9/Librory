@@ -1,11 +1,6 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { appDataDir, sep } from '@tauri-apps/api/path';
-import {
-  invokeBinaryRead,
-  invokeBinaryWrite,
-  invokeCommand,
-  isTauriRuntime,
-} from '@/ipc/client';
+import { invokeBinaryRead, invokeBinaryWrite, invokeCommand, isTauriRuntime } from '@/ipc/client';
 import {
   isSafeAssetUrl,
   isSafeBookProtocolUrl,
@@ -70,8 +65,7 @@ function joinValidatedStoragePathSync(root: string, relativePath: string): strin
     throw new Error('Ruta de almacenamiento local malformada.');
   }
   const separator = getPlatformSeparator(root);
-  const trimmedRoot =
-    root.endsWith('/') || root.endsWith('\\') ? root.slice(0, -1) : root;
+  const trimmedRoot = root.endsWith('/') || root.endsWith('\\') ? root.slice(0, -1) : root;
   return `${trimmedRoot}${separator}${dir}${separator}${filename}`;
 }
 
@@ -191,9 +185,7 @@ export async function readStoredFileBytes(relativePath: string): Promise<Uint8Ar
   return new Uint8Array(buffer);
 }
 
-export async function readStoredCoverBytes(
-  relativePath: string,
-): Promise<Uint8Array | null> {
+export async function readStoredCoverBytes(relativePath: string): Promise<Uint8Array | null> {
   if (!isSafeStoredCoverPath(relativePath)) {
     throw new Error('Ruta de portada local inválida.');
   }
@@ -209,9 +201,7 @@ export async function pickCoverImageBytes(): Promise<Uint8Array | null> {
   return buffer.byteLength > 0 ? new Uint8Array(buffer) : null;
 }
 
-export async function readDroppedCoverImageBytes(
-  sourcePath: string,
-): Promise<Uint8Array | null> {
+export async function readDroppedCoverImageBytes(sourcePath: string): Promise<Uint8Array | null> {
   if (!isTauriRuntime() || !sourcePath.trim()) {
     return null;
   }
@@ -221,10 +211,7 @@ export async function readDroppedCoverImageBytes(
   return buffer.byteLength > 0 ? new Uint8Array(buffer) : null;
 }
 
-export async function writeCoverWebp(
-  itemId: string,
-  bytes: Uint8Array,
-): Promise<string> {
+export async function writeCoverWebp(itemId: string, bytes: Uint8Array): Promise<string> {
   if (!isSafeItemId(itemId)) {
     throw new Error('Identificador de portada inválido.');
   }
@@ -328,9 +315,7 @@ function sanitizeProtocolZipPath(rawZipPath: string): string | null {
 /**
  * Builds a `librory-book://` streaming URL for a validated stored PDF/EPUB (`books/<id>.(pdf|epub)`).
  */
-export function buildBookProtocolUrl(
-  relativePath: string | null | undefined,
-): string | null {
+export function buildBookProtocolUrl(relativePath: string | null | undefined): string | null {
   if (!isSafeStoredBookPath(relativePath)) {
     return null;
   }
@@ -395,18 +380,14 @@ export async function exportAnkiTsvFromDb(options?: {
   });
 }
 
-export async function epubExtractMetadata(
-  relativePath: string,
-): Promise<EpubMetadataReport> {
+export async function epubExtractMetadata(relativePath: string): Promise<EpubMetadataReport> {
   if (!isSafeStoredBookPath(relativePath) || !relativePath.endsWith('.epub')) {
     throw new Error('Ruta de archivo EPUB inválida.');
   }
   return invokeCommand('epub_extract_metadata', { relativePath });
 }
 
-export async function epubReadCoverImage(
-  relativePath: string,
-): Promise<Uint8Array | null> {
+export async function epubReadCoverImage(relativePath: string): Promise<Uint8Array | null> {
   if (!isSafeStoredBookPath(relativePath) || !relativePath.endsWith('.epub')) {
     throw new Error('Ruta de archivo EPUB inválida.');
   }
@@ -416,9 +397,7 @@ export async function epubReadCoverImage(
   return buffer.byteLength > 0 ? new Uint8Array(buffer) : null;
 }
 
-export async function epubOpenBook(
-  relativePath: string,
-): Promise<EpubBookManifest> {
+export async function epubOpenBook(relativePath: string): Promise<EpubBookManifest> {
   if (!isSafeStoredBookPath(relativePath) || !relativePath.endsWith('.epub')) {
     throw new Error('Ruta de archivo EPUB inválida.');
   }
@@ -442,9 +421,7 @@ export async function fetchWebArticleHtml(url: string): Promise<FetchedWebPage> 
   return invokeCommand('web_fetch_article_html', { url: url.trim() });
 }
 
-export async function fetchWebImagePreview(
-  url: string,
-): Promise<Uint8Array | null> {
+export async function fetchWebImagePreview(url: string): Promise<Uint8Array | null> {
   if (!isSafeHttpUrl(url)) {
     return null;
   }

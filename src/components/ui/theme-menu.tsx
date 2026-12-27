@@ -47,13 +47,10 @@ export const ThemeMenu = memo(function ThemeMenu({
 }: ThemeMenuProps) {
   const rawTheme = usePreferencesStore((s) => s.theme);
   const theme: ThemePreference =
-    rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'system'
-      ? rawTheme
-      : 'dark';
+    rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'system' ? rawTheme : 'dark';
   const setTheme = usePreferencesStore((s) => s.setTheme);
 
-  const ActiveIcon =
-    theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;
+  const ActiveIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;
 
   return (
     <DropdownMenu>

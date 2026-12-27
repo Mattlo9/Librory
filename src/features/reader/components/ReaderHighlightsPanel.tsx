@@ -10,16 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {
-  lazy,
-  memo,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -30,11 +21,9 @@ import type { FlashcardHighlightSource } from '@/features/flashcards/components/
 import { useFlashcardHighlightIds } from '@/features/flashcards/hooks/useFlashcards';
 
 const LazyFlashcardEditorDialog = lazy(() =>
-  import('@/features/flashcards/components/FlashcardEditorDialog').then(
-    (m) => ({
-      default: m.FlashcardEditorDialog,
-    }),
-  ),
+  import('@/features/flashcards/components/FlashcardEditorDialog').then((m) => ({
+    default: m.FlashcardEditorDialog,
+  })),
 );
 import {
   useCreateHighlight,
@@ -42,10 +31,7 @@ import {
   useUpdateHighlight,
 } from '@/features/highlights/hooks/useHighlights';
 import { useCompileHighlightsToNote } from '@/features/notes/hooks/useCompileHighlightsToNote';
-import {
-  formatHighlightAsMarkdown,
-  HIGHLIGHT_BORDER_CLASS,
-} from '@/lib/highlights';
+import { formatHighlightAsMarkdown, HIGHLIGHT_BORDER_CLASS } from '@/lib/highlights';
 import { cn } from '@/lib/utils';
 import type { Highlight, HighlightColor } from '@/types/domain';
 
@@ -74,10 +60,7 @@ interface ReaderHighlightsPanelProps {
   highlights: Highlight[];
   draft: ReaderHighlightDraft | null;
   onDraftChange: (draft: ReaderHighlightDraft | null) => void;
-  onHighlightCreated?: (
-    color: HighlightColor,
-    fromSelection: boolean,
-  ) => void | Promise<void>;
+  onHighlightCreated?: (color: HighlightColor, fromSelection: boolean) => void | Promise<void>;
   onJumpToPage: (page: number) => void;
   onJumpToHighlight?: (entry: Highlight) => void;
   onClose: () => void;
@@ -134,9 +117,7 @@ const ReaderHighlightCard = memo(function ReaderHighlightCard({
           <button
             type="button"
             onClick={() =>
-              onJumpToHighlight
-                ? onJumpToHighlight(entry)
-                : onJumpToPage(entry.page_number!)
+              onJumpToHighlight ? onJumpToHighlight(entry) : onJumpToPage(entry.page_number!)
             }
             className={cn(
               'rounded-md border px-2 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors',
@@ -148,9 +129,7 @@ const ReaderHighlightCard = memo(function ReaderHighlightCard({
             {unitLabel} {entry.page_number}
           </button>
         ) : (
-          <span className="font-mono text-[10.5px] text-muted-foreground/70">
-            Nota general
-          </span>
+          <span className="font-mono text-[10.5px] text-muted-foreground/70">Nota general</span>
         )}
 
         <div className="flex items-center gap-0.5">
@@ -163,11 +142,7 @@ const ReaderHighlightCard = memo(function ReaderHighlightCard({
                 ? 'Crear otra flashcard desde este subrayado'
                 : 'Convertir subrayado en flashcard'
             }
-            title={
-              hasFlashcard
-                ? 'En repaso SRS (crear otra tarjeta)'
-                : 'Crear flashcard SRS'
-            }
+            title={hasFlashcard ? 'En repaso SRS (crear otra tarjeta)' : 'Crear flashcard SRS'}
             onClick={() => onCreateFlashcard(entry)}
             className={cn(
               hasFlashcard
@@ -250,11 +225,8 @@ export function ReaderHighlightsPanel({
   const [scope, setScope] = useState<'all' | 'page'>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [highlightToDelete, setHighlightToDelete] = useState<Highlight | null>(
-    null,
-  );
-  const [flashcardSource, setFlashcardSource] =
-    useState<FlashcardHighlightSource | null>(null);
+  const [highlightToDelete, setHighlightToDelete] = useState<Highlight | null>(null);
+  const [flashcardSource, setFlashcardSource] = useState<FlashcardHighlightSource | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const metaRef = useRef({ itemTitle, itemAuthor });
 
@@ -387,10 +359,8 @@ export function ReaderHighlightsPanel({
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              {unitLabel === 'cap.'
-                ? `Cap. ${currentPage}`
-                : `Pág. ${currentPage}`}{' '}
-              ({currentPageCount})
+              {unitLabel === 'cap.' ? `Cap. ${currentPage}` : `Pág. ${currentPage}`} (
+              {currentPageCount})
             </button>
           </div>
 
@@ -410,9 +380,7 @@ export function ReaderHighlightsPanel({
           <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
             <div className="flex items-center gap-2">
               <Highlighter className="size-4 text-accent-brand" />
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                Subrayados
-              </h2>
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">Subrayados</h2>
               <Badge
                 variant="secondary"
                 className="h-5 rounded-md px-1.5 font-mono text-[10.5px] font-normal tabular-nums"
@@ -422,12 +390,7 @@ export function ReaderHighlightsPanel({
             </div>
 
             <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={openNewDraft}
-              >
+              <Button type="button" variant="outline" size="xs" onClick={openNewDraft}>
                 <Plus className="size-3" />
                 Nuevo
               </Button>
@@ -475,10 +438,8 @@ export function ReaderHighlightsPanel({
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {unitLabel === 'cap.'
-                  ? `Cap. ${currentPage}`
-                  : `Pág. ${currentPage}`}{' '}
-                ({currentPageCount})
+                {unitLabel === 'cap.' ? `Cap. ${currentPage}` : `Pág. ${currentPage}`} (
+                {currentPageCount})
               </button>
             </div>
           </div>
@@ -538,10 +499,7 @@ export function ReaderHighlightsPanel({
                   location_cfi: draft.location_cfi ?? null,
                 });
                 if (onHighlightCreated) {
-                  await onHighlightCreated(
-                    values.color,
-                    Boolean(draft.fromSelection),
-                  );
+                  await onHighlightCreated(values.color, Boolean(draft.fromSelection));
                 }
                 onDraftChange(null);
               }}
@@ -559,8 +517,8 @@ export function ReaderHighlightsPanel({
                   : 'Sin subrayados en este documento'}
               </p>
               <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                Selecciona cualquier fragmento del texto para subrayarlo o pulsa
-                &ldquo;Nuevo&rdquo; para anotar manualmente.
+                Selecciona cualquier fragmento del texto para subrayarlo o pulsa &ldquo;Nuevo&rdquo;
+                para anotar manualmente.
               </p>
             </div>
           ) : null}

@@ -63,10 +63,7 @@ export const StarRatingInput = memo(function StarRatingInput({
               )}
             >
               <Star
-                className={cn(
-                  size === 'sm' ? 'size-3.5' : 'size-4',
-                  isFilled && 'fill-current',
-                )}
+                className={cn(size === 'sm' ? 'size-3.5' : 'size-4', isFilled && 'fill-current')}
               />
             </button>
           );

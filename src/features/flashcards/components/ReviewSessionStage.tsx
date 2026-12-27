@@ -1,11 +1,4 @@
-import {
-  CheckCircle2,
-  Flame,
-  Layers,
-  Plus,
-  RotateCcw,
-  Sparkles,
-} from 'lucide-react';
+import { CheckCircle2, Flame, Layers, Plus, RotateCcw, Sparkles } from 'lucide-react';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,19 +6,12 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ReviewCardFace } from '@/features/flashcards/components/ReviewCardFace';
 import { ReviewRatingBar } from '@/features/flashcards/components/ReviewRatingBar';
-import {
-  useReviewFlashcard,
-  useUpdateFlashcard,
-} from '@/features/flashcards/hooks/useFlashcards';
+import { useReviewFlashcard, useUpdateFlashcard } from '@/features/flashcards/hooks/useFlashcards';
 import { useReviewSession } from '@/features/flashcards/hooks/useReviewSession';
 import { hasOpenModalDialog, isEditableTarget } from '@/lib/dom';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { useNavigationStore } from '@/store/navigationStore';
-import type {
-  FlashcardStatsSummary,
-  FlashcardWithItem,
-  ReviewRating,
-} from '@/types/domain';
+import type { FlashcardStatsSummary, FlashcardWithItem, ReviewRating } from '@/types/domain';
 
 interface ReviewSessionStageProps {
   localDate: string;
@@ -72,9 +58,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
 
   const [revealed, setRevealed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [inFlightIds, setInFlightIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [inFlightIds, setInFlightIds] = useState<ReadonlySet<string>>(() => new Set());
   const inFlightCardIdsRef = useRef<Set<string>>(new Set());
   const suspendInFlightRef = useRef(false);
 
@@ -102,10 +86,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
       }
 
       const cardId = currentCard.id;
-      const elapsedMs = Math.max(
-        0,
-        Math.min(3_600_000, Date.now() - cardShownAtRef.current),
-      );
+      const elapsedMs = Math.max(0, Math.min(3_600_000, Date.now() - cardShownAtRef.current));
       const rollbackSnapshot = {
         card: currentCard,
         rating,
@@ -209,8 +190,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
     [onOpenInReader, onOpenItem],
   );
 
-  const isCurrentCardInFlight =
-    currentCard !== null && inFlightIds.has(currentCard.id);
+  const isCurrentCardInFlight = currentCard !== null && inFlightIds.has(currentCard.id);
 
   const latestRef = useRef({
     currentCard,
@@ -277,10 +257,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
 
       if (
         ctx.revealed &&
-        (event.key === '1' ||
-          event.key === '2' ||
-          event.key === '3' ||
-          event.key === '4')
+        (event.key === '1' || event.key === '2' || event.key === '3' || event.key === '4')
       ) {
         event.preventDefault();
         void ctx.handleRate(Number(event.key) as ReviewRating);
@@ -316,9 +293,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
 
   if (!currentCard) {
     if (session.totalRated > 0) {
-      const accuracyPct = Math.round(
-        (session.passedCount / session.totalRated) * 100,
-      );
+      const accuracyPct = Math.round((session.passedCount / session.totalRated) * 100);
       return (
         <div className="mx-auto max-w-xl py-8">
           <div className="rounded-2xl border border-border bg-card p-8 text-center">
@@ -337,26 +312,20 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
                 <p className="font-mono text-lg font-semibold tabular-nums text-foreground">
                   {session.passedCount}
                 </p>
-                <p className="text-[11px] text-muted-foreground">
-                  Tarjetas superadas
-                </p>
+                <p className="text-[11px] text-muted-foreground">Tarjetas superadas</p>
               </div>
               <div>
                 <p className="font-mono text-lg font-semibold tabular-nums text-foreground">
                   {accuracyPct}%
                 </p>
-                <p className="text-[11px] text-muted-foreground">
-                  Aciertos sesión
-                </p>
+                <p className="text-[11px] text-muted-foreground">Aciertos sesión</p>
               </div>
               <div>
                 <p className="inline-flex items-center justify-center gap-1 font-mono text-lg font-semibold tabular-nums text-foreground">
                   <Flame className="size-4 text-amber-500" />
                   {stats?.reviewStreakDays ?? 1}
                 </p>
-                <p className="text-[11px] text-muted-foreground">
-                  Racha de días
-                </p>
+                <p className="text-[11px] text-muted-foreground">Racha de días</p>
               </div>
             </div>
 
@@ -372,22 +341,12 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
                 <Sparkles className="size-3.5" />
                 Subrayados del día
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onOpenBulkImport}
-              >
+              <Button type="button" variant="outline" size="sm" onClick={onOpenBulkImport}>
                 <Layers className="size-3.5" />
                 Añadir desde subrayados
               </Button>
               {dueCards.length > 0 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleRestartQueue}
-                >
+                <Button type="button" variant="ghost" size="sm" onClick={handleRestartQueue}>
                   <RotateCcw className="size-3.5" />
                   Revisar pendientes ({dueCards.length})
                 </Button>
@@ -427,21 +386,11 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
                 <Layers className="size-3.5" />
                 Importar subrayados
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onSwitchToDigest}
-              >
+              <Button type="button" variant="outline" size="sm" onClick={onSwitchToDigest}>
                 <Sparkles className="size-3.5" />
                 Subrayados del día
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={onCreateNew}
-              >
+              <Button type="button" variant="ghost" size="sm" onClick={onCreateNew}>
                 <Plus className="size-3.5" />
                 Nueva flashcard
               </Button>
@@ -454,8 +403,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
 
   const totalUnits = session.passedCount + session.queue.length;
   const currentStep = Math.min(totalUnits, session.passedCount + 1);
-  const progressPct =
-    totalUnits > 0 ? Math.round((session.passedCount / totalUnits) * 100) : 0;
+  const progressPct = totalUnits > 0 ? Math.round((session.passedCount / totalUnits) * 100) : 0;
   const isRequeued = requeuedSet.has(currentCard.id);
 
   return (
@@ -477,8 +425,7 @@ export const ReviewSessionStage = memo(function ReviewSessionStage({
           </div>
 
           <span className="font-mono text-[11px] tabular-nums">
-            {session.queue.length}{' '}
-            {session.queue.length === 1 ? 'restante' : 'restantes'}
+            {session.queue.length} {session.queue.length === 1 ? 'restante' : 'restantes'}
           </span>
         </div>
 

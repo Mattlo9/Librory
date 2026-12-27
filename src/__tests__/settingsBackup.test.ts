@@ -82,9 +82,8 @@ describe('RestoreBackupDialog', () => {
   test(
     'renders full inspection details, warnings, error message, and triggers callbacks',
     withHappyDom(async (win) => {
-      const { RestoreBackupDialog } = await import(
-        '@/features/settings/components/RestoreBackupDialog'
-      );
+      const { RestoreBackupDialog } =
+        await import('@/features/settings/components/RestoreBackupDialog');
 
       const report: BackupInspectReport = {
         restoreToken: 'tok-123',
@@ -137,28 +136,18 @@ describe('RestoreBackupDialog', () => {
       expect(bodyText).toContain('esquema v10');
       expect(bodyText).toContain('42');
       expect(bodyText).toContain('180');
-      expect(bodyText).toContain(
-        'Este archivo solo contiene la base de datos SQLite.',
-      );
+      expect(bodyText).toContain('Este archivo solo contiene la base de datos SQLite.');
       expect(bodyText).toContain('Error simulado');
 
       const buttons = Array.from(win.document.body.querySelectorAll('button'));
-      const confirmBtn = buttons.find((b) =>
-        b.textContent?.includes('Restaurar biblioteca'),
-      );
-      const cancelBtn = buttons.find((b) =>
-        b.textContent?.includes('Cancelar'),
-      );
+      const confirmBtn = buttons.find((b) => b.textContent?.includes('Restaurar biblioteca'));
+      const cancelBtn = buttons.find((b) => b.textContent?.includes('Cancelar'));
       expect(confirmBtn).not.toBeUndefined();
       expect(cancelBtn).not.toBeUndefined();
 
       await act(async () => {
-        confirmBtn?.dispatchEvent(
-          new win.MouseEvent('click', { bubbles: true }),
-        );
-        cancelBtn?.dispatchEvent(
-          new win.MouseEvent('click', { bubbles: true }),
-        );
+        confirmBtn?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+        cancelBtn?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
       });
 
       expect(confirmed).toBe(1);
@@ -175,12 +164,10 @@ describe('Settings preference sections', () => {
   test(
     'AppearanceSettingsSection and PomodoroSettingsSection update preferences store',
     withHappyDom(async (win) => {
-      const { AppearanceSettingsSection } = await import(
-        '@/features/settings/components/AppearanceSettingsSection'
-      );
-      const { PomodoroSettingsSection } = await import(
-        '@/features/settings/components/PomodoroSettingsSection'
-      );
+      const { AppearanceSettingsSection } =
+        await import('@/features/settings/components/AppearanceSettingsSection');
+      const { PomodoroSettingsSection } =
+        await import('@/features/settings/components/PomodoroSettingsSection');
       const container = win.document.createElement('div');
       win.document.body.appendChild(container);
       const root = createRoot(container as unknown as Element);
@@ -234,9 +221,7 @@ describe('Settings preference sections', () => {
         expect(presetBtn).not.toBeUndefined();
 
         await act(async () => {
-          presetBtn?.dispatchEvent(
-            new win.MouseEvent('click', { bubbles: true }),
-          );
+          presetBtn?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
         });
         expect(usePreferencesStore.getState().focusMinutes).toBe(50);
         expect(usePreferencesStore.getState().shortBreakMinutes).toBe(10);

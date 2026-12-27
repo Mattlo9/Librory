@@ -12,12 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_LABELS } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import {
-  ITEM_STATUSES,
-  ITEM_TYPES,
-  type ItemStatus,
-  type ItemType,
-} from '@/types/domain';
+import { ITEM_STATUSES, ITEM_TYPES, type ItemStatus, type ItemType } from '@/types/domain';
 
 interface TypeFilterBarProps {
   activeType: ItemType | 'all';
@@ -116,9 +111,7 @@ export const TypeFilterBar = memo(function TypeFilterBar({
                 onClick={() => onSelectType(option.key)}
                 className={cn(
                   'group relative flex-none cursor-pointer px-1 py-2 text-xs font-medium outline-none transition-colors focus-visible:z-10',
-                  isActive
-                    ? 'text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
+                  isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 <span className="flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors duration-150 group-hover:bg-secondary/80 group-focus-visible:ring-2 group-focus-visible:ring-ring">
@@ -171,17 +164,10 @@ export const TypeFilterBar = memo(function TypeFilterBar({
                 ) : (
                   <span
                     aria-hidden="true"
-                    className={cn(
-                      'size-2 rounded-full',
-                      STATUS_DOT_CLASS[activeStatus],
-                    )}
+                    className={cn('size-2 rounded-full', STATUS_DOT_CLASS[activeStatus])}
                   />
                 )}
-                <span>
-                  {activeStatus === 'all'
-                    ? 'Estado'
-                    : ITEM_STATUS_LABELS[activeStatus]}
-                </span>
+                <span>{activeStatus === 'all' ? 'Estado' : ITEM_STATUS_LABELS[activeStatus]}</span>
                 <span
                   className={cn(
                     'rounded-full px-1.5 font-mono text-[10px] tabular-nums',
@@ -202,14 +188,9 @@ export const TypeFilterBar = memo(function TypeFilterBar({
               <DropdownMenuSeparator />
               <DropdownMenuRadioGroup
                 value={activeStatus}
-                onValueChange={(value) =>
-                  onSelectStatus(value as ItemStatus | 'all')
-                }
+                onValueChange={(value) => onSelectStatus(value as ItemStatus | 'all')}
               >
-                <DropdownMenuRadioItem
-                  value="all"
-                  className="justify-between text-xs"
-                >
+                <DropdownMenuRadioItem value="all" className="justify-between text-xs">
                   <span>Todos los estados</span>
                   <span className="ml-auto pl-2 font-mono text-[10.5px] tabular-nums text-muted-foreground">
                     {statusCounts.all}
@@ -224,10 +205,7 @@ export const TypeFilterBar = memo(function TypeFilterBar({
                     <span className="flex items-center gap-2">
                       <span
                         aria-hidden="true"
-                        className={cn(
-                          'size-2 rounded-full',
-                          STATUS_DOT_CLASS[status],
-                        )}
+                        className={cn('size-2 rounded-full', STATUS_DOT_CLASS[status])}
                       />
                       <span>{ITEM_STATUS_LABELS[status]}</span>
                     </span>

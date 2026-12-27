@@ -1,8 +1,4 @@
-import {
-  keepPreviousData,
-  useInfiniteQuery,
-  useQuery,
-} from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { isTauriRuntime } from '@/ipc/client';
 import { sanitizeFtsQuery } from '@/lib/text';
 import { FTS_GC_TIME, queryKeys } from '@/query/keys';
@@ -14,10 +10,7 @@ import {
 import { listItems } from '@/services/bookRepository';
 import type { BookContentSearchFilter } from '@/types/domain';
 
-export function useBookContentSearch(
-  filter: BookContentSearchFilter,
-  enabled = true,
-) {
+export function useBookContentSearch(filter: BookContentSearchFilter, enabled = true) {
   const tauriActive = isTauriRuntime();
   const normalizedQuery = sanitizeFtsQuery(filter.query);
   const itemIdKey = filter.itemId ?? 'all';
@@ -86,8 +79,7 @@ export function useItemIndexStatus(itemId: string | null) {
   const tauriActive = isTauriRuntime();
   return useQuery({
     queryKey: queryKeys.itemIndexStatus(itemId ?? ''),
-    queryFn: () =>
-      itemId ? getItemIndexStatus(itemId) : Promise.resolve(null),
+    queryFn: () => (itemId ? getItemIndexStatus(itemId) : Promise.resolve(null)),
     enabled: Boolean(tauriActive && itemId),
   });
 }

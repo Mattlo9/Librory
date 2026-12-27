@@ -99,9 +99,7 @@ function getPatternStyle(
   palette: CoverPresetPaletteSpec,
 ): CSSProperties {
   if (pattern === 'none') return {};
-  const stroke = palette.isLight
-    ? 'rgba(20, 20, 24, 0.08)'
-    : 'rgba(255, 255, 255, 0.075)';
+  const stroke = palette.isLight ? 'rgba(20, 20, 24, 0.08)' : 'rgba(255, 255, 255, 0.075)';
   if (pattern === 'dots') {
     return {
       backgroundImage: `radial-gradient(${palette.dotGrid} 1.1px, transparent 1.1px)`,
@@ -190,15 +188,10 @@ const AUTO_DEFAULTS_BY_TYPE: Record<ItemType, readonly AutoDefaultEntry[]> = {
   ],
 };
 
-function resolveAutoDefaultPreset(
-  id: string,
-  title: string,
-  type: ItemType,
-): ResolvedCoverPreset {
+function resolveAutoDefaultPreset(id: string, title: string, type: ItemType): ResolvedCoverPreset {
   const pool = AUTO_DEFAULTS_BY_TYPE[type] ?? AUTO_DEFAULTS_BY_TYPE.book;
   const seed = hashSeed(`${id}:${title}`);
-  const picked =
-    pool[seed % pool.length] ??
+  const picked = pool[seed % pool.length] ??
     pool[0] ?? { style: 'editorial' as CoverPresetStyle, palette: 'indigo' as CoverPresetPalette };
   const styleSpec = getCoverPresetStyle(picked.style);
   return {
@@ -232,11 +225,7 @@ function renderResolvedCover({
   compact: boolean;
   className?: string;
 }) {
-  const palette = buildEffectiveCoverPalette(
-    config.palette,
-    config.bg,
-    config.accent,
-  );
+  const palette = buildEffectiveCoverPalette(config.palette, config.bg, config.accent);
   const ringClass = palette.isLight
     ? 'ring-1 ring-inset ring-black/10'
     : 'ring-1 ring-inset ring-white/10';
@@ -245,19 +234,11 @@ function renderResolvedCover({
   const alignClass = ALIGN_TEXT_CLASS[config.align];
   const ruleAlignClass = ALIGN_RULE_CLASS[config.align];
   const patternStyle = getPatternStyle(config.pattern, palette);
-  const titleFontSize = compact
-    ? COMPACT_TITLE_SIZE
-    : PRESET_TITLE_SIZES[config.size];
-  const illustratedTitleSize = compact
-    ? COMPACT_TITLE_SIZE
-    : ILLUSTRATED_TITLE_SIZES[config.size];
+  const titleFontSize = compact ? COMPACT_TITLE_SIZE : PRESET_TITLE_SIZES[config.size];
+  const illustratedTitleSize = compact ? COMPACT_TITLE_SIZE : ILLUSTRATED_TITLE_SIZES[config.size];
   const authorFontSize = PRESET_AUTHOR_SIZES[config.size];
   const lineClampClass =
-    config.size === 'xl'
-      ? 'line-clamp-3'
-      : config.size === 'sm'
-        ? 'line-clamp-5'
-        : 'line-clamp-4';
+    config.size === 'xl' ? 'line-clamp-3' : config.size === 'sm' ? 'line-clamp-5' : 'line-clamp-4';
 
   // 1. Orbit (Agile Strategy Guide)
   if (config.style === 'orbit') {
@@ -277,10 +258,7 @@ function renderResolvedCover({
       >
         <div className={cn('z-[1] space-y-0.5', alignClass)}>
           <p
-            className={cn(
-              'line-clamp-3 font-bold leading-[1.06] tracking-[-0.025em]',
-              fontClass,
-            )}
+            className={cn('line-clamp-3 font-bold leading-[1.06] tracking-[-0.025em]', fontClass)}
             style={{ fontSize: illustratedTitleSize }}
           >
             {title}
@@ -295,10 +273,7 @@ function renderResolvedCover({
 
         {!compact && config.showAuthor ? (
           <div className={cn('z-[1] space-y-1', alignClass)}>
-            <div
-              className="h-px w-full opacity-40"
-              style={{ backgroundColor: palette.border }}
-            />
+            <div className="h-px w-full opacity-40" style={{ backgroundColor: palette.border }} />
             <p
               className="truncate font-sans font-semibold tracking-tight"
               style={{ fontSize: authorFontSize, color: palette.muted }}
@@ -314,9 +289,7 @@ function renderResolvedCover({
   // 2. Manifesto (Anduril Comms Strategy)
   if (config.style === 'manifesto') {
     const manifestoPattern =
-      config.pattern === 'none'
-        ? getPatternStyle('diagonal', palette)
-        : patternStyle;
+      config.pattern === 'none' ? getPatternStyle('diagonal', palette) : patternStyle;
     return (
       <div
         className={cn(
@@ -412,10 +385,7 @@ function renderResolvedCover({
           ) : null}
 
           <p
-            className={cn(
-              'line-clamp-3 font-semibold leading-[1.08] tracking-tight',
-              fontClass,
-            )}
+            className={cn('line-clamp-3 font-semibold leading-[1.08] tracking-tight', fontClass)}
             style={{ fontSize: illustratedTitleSize }}
           >
             {tail ? (
@@ -477,10 +447,7 @@ function renderResolvedCover({
             </p>
           ) : null}
           <p
-            className={cn(
-              'line-clamp-3 font-medium leading-[1.08] tracking-tight',
-              fontClass,
-            )}
+            className={cn('line-clamp-3 font-medium leading-[1.08] tracking-tight', fontClass)}
             style={{ fontSize: illustratedTitleSize }}
           >
             {tail ? (
@@ -549,10 +516,7 @@ function renderResolvedCover({
             </p>
           ) : null}
           <p
-            className={cn(
-              'line-clamp-3 font-semibold leading-[1.08] tracking-tight',
-              fontClass,
-            )}
+            className={cn('line-clamp-3 font-semibold leading-[1.08] tracking-tight', fontClass)}
             style={{ fontSize: illustratedTitleSize }}
           >
             {tail ? (
@@ -634,10 +598,7 @@ function renderResolvedCover({
             style={{ backgroundColor: palette.cardBg, color: palette.cardInk }}
           >
             <p
-              className={cn(
-                'line-clamp-3 font-bold leading-[1.1] tracking-tight',
-                fontClass,
-              )}
+              className={cn('line-clamp-3 font-bold leading-[1.1] tracking-tight', fontClass)}
               style={{ fontSize: illustratedTitleSize }}
             >
               {title}
@@ -711,8 +672,7 @@ function renderResolvedCover({
           >
             {tail ? (
               <>
-                {lead}{' '}
-                <span style={{ color: palette.accent }}>{tail}</span>
+                {lead} <span style={{ color: palette.accent }}>{tail}</span>
               </>
             ) : (
               title
@@ -726,10 +686,7 @@ function renderResolvedCover({
 
         {!compact && config.showAuthor ? (
           <p
-            className={cn(
-              'truncate font-mono uppercase tracking-[0.12em]',
-              alignClass,
-            )}
+            className={cn('truncate font-mono uppercase tracking-[0.12em]', alignClass)}
             style={{ fontSize: META_SIZE, color: palette.muted }}
           >
             {author || fileFormat.toUpperCase()}
@@ -771,10 +728,7 @@ function renderResolvedCover({
             </p>
           ) : null}
           <p
-            className={cn(
-              'line-clamp-3 font-bold leading-[1.08] tracking-tight',
-              fontClass,
-            )}
+            className={cn('line-clamp-3 font-bold leading-[1.08] tracking-tight', fontClass)}
             style={{ fontSize: illustratedTitleSize }}
           >
             {title}
@@ -788,10 +742,7 @@ function renderResolvedCover({
         </div>
 
         {!compact && config.showAuthor ? (
-          <div
-            className={cn('border-t pt-1', alignClass)}
-            style={{ borderColor: palette.border }}
-          >
+          <div className={cn('border-t pt-1', alignClass)} style={{ borderColor: palette.border }}>
             <p
               className="truncate font-sans font-semibold"
               style={{ fontSize: authorFontSize, color: palette.muted }}
@@ -826,10 +777,7 @@ function renderResolvedCover({
             style={{ fontSize: META_SIZE, color: palette.muted }}
           >
             <span>{typeLabel}</span>
-            <span
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: palette.accent }}
-            />
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: palette.accent }} />
           </div>
         ) : (
           <div />
@@ -837,11 +785,7 @@ function renderResolvedCover({
 
         <div className={cn('my-auto space-y-2.5 py-1', alignClass)}>
           <p
-            className={cn(
-              lineClampClass,
-              'font-semibold leading-[1.08] tracking-tight',
-              fontClass,
-            )}
+            className={cn(lineClampClass, 'font-semibold leading-[1.08] tracking-tight', fontClass)}
             style={{ fontSize: titleFontSize }}
           >
             {title}
@@ -895,18 +839,9 @@ function renderResolvedCover({
         >
           {!compact && config.showBadge ? (
             <div className="flex items-center justify-center gap-1.5">
-              <span
-                className="h-px flex-1"
-                style={{ backgroundColor: palette.border }}
-              />
-              <span
-                className="h-1.5 w-1.5 rotate-45"
-                style={{ backgroundColor: palette.accent }}
-              />
-              <span
-                className="h-px flex-1"
-                style={{ backgroundColor: palette.border }}
-              />
+              <span className="h-px flex-1" style={{ backgroundColor: palette.border }} />
+              <span className="h-1.5 w-1.5 rotate-45" style={{ backgroundColor: palette.accent }} />
+              <span className="h-px flex-1" style={{ backgroundColor: palette.border }} />
             </div>
           ) : (
             <div />
@@ -948,10 +883,7 @@ function renderResolvedCover({
 
   // 11. Grid
   if (config.style === 'grid') {
-    const gridPattern =
-      config.pattern === 'none'
-        ? getPatternStyle('dots', palette)
-        : patternStyle;
+    const gridPattern = config.pattern === 'none' ? getPatternStyle('dots', palette) : patternStyle;
     return (
       <div
         className={cn(
@@ -988,11 +920,7 @@ function renderResolvedCover({
           style={{ backgroundColor: palette.cardBg, color: palette.cardInk }}
         >
           <p
-            className={cn(
-              lineClampClass,
-              'font-bold leading-[1.1] tracking-tight',
-              fontClass,
-            )}
+            className={cn(lineClampClass, 'font-bold leading-[1.1] tracking-tight', fontClass)}
             style={{ fontSize: illustratedTitleSize }}
           >
             {title}
@@ -1052,11 +980,7 @@ function renderResolvedCover({
             </div>
           ) : null}
           <p
-            className={cn(
-              lineClampClass,
-              'font-semibold leading-[1.1] tracking-tight',
-              fontClass,
-            )}
+            className={cn(lineClampClass, 'font-semibold leading-[1.1] tracking-tight', fontClass)}
             style={{ fontSize: titleFontSize }}
           >
             {title}
@@ -1123,11 +1047,7 @@ function renderResolvedCover({
 
         <div className={cn('my-auto space-y-2.5 py-1', alignClass)}>
           <p
-            className={cn(
-              lineClampClass,
-              'font-semibold leading-[1.08] tracking-tight',
-              fontClass,
-            )}
+            className={cn(lineClampClass, 'font-semibold leading-[1.08] tracking-tight', fontClass)}
             style={{ fontSize: titleFontSize }}
           >
             {title}
@@ -1182,10 +1102,7 @@ function renderResolvedCover({
               >
                 {typeLabel}
               </span>
-              <span
-                className="font-mono font-semibold uppercase"
-                style={{ fontSize: META_SIZE }}
-              >
+              <span className="font-mono font-semibold uppercase" style={{ fontSize: META_SIZE }}>
                 {fileFormat}
               </span>
             </>
@@ -1211,10 +1128,7 @@ function renderResolvedCover({
 
           {!compact && config.showAuthor ? (
             <p
-              className={cn(
-                'truncate border-t pt-1.5 font-sans font-medium',
-                alignClass,
-              )}
+              className={cn('truncate border-t pt-1.5 font-sans font-medium', alignClass)}
               style={{
                 fontSize: authorFontSize,
                 color: palette.muted,
@@ -1279,11 +1193,7 @@ function renderResolvedCover({
 
       <div className={cn('my-auto py-1', alignClass)}>
         <p
-          className={cn(
-            lineClampClass,
-            'font-semibold leading-[1.1] tracking-tight',
-            fontClass,
-          )}
+          className={cn(lineClampClass, 'font-semibold leading-[1.1] tracking-tight', fontClass)}
           style={{ fontSize: titleFontSize }}
         >
           {title}
@@ -1292,10 +1202,7 @@ function renderResolvedCover({
 
       {!compact && config.showAuthor ? (
         <div className={cn('space-y-1', alignClass)}>
-          <div
-            className="h-px w-full"
-            style={{ backgroundColor: palette.border }}
-          />
+          <div className="h-px w-full" style={{ backgroundColor: palette.border }} />
           <p
             className="truncate font-sans font-medium"
             style={{ fontSize: authorFontSize, color: palette.muted }}
@@ -1326,8 +1233,7 @@ export const TypographicCover = memo(function TypographicCover({
   compact = false,
   className,
 }: TypographicCoverProps) {
-  const resolved =
-    resolveCoverPreset(coverPreset) ?? resolveAutoDefaultPreset(id, title, type);
+  const resolved = resolveCoverPreset(coverPreset) ?? resolveAutoDefaultPreset(id, title, type);
 
   return renderResolvedCover({
     config: resolved,

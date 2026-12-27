@@ -1,11 +1,4 @@
-import {
-  AlertCircle,
-  CheckCircle2,
-  Coffee,
-  Play,
-  Timer,
-  X,
-} from 'lucide-react';
+import { AlertCircle, CheckCircle2, Coffee, Play, Timer, X } from 'lucide-react';
 import { memo, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -23,11 +16,7 @@ export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
   useEffect(() => {
     if (!notice) return;
     const timeoutMs =
-      notice.kind === 'saved_partial'
-        ? 6000
-        : notice.kind === 'info'
-          ? 10000
-          : 18000;
+      notice.kind === 'saved_partial' ? 6000 : notice.kind === 'info' ? 10000 : 18000;
     const timerId = window.setTimeout(() => {
       dismissNotice();
     }, timeoutMs);
@@ -37,11 +26,9 @@ export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
   if (!notice) return null;
 
   const isErrorNotice = notice.kind === 'error';
-  const isPhaseTransition =
-    notice.kind === 'focus_complete' || notice.kind === 'break_complete';
+  const isPhaseTransition = notice.kind === 'focus_complete' || notice.kind === 'break_complete';
   const showStartNext = isPhaseTransition && status === 'idle';
-  const nextLabel =
-    notice.nextPhase === 'focus' ? 'Iniciar enfoque' : 'Iniciar descanso';
+  const nextLabel = notice.nextPhase === 'focus' ? 'Iniciar enfoque' : 'Iniciar descanso';
 
   const Icon = isErrorNotice
     ? AlertCircle
@@ -77,9 +64,7 @@ export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
 
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-start justify-between gap-2">
-            <p className="text-xs font-semibold leading-tight text-foreground">
-              {notice.title}
-            </p>
+            <p className="text-xs font-semibold leading-tight text-foreground">{notice.title}</p>
             <button
               type="button"
               onClick={dismissNotice}
@@ -90,9 +75,7 @@ export const PomodoroNoticeBanner = memo(function PomodoroNoticeBanner() {
             </button>
           </div>
 
-          <p className="text-[11.5px] leading-snug text-muted-foreground">
-            {notice.subtitle}
-          </p>
+          <p className="text-[11.5px] leading-snug text-muted-foreground">{notice.subtitle}</p>
 
           {showStartNext ? (
             <div className="pt-1">

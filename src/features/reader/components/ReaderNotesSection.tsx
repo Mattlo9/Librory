@@ -1,20 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  BookmarkPlus,
-  Eye,
-  NotebookPen,
-  Pencil,
-  Plus,
-  Trash2,
-} from 'lucide-react';
-import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { BookmarkPlus, Eye, NotebookPen, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { MarkdownPreview } from '@/components/ui/markdown-preview';
@@ -29,11 +15,7 @@ import {
 } from '@/features/notes/hooks/useNotes';
 import { cn } from '@/lib/utils';
 import { queryKeys } from '@/query/keys';
-import type {
-  NoteMetaWithItem,
-  NoteWithItem,
-  UpdateNoteInput,
-} from '@/types/domain';
+import type { NoteMetaWithItem, NoteWithItem, UpdateNoteInput } from '@/types/domain';
 
 export interface ReaderNoteQuoteInsert {
   id: number;
@@ -65,11 +47,7 @@ function appendSnippet(existing: string, snippet: string): string {
   if (!existing.trim()) {
     return snippet;
   }
-  const prefix = existing.endsWith('\n\n')
-    ? ''
-    : existing.endsWith('\n')
-      ? '\n'
-      : '\n\n';
+  const prefix = existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
   return `${existing}${prefix}${snippet}`;
 }
 
@@ -96,8 +74,7 @@ export function ReaderNotesSection({
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ReaderNoteDraft | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('edit');
-  const [notePendingDelete, setNotePendingDelete] =
-    useState<NoteWithItem | null>(null);
+  const [notePendingDelete, setNotePendingDelete] = useState<NoteWithItem | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const draftRef = useRef<ReaderNoteDraft | null>(null);
@@ -122,18 +99,13 @@ export function ReaderNotesSection({
             ? {
                 ...note,
                 ...(patch.title !== undefined ? { title: patch.title } : {}),
-                ...(patch.content !== undefined
-                  ? { content: patch.content }
-                  : {}),
+                ...(patch.content !== undefined ? { content: patch.content } : {}),
                 updated_at: updatedAt,
               }
             : note,
         );
       };
-      queryClient.setQueryData<NoteWithItem[]>(
-        queryKeys.itemNotes(itemId),
-        patchList,
-      );
+      queryClient.setQueryData<NoteWithItem[]>(queryKeys.itemNotes(itemId), patchList);
       queryClient.setQueryData<NoteWithItem[]>(queryKeys.notes, patchList);
       queryClient.setQueryData<NoteMetaWithItem[]>(queryKeys.notesMeta, (prev) =>
         prev?.map((meta) =>
@@ -141,27 +113,21 @@ export function ReaderNotesSection({
             ? {
                 ...meta,
                 ...(patch.title !== undefined ? { title: patch.title } : {}),
-                ...(patch.content !== undefined
-                  ? { snippet: patch.content.slice(0, 180) }
-                  : {}),
+                ...(patch.content !== undefined ? { snippet: patch.content.slice(0, 180) } : {}),
                 updated_at: updatedAt,
               }
             : meta,
         ),
       );
-      queryClient.setQueryData<NoteWithItem | null>(
-        queryKeys.noteDetail(noteId),
-        (prev) =>
-          prev
-            ? {
-                ...prev,
-                ...(patch.title !== undefined ? { title: patch.title } : {}),
-                ...(patch.content !== undefined
-                  ? { content: patch.content }
-                  : {}),
-                updated_at: updatedAt,
-              }
-            : prev,
+      queryClient.setQueryData<NoteWithItem | null>(queryKeys.noteDetail(noteId), (prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(patch.title !== undefined ? { title: patch.title } : {}),
+              ...(patch.content !== undefined ? { content: patch.content } : {}),
+              updated_at: updatedAt,
+            }
+          : prev,
       );
     },
     [itemId, queryClient],
@@ -176,8 +142,7 @@ export function ReaderNotesSection({
     getPendingPatch,
     getNoteStatus,
   } = useNoteAutosave({
-    persist: (noteId, patch) =>
-      updateMutateAsyncRef.current({ id: noteId, patch }),
+    persist: (noteId, patch) => updateMutateAsyncRef.current({ id: noteId, patch }),
     onOptimisticPatch: applyOptimisticCachePatch,
     onError: (_noteId, error) => {
       console.error('Error guardando nota en el lector:', error);
@@ -272,13 +237,7 @@ export function ReaderNotesSection({
         textareaRef.current?.focus();
       }, 30);
     },
-    [
-      flushPendingSave,
-      bookNotes.length,
-      itemTitle,
-      createNoteMutation,
-      itemId,
-    ],
+    [flushPendingSave, bookNotes.length, itemTitle, createNoteMutation, itemId],
   );
 
   // Consume quotes sent from the reader's floating text selection toolbar.
@@ -365,11 +324,9 @@ export function ReaderNotesSection({
 
     const start = textarea.selectionStart ?? current.content.length;
     const end = textarea.selectionEnd ?? current.content.length;
-    const needsLeadingNewline =
-      start > 0 && current.content[start - 1] !== '\n' ? '\n' : '';
+    const needsLeadingNewline = start > 0 && current.content[start - 1] !== '\n' ? '\n' : '';
     const insertion = `${needsLeadingNewline}${marker}`;
-    const nextContent =
-      current.content.slice(0, start) + insertion + current.content.slice(end);
+    const nextContent = current.content.slice(0, start) + insertion + current.content.slice(end);
     const cursorPos = start + insertion.length;
 
     scheduleDraftPatch({ content: nextContent });
@@ -388,8 +345,7 @@ export function ReaderNotesSection({
     if (!textarea) return;
     const start = textarea.selectionStart ?? current.content.length;
     const end = textarea.selectionEnd ?? current.content.length;
-    const nextContent =
-      current.content.slice(0, start) + '  ' + current.content.slice(end);
+    const nextContent = current.content.slice(0, start) + '  ' + current.content.slice(end);
     scheduleDraftPatch({ content: nextContent });
     window.requestAnimationFrame(() => {
       const el = textareaRef.current;
@@ -406,10 +362,7 @@ export function ReaderNotesSection({
       const lines = current.content.split(/\r?\n/);
       const targetLine = lines[lineIndex];
       if (targetLine === undefined) return;
-      const updatedLine = targetLine.replace(
-        CHECKLIST_LINE_RE,
-        `$1${checked ? 'x' : ' '}$2`,
-      );
+      const updatedLine = targetLine.replace(CHECKLIST_LINE_RE, `$1${checked ? 'x' : ' '}$2`);
       if (updatedLine === targetLine) return;
       lines[lineIndex] = updatedLine;
       scheduleDraftPatch({ content: lines.join('\n') });
@@ -440,16 +393,12 @@ export function ReaderNotesSection({
           >
             {bookNotes.map((note) => (
               <option key={note.id} value={note.id}>
-                {draft && draft.id === note.id
-                  ? draft.title || 'Nota sin título'
-                  : note.title}
+                {draft && draft.id === note.id ? draft.title || 'Nota sin título' : note.title}
               </option>
             ))}
           </select>
         ) : (
-          <span className="truncate text-xs text-muted-foreground">
-            Sin notas vinculadas
-          </span>
+          <span className="truncate text-xs text-muted-foreground">Sin notas vinculadas</span>
         )}
 
         <div className="flex shrink-0 items-center gap-1">
@@ -488,8 +437,8 @@ export function ReaderNotesSection({
               Escribe notas sobre este libro
             </p>
             <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-              Tus apuntes en Markdown se guardan automáticamente y se
-              sincronizan con la sección principal de Notas.
+              Tus apuntes en Markdown se guardan automáticamente y se sincronizan con la sección
+              principal de Notas.
             </p>
             <Button
               type="button"
@@ -597,9 +546,7 @@ export function ReaderNotesSection({
               <textarea
                 ref={textareaRef}
                 value={draft.content}
-                onChange={(e) =>
-                  scheduleDraftPatch({ content: e.target.value })
-                }
+                onChange={(e) => scheduleDraftPatch({ content: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === 'Tab') {
                     e.preventDefault();
@@ -621,8 +568,8 @@ export function ReaderNotesSection({
                     />
                   ) : (
                     <p className="text-xs italic text-muted-foreground">
-                      Esta nota aún no tiene contenido. Cambia a &ldquo;Editar&rdquo;
-                      para empezar a escribir.
+                      Esta nota aún no tiene contenido. Cambia a &ldquo;Editar&rdquo; para empezar a
+                      escribir.
                     </p>
                   )}
                 </div>

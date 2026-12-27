@@ -14,11 +14,7 @@ const FORBIDDEN_ASSET_PREFIXES = [
   'pdfjs',
 ];
 
-const FORBIDDEN_ENTRY_LEAKS = [
-  'embedpdf',
-  'readability',
-  'quickjs',
-];
+const FORBIDDEN_ENTRY_LEAKS = ['embedpdf', 'readability', 'quickjs'];
 
 const FORBIDDEN_QUICKJS_MARKERS = [
   'quickjs',
@@ -198,12 +194,9 @@ export function verifyDistBundle(distDir, mode = 'generic', budgetOverrides = {}
     'href',
     (rel) => rel === 'modulepreload',
   ).filter((h) => normalizeLocalAssetHref(h).startsWith('assets/'));
-  const cssHrefs = extractTagHrefs(
-    indexHtml,
-    'link',
-    'href',
-    (rel) => rel === 'stylesheet',
-  ).filter((h) => normalizeLocalAssetHref(h).startsWith('assets/'));
+  const cssHrefs = extractTagHrefs(indexHtml, 'link', 'href', (rel) => rel === 'stylesheet').filter(
+    (h) => normalizeLocalAssetHref(h).startsWith('assets/'),
+  );
   const fontPreloadHrefs = extractTagHrefs(
     indexHtml,
     'link',

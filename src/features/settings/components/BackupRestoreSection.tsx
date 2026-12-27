@@ -27,23 +27,15 @@ function extractError(error: unknown, fallback: string): string {
 }
 
 export function BackupRestoreSection() {
-  const {
-    fullBackupMutation,
-    sqliteBackupMutation,
-    inspectBackupMutation,
-    restoreBackupMutation,
-  } = useSettingsBackupActions();
+  const { fullBackupMutation, sqliteBackupMutation, inspectBackupMutation, restoreBackupMutation } =
+    useSettingsBackupActions();
 
-  const [lastFullBackup, setLastFullBackup] = useState<FullBackupReport | null>(
-    null,
-  );
-  const [lastSqliteBackup, setLastSqliteBackup] =
-    useState<BackupReport | null>(null);
+  const [lastFullBackup, setLastFullBackup] = useState<FullBackupReport | null>(null);
+  const [lastSqliteBackup, setLastSqliteBackup] = useState<BackupReport | null>(null);
   const [lastRestore, setLastRestore] = useState<RestoreReport | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
 
-  const [inspectReport, setInspectReport] =
-    useState<BackupInspectReport | null>(null);
+  const [inspectReport, setInspectReport] = useState<BackupInspectReport | null>(null);
   const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [relaunching, setRelaunching] = useState(false);
@@ -57,9 +49,7 @@ export function BackupRestoreSection() {
         setLastFullBackup(report);
       }
     } catch (error) {
-      setBackupError(
-        extractError(error, 'No se pudo crear el respaldo completo .zip.'),
-      );
+      setBackupError(extractError(error, 'No se pudo crear el respaldo completo .zip.'));
     }
   };
 
@@ -72,9 +62,7 @@ export function BackupRestoreSection() {
         setLastSqliteBackup(report);
       }
     } catch (error) {
-      setBackupError(
-        extractError(error, 'No se pudo crear la copia SQLite.'),
-      );
+      setBackupError(extractError(error, 'No se pudo crear la copia SQLite.'));
     }
   };
 
@@ -89,10 +77,7 @@ export function BackupRestoreSection() {
       }
     } catch (error) {
       setBackupError(
-        extractError(
-          error,
-          'El archivo seleccionado no es un respaldo válido de Librory.',
-        ),
+        extractError(error, 'El archivo seleccionado no es un respaldo válido de Librory.'),
       );
     }
   };
@@ -101,16 +86,12 @@ export function BackupRestoreSection() {
     if (!inspectReport) return;
     setRestoreError(null);
     try {
-      const result = await restoreBackupMutation.mutateAsync(
-        inspectReport.restoreToken,
-      );
+      const result = await restoreBackupMutation.mutateAsync(inspectReport.restoreToken);
       setRestoreDialogOpen(false);
       setInspectReport(null);
       setLastRestore(result);
     } catch (error) {
-      setRestoreError(
-        extractError(error, 'No se pudo restaurar el respaldo.'),
-      );
+      setRestoreError(extractError(error, 'No se pudo restaurar el respaldo.'));
     }
   };
 
@@ -144,9 +125,8 @@ export function BackupRestoreSection() {
         </h2>
         <p className="text-xs leading-relaxed text-muted-foreground">
           Exporta toda tu biblioteca en un único archivo portátil{' '}
-          <span className="font-mono text-foreground">.zip</span> (base de datos
-          SQLite, libros PDF/EPUB y portadas) o restaura una copia anterior de
-          forma segura.
+          <span className="font-mono text-foreground">.zip</span> (base de datos SQLite, libros
+          PDF/EPUB y portadas) o restaura una copia anterior de forma segura.
         </p>
       </div>
 
@@ -158,8 +138,7 @@ export function BackupRestoreSection() {
               <span>Respaldo completo (.zip)</span>
             </div>
             <p className="text-[11.5px] leading-snug text-muted-foreground">
-              Incluye SQLite, manifiesto SHA-256, libros y portadas. Ideal para
-              migrar de equipo.
+              Incluye SQLite, manifiesto SHA-256, libros y portadas. Ideal para migrar de equipo.
             </p>
           </div>
           <Button
@@ -176,11 +155,7 @@ export function BackupRestoreSection() {
             ) : (
               <Archive className="size-3.5" />
             )}
-            <span>
-              {fullBackupMutation.isPending
-                ? 'Empaquetando...'
-                : 'Crear respaldo .zip'}
-            </span>
+            <span>{fullBackupMutation.isPending ? 'Empaquetando...' : 'Crear respaldo .zip'}</span>
           </Button>
         </div>
 
@@ -191,8 +166,7 @@ export function BackupRestoreSection() {
               <span>Copia rápida SQLite (.db)</span>
             </div>
             <p className="text-[11.5px] leading-snug text-muted-foreground">
-              Solo metadatos, subrayados, notas, flashcards, sesiones e índice
-              FTS5.
+              Solo metadatos, subrayados, notas, flashcards, sesiones e índice FTS5.
             </p>
           </div>
           <Button
@@ -210,11 +184,7 @@ export function BackupRestoreSection() {
             ) : (
               <DatabaseBackup className="size-3.5" />
             )}
-            <span>
-              {sqliteBackupMutation.isPending
-                ? 'Guardando...'
-                : 'Exportar .db'}
-            </span>
+            <span>{sqliteBackupMutation.isPending ? 'Guardando...' : 'Exportar .db'}</span>
           </Button>
         </div>
 
@@ -226,8 +196,7 @@ export function BackupRestoreSection() {
             </div>
             <p className="text-[11.5px] leading-snug text-muted-foreground">
               Valida un archivo <span className="font-mono">.zip</span> o{' '}
-              <span className="font-mono">.db</span> y crea una copia previa
-              automática.
+              <span className="font-mono">.db</span> y crea una copia previa automática.
             </p>
           </div>
           <Button
@@ -246,9 +215,7 @@ export function BackupRestoreSection() {
               <RotateCcw className="size-3.5" />
             )}
             <span>
-              {inspectBackupMutation.isPending
-                ? 'Validando...'
-                : 'Seleccionar archivo...'}
+              {inspectBackupMutation.isPending ? 'Validando...' : 'Seleccionar archivo...'}
             </span>
           </Button>
         </div>
@@ -269,24 +236,20 @@ export function BackupRestoreSection() {
           <p className="flex items-center gap-2 font-medium">
             <CheckCircle2 className="size-3.5 shrink-0" />
             <span>
-              Respaldo completo creado ({formatBytes(lastFullBackup.sizeBytes)})
-              · {lastFullBackup.counts.items} recursos,{' '}
-              {lastFullBackup.counts.bookFiles} libros y{' '}
+              Respaldo completo creado ({formatBytes(lastFullBackup.sizeBytes)}) ·{' '}
+              {lastFullBackup.counts.items} recursos, {lastFullBackup.counts.bookFiles} libros y{' '}
               {lastFullBackup.counts.coverFiles} portadas.
             </span>
           </p>
-          <p
-            title={lastFullBackup.path}
-            className="truncate font-mono text-[11px] opacity-85"
-          >
+          <p title={lastFullBackup.path} className="truncate font-mono text-[11px] opacity-85">
             {lastFullBackup.path}
           </p>
           {lastFullBackup.missingFiles.length > 0 ? (
             <p className="flex items-start gap-1.5 pt-0.5 text-[11px] text-amber-800 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 size-3 shrink-0" />
               <span>
-                {lastFullBackup.missingFiles.length} archivo(s) referenciados en
-                la base de datos no estaban en disco y se omitieron.
+                {lastFullBackup.missingFiles.length} archivo(s) referenciados en la base de datos no
+                estaban en disco y se omitieron.
               </span>
             </p>
           ) : null}
@@ -297,14 +260,9 @@ export function BackupRestoreSection() {
         <div className="mt-3.5 space-y-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-200">
           <p className="flex items-center gap-2 font-medium">
             <CheckCircle2 className="size-3.5 shrink-0" />
-            <span>
-              Copia SQLite guardada ({formatBytes(lastSqliteBackup.sizeBytes)}).
-            </span>
+            <span>Copia SQLite guardada ({formatBytes(lastSqliteBackup.sizeBytes)}).</span>
           </p>
-          <p
-            title={lastSqliteBackup.path}
-            className="truncate font-mono text-[11px] opacity-85"
-          >
+          <p title={lastSqliteBackup.path} className="truncate font-mono text-[11px] opacity-85">
             {lastSqliteBackup.path}
           </p>
         </div>
@@ -316,9 +274,8 @@ export function BackupRestoreSection() {
             <p className="flex items-center gap-2 font-medium">
               <CheckCircle2 className="size-3.5 shrink-0" />
               <span>
-                Biblioteca restaurada correctamente ({lastRestore.counts.items}{' '}
-                recursos, {lastRestore.counts.highlights} subrayados,{' '}
-                {lastRestore.counts.notes} notas).
+                Biblioteca restaurada correctamente ({lastRestore.counts.items} recursos,{' '}
+                {lastRestore.counts.highlights} subrayados, {lastRestore.counts.notes} notas).
               </span>
             </p>
             {lastRestore.safetyBackupPath ? (

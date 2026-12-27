@@ -1,10 +1,4 @@
-import {
-  AlertTriangle,
-  Archive,
-  Database,
-  Loader2,
-  ShieldCheck,
-} from 'lucide-react';
+import { AlertTriangle, Archive, Database, Loader2, ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -71,32 +65,23 @@ export function RestoreBackupDialog({
       <DialogContent className="sm:max-w-[540px]" showCloseButton={!isPending}>
         <DialogHeader>
           <div className="mb-1 flex items-center gap-2">
-            <Badge
-              variant="secondary"
-              className="gap-1.5 font-mono text-[10.5px]"
-            >
+            <Badge variant="secondary" className="gap-1.5 font-mono text-[10.5px]">
               {isFullZip ? (
                 <Archive className="size-3 text-accent-brand" />
               ) : (
                 <Database className="size-3 text-sky-500" />
               )}
-              <span>
-                {isFullZip ? 'Paquete completo (.zip)' : 'Solo SQLite (.db)'}
-              </span>
+              <span>{isFullZip ? 'Paquete completo (.zip)' : 'Solo SQLite (.db)'}</span>
             </Badge>
             <Badge variant="outline" className="font-mono text-[10.5px]">
               esquema v{report.schemaVersion}
             </Badge>
           </div>
-          <DialogTitle className="text-base">
-            Confirmar restauración de biblioteca
-          </DialogTitle>
+          <DialogTitle className="text-base">Confirmar restauración de biblioteca</DialogTitle>
           <DialogDescription className="text-xs leading-relaxed">
             Se verificó la integridad de{' '}
-            <span className="font-mono font-medium text-foreground">
-              {report.sourceFilename}
-            </span>{' '}
-            ({formatBytes(report.sizeBytes)}). Al continuar,{' '}
+            <span className="font-mono font-medium text-foreground">{report.sourceFilename}</span> (
+            {formatBytes(report.sizeBytes)}). Al continuar,{' '}
             {isFullZip
               ? 'se reemplazarán la base de datos, los libros y las portadas actuales.'
               : 'se reemplazará la base de datos SQLite actual manteniendo tus archivos en disco.'}
@@ -106,25 +91,19 @@ export function RestoreBackupDialog({
         <div className="space-y-3.5 py-1">
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg border border-border bg-secondary/35 px-3.5 py-2.5 text-[11.5px] sm:grid-cols-3">
             <div>
-              <span className="block text-[10.5px] text-muted-foreground">
-                Creado
-              </span>
+              <span className="block text-[10.5px] text-muted-foreground">Creado</span>
               <span className="font-medium text-foreground">
                 {formatBackupDate(report.createdAt)}
               </span>
             </div>
             <div>
-              <span className="block text-[10.5px] text-muted-foreground">
-                Versión origen
-              </span>
+              <span className="block text-[10.5px] text-muted-foreground">Versión origen</span>
               <span className="font-mono font-medium text-foreground">
                 {report.appVersion ? `v${report.appVersion}` : 'No registrada'}
               </span>
             </div>
             <div>
-              <span className="block text-[10.5px] text-muted-foreground">
-                Tamaño archivo
-              </span>
+              <span className="block text-[10.5px] text-muted-foreground">Tamaño archivo</span>
               <span className="font-mono font-medium text-foreground">
                 {formatBytes(report.sizeBytes)}
               </span>
@@ -140,9 +119,7 @@ export function RestoreBackupDialog({
                 <p className="font-mono text-sm font-semibold tabular-nums text-foreground">
                   {NUMBER_FMT.format(stat.value)}
                 </p>
-                <p className="truncate text-[10.5px] text-muted-foreground">
-                  {stat.label}
-                </p>
+                <p className="truncate text-[10.5px] text-muted-foreground">{stat.label}</p>
               </div>
             ))}
           </div>
@@ -161,10 +138,9 @@ export function RestoreBackupDialog({
           <div className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-[11.5px] text-emerald-800 dark:text-emerald-200">
             <ShieldCheck className="mt-0.5 size-3.5 shrink-0" />
             <p className="leading-snug">
-              Antes de aplicar cambios, Librory guardará automáticamente una
-              copia de seguridad de tu base de datos actual en{' '}
-              <span className="font-mono">backups/</span> (se conservan las 5
-              más recientes).
+              Antes de aplicar cambios, Librory guardará automáticamente una copia de seguridad de
+              tu base de datos actual en <span className="font-mono">backups/</span> (se conservan
+              las 5 más recientes).
             </p>
           </div>
 
@@ -201,9 +177,7 @@ export function RestoreBackupDialog({
                 <Loader2 className="size-3.5" />
               </span>
             ) : null}
-            <span>
-              {isPending ? 'Restaurando...' : 'Restaurar biblioteca'}
-            </span>
+            <span>{isPending ? 'Restaurando...' : 'Restaurar biblioteca'}</span>
           </Button>
         </DialogFooter>
       </DialogContent>

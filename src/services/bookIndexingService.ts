@@ -56,9 +56,7 @@ const defaultDeps: IndexingServiceDeps = {
 
 let activeDeps: IndexingServiceDeps = defaultDeps;
 
-export function __setIndexingDepsForTest(
-  overrides: Partial<IndexingServiceDeps> | null,
-): void {
+export function __setIndexingDepsForTest(overrides: Partial<IndexingServiceDeps> | null): void {
   activeDeps = overrides ? { ...defaultDeps, ...overrides } : defaultDeps;
 }
 
@@ -175,9 +173,7 @@ function isAnyCurrentLaneActive(): boolean {
   );
 }
 
-function syncStoreProgress(
-  patch: Partial<IndexingProgressSnapshot>,
-): void {
+function syncStoreProgress(patch: Partial<IndexingProgressSnapshot>): void {
   updateSnapshot({
     queuedCount: totalQueuedCount(),
     completedInBatch,
@@ -229,10 +225,7 @@ function finalizeLaneIfIdle(myGeneration: number): void {
     currentItemTitle: '',
     currentUnit: 0,
     totalUnits: 0,
-    lastCompletedAt:
-      finishedAll && totalInBatch > 0
-        ? Date.now()
-        : snapshot.lastCompletedAt,
+    lastCompletedAt: finishedAll && totalInBatch > 0 ? Date.now() : snapshot.lastCompletedAt,
   });
 
   if (finishedAll) {
@@ -293,15 +286,10 @@ function ensureEpubWorkerLoop(): Promise<void> {
             throw new Error('La ruta del libro no es válida para indexación local.');
           }
           if (candidate.file_size > MAX_INDEX_FILE_BYTES) {
-            throw new Error(
-              'El archivo supera el límite de 128 MiB para indexación automática.',
-            );
+            throw new Error('El archivo supera el límite de 128 MiB para indexación automática.');
           }
 
-          const savedStatus = await activeDeps.indexEpubBook(
-            candidate.id,
-            candidate.file_path,
-          );
+          const savedStatus = await activeDeps.indexEpubBook(candidate.id, candidate.file_path);
           if (myGeneration !== runGeneration) {
             break;
           }
@@ -377,9 +365,7 @@ function ensurePdfWorkerLoop(): Promise<void> {
     const pdfPoolState: {
       engine: LocalEngine | null;
       release: ((engine: LocalEngine | null | undefined) => void) | null;
-      extract:
-        | typeof import('@/services/pdfProcessor')['extractPdfTextSections']
-        | null;
+      extract: (typeof import('@/services/pdfProcessor'))['extractPdfTextSections'] | null;
     } = {
       engine: null,
       release: null,
@@ -463,14 +449,10 @@ function ensurePdfWorkerLoop(): Promise<void> {
             throw new Error('La ruta del libro no es válida para indexación local.');
           }
           if (candidate.file_size > MAX_INDEX_FILE_BYTES) {
-            throw new Error(
-              'El archivo supera el límite de 128 MiB para indexación automática.',
-            );
+            throw new Error('El archivo supera el límite de 128 MiB para indexación automática.');
           }
 
-          const bytes = await activeDeps.readStoredFileBytes(
-            candidate.file_path,
-          );
+          const bytes = await activeDeps.readStoredFileBytes(candidate.file_path);
           if (myGeneration !== runGeneration) {
             break;
           }
@@ -495,10 +477,7 @@ function ensurePdfWorkerLoop(): Promise<void> {
 
             pendingProgress = { current, total };
             if (progressTimer === null) {
-              const delay = Math.max(
-                0,
-                PROGRESS_THROTTLE_MS - (now - lastProgressEmitAt),
-              );
+              const delay = Math.max(0, PROGRESS_THROTTLE_MS - (now - lastProgressEmitAt));
               progressTimer = setTimeout(() => {
                 progressTimer = null;
                 if (
@@ -749,14 +728,10 @@ export function removeBooksFromQueue(ids: readonly string[]): void {
   const removedSet = new Set(ids);
 
   const removedQueued =
-    removeFromQueueList(epubQueue, removedSet) +
-    removeFromQueueList(pdfQueue, removedSet);
+    removeFromQueueList(epubQueue, removedSet) + removeFromQueueList(pdfQueue, removedSet);
 
   if (removedQueued > 0) {
-    totalInBatch = Math.max(
-      completedInBatch + totalQueuedCount(),
-      totalInBatch - removedQueued,
-    );
+    totalInBatch = Math.max(completedInBatch + totalQueuedCount(), totalInBatch - removedQueued);
     syncStoreProgress({});
   }
 

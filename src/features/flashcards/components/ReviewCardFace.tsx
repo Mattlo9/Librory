@@ -1,9 +1,4 @@
-import {
-  BookOpen,
-  FileText,
-  PauseCircle,
-  Pencil,
-} from 'lucide-react';
+import { BookOpen, FileText, PauseCircle, Pencil } from 'lucide-react';
 import { memo } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -14,11 +9,7 @@ import { formatIntervalShort } from '@/features/flashcards/lib/formatting';
 import { HIGHLIGHT_BORDER_CLASS } from '@/lib/highlights';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
-import type {
-  FlashcardState,
-  FlashcardType,
-  FlashcardWithItem,
-} from '@/types/domain';
+import type { FlashcardState, FlashcardType, FlashcardWithItem } from '@/types/domain';
 
 const CARD_TYPE_BADGE: Record<FlashcardType, string> = {
   qa: 'Pregunta / Respuesta',
@@ -70,10 +61,7 @@ export const ReviewCardFace = memo(function ReviewCardFace({
     >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-6 py-3.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge
-            variant="secondary"
-            className="h-5 rounded-md px-2 text-[11px] font-medium"
-          >
+          <Badge variant="secondary" className="h-5 rounded-md px-2 text-[11px] font-medium">
             {CARD_TYPE_BADGE[card.card_type]}
           </Badge>
           <Badge
@@ -84,8 +72,7 @@ export const ReviewCardFace = memo(function ReviewCardFace({
           </Badge>
           {card.repetitions > 0 ? (
             <span className="ml-1 font-mono text-[10.5px] tabular-nums text-muted-foreground">
-              int. {formatIntervalShort(card.interval_days)} ·{' '}
-              {card.ease_factor.toFixed(2)}×
+              int. {formatIntervalShort(card.interval_days)} · {card.ease_factor.toFixed(2)}×
             </span>
           ) : null}
         </div>
@@ -131,8 +118,7 @@ export const ReviewCardFace = memo(function ReviewCardFace({
             </blockquote>
             {!revealed ? (
               <p className="text-xs text-muted-foreground">
-                Recuerda el contexto, la idea central o cómo aplicarla antes de
-                mostrar el reverso.
+                Recuerda el contexto, la idea central o cómo aplicarla antes de mostrar el reverso.
               </p>
             ) : null}
           </div>
@@ -219,24 +205,17 @@ export const ReviewCardFace = memo(function ReviewCardFace({
             ) : null}
           </div>
         ) : (
-          <span className="text-xs text-muted-foreground">
-            Tarjeta independiente
-          </span>
+          <span className="text-xs text-muted-foreground">Tarjeta independiente</span>
         )}
 
         <div className="hidden items-center gap-2 font-mono text-[10.5px] text-muted-foreground sm:flex">
           <span>
-            <Kbd className="border border-border bg-secondary px-1 text-[10px]">
-              E
-            </Kbd>{' '}
-            editar
+            <Kbd className="border border-border bg-secondary px-1 text-[10px]">E</Kbd> editar
           </span>
           {card.item_id ? (
             <span>
-              <Kbd className="border border-border bg-secondary px-1 text-[10px]">
-                O
-              </Kbd>{' '}
-              abrir fuente
+              <Kbd className="border border-border bg-secondary px-1 text-[10px]">O</Kbd> abrir
+              fuente
             </span>
           ) : null}
         </div>

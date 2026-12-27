@@ -16,10 +16,7 @@ function parseAnkiClozeInner(inner: string): {
   let index = 1;
   let body = inner;
 
-  if (
-    (inner[0] === 'c' || inner[0] === 'C') &&
-    inner.length >= 4
-  ) {
+  if ((inner[0] === 'c' || inner[0] === 'C') && inner.length >= 4) {
     const colonIdx = inner.indexOf('::', 1);
     if (colonIdx > 1 && colonIdx <= 4) {
       const numPart = inner.slice(1, colonIdx);
@@ -132,8 +129,7 @@ export function wrapSelectionInCloze(
   const actualEnd = actualStart + trimmed.length;
 
   const wrapped = `{{${trimmed}}}`;
-  const nextText =
-    text.slice(0, actualStart) + wrapped + text.slice(actualEnd);
+  const nextText = text.slice(0, actualStart) + wrapped + text.slice(actualEnd);
   return {
     nextText,
     cursorStart: actualStart + 2,

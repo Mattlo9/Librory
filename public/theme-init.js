@@ -12,8 +12,7 @@ function readStoredThemePreference(storageKey) {
   let isDark = true;
   try {
     const theme =
-      readStoredThemePreference('librory-prefs-v1') ??
-      readStoredThemePreference('librory-ui-v1');
+      readStoredThemePreference('librory-prefs-v1') ?? readStoredThemePreference('librory-ui-v1');
     if (theme === 'light') {
       isDark = false;
     } else if (theme === 'dark') {

@@ -1,8 +1,5 @@
 import { getBuiltinSectionLabel } from '@/app/sections';
-import {
-  collectDescendantShelfIds,
-  getShelfBreadcrumb,
-} from '@/lib/shelfTree';
+import { collectDescendantShelfIds, getShelfBreadcrumb } from '@/lib/shelfTree';
 import type {
   LibraryItemWithRelations,
   NavigationSection,
@@ -98,9 +95,7 @@ export function groupItemsByShelf(
   // Ordenar estanterías en recorrido pre-orden del árbol para respetar sort_order jerárquico
   const childrenByParent = new Map<string | null, ShelfWithCount[]>();
   for (const shelf of shelves) {
-    const parentKey = shelf.parent_id && shelfById.has(shelf.parent_id)
-      ? shelf.parent_id
-      : null;
+    const parentKey = shelf.parent_id && shelfById.has(shelf.parent_id) ? shelf.parent_id : null;
     const list = childrenByParent.get(parentKey) ?? [];
     list.push(shelf);
     childrenByParent.set(parentKey, list);

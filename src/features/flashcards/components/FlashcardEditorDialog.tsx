@@ -1,11 +1,5 @@
 import { Check, Eye, EyeOff, Scissors, Sparkles } from 'lucide-react';
-import {
-  useId,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from 'react';
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,14 +13,8 @@ import {
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ClozeText } from '@/features/flashcards/components/ClozeText';
-import {
-  useCreateFlashcard,
-  useUpdateFlashcard,
-} from '@/features/flashcards/hooks/useFlashcards';
-import {
-  hasClozeTokens,
-  wrapSelectionInCloze,
-} from '@/features/flashcards/lib/cloze';
+import { useCreateFlashcard, useUpdateFlashcard } from '@/features/flashcards/hooks/useFlashcards';
+import { hasClozeTokens, wrapSelectionInCloze } from '@/features/flashcards/lib/cloze';
 import { buildHighlightCardDraft } from '@/features/flashcards/lib/dailyDigest';
 import { usePomodoroBookOptions } from '@/features/stats/hooks/useStudyStats';
 import { HIGHLIGHT_BORDER_CLASS } from '@/lib/highlights';
@@ -99,9 +87,7 @@ function getInitialFields(
   }
 
   if (sourceHighlight) {
-    const initialType: FlashcardType = sourceHighlight.note_markdown.trim()
-      ? 'qa'
-      : 'cloze';
+    const initialType: FlashcardType = sourceHighlight.note_markdown.trim() ? 'qa' : 'cloze';
     const draft = buildHighlightCardDraft(sourceHighlight, initialType);
     return {
       cardType: initialType,
@@ -163,12 +149,9 @@ function FlashcardEditorForm({
   const isEditing = Boolean(editingCard);
   const bookOptions = bookOptionsQuery.data ?? [];
 
-  const sourceQuote =
-    editingCard?.source_quote ?? sourceHighlight?.quote_text ?? '';
-  const sourceTitle =
-    editingCard?.item_title ?? sourceHighlight?.item_title ?? null;
-  const sourceAuthor =
-    editingCard?.item_author ?? sourceHighlight?.item_author ?? null;
+  const sourceQuote = editingCard?.source_quote ?? sourceHighlight?.quote_text ?? '';
+  const sourceTitle = editingCard?.item_title ?? sourceHighlight?.item_title ?? null;
+  const sourceAuthor = editingCard?.item_author ?? sourceHighlight?.item_author ?? null;
   const sourceColor: HighlightColor | null =
     editingCard?.highlight_color ?? sourceHighlight?.color ?? null;
 
@@ -192,9 +175,7 @@ function FlashcardEditorForm({
       el.selectionEnd ?? 0,
     );
     if (!result) {
-      setClozeHint(
-        'Selecciona primero una palabra o frase en el anverso para ocultarla.',
-      );
+      setClozeHint('Selecciona primero una palabra o frase en el anverso para ocultarla.');
       return;
     }
     isDirtyRef.current = true;
@@ -215,9 +196,7 @@ function FlashcardEditorForm({
     }
 
     if (cardType === 'cloze' && !hasClozeTokens(trimmedFront)) {
-      setErrorMessage(
-        'En modo Cloze debes ocultar al menos un fragmento con {{texto}}.',
-      );
+      setErrorMessage('En modo Cloze debes ocultar al menos un fragmento con {{texto}}.');
       return;
     }
 
@@ -297,9 +276,7 @@ function FlashcardEditorForm({
               ? 'Crear flashcard desde subrayado'
               : 'Nueva flashcard'}
         </DialogTitle>
-        <DialogDescription>
-          {CARD_TYPE_HINTS[cardType]}
-        </DialogDescription>
+        <DialogDescription>{CARD_TYPE_HINTS[cardType]}</DialogDescription>
       </DialogHeader>
 
       {sourceQuote ? (
@@ -351,10 +328,7 @@ function FlashcardEditorForm({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <label
-            htmlFor={pageId}
-            className="font-mono text-[11px] text-muted-foreground"
-          >
+          <label htmlFor={pageId} className="font-mono text-[11px] text-muted-foreground">
             pág./cap.
           </label>
           <Input
@@ -447,9 +421,7 @@ function FlashcardEditorForm({
         />
 
         {clozeHint ? (
-          <p className="text-[11px] text-amber-600 dark:text-amber-400">
-            {clozeHint}
-          </p>
+          <p className="text-[11px] text-amber-600 dark:text-amber-400">{clozeHint}</p>
         ) : null}
 
         {cardType === 'cloze' && frontMarkdown.trim() ? (
@@ -527,22 +499,12 @@ function FlashcardEditorForm({
           Ctrl+Enter para guardar
         </span>
         <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={isPending}
-            onClick={onClose}
-          >
+          <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={onClose}>
             Cancelar
           </Button>
           <Button type="submit" size="sm" disabled={isPending}>
             <Check className="size-3.5" />
-            {isPending
-              ? 'Guardando...'
-              : isEditing
-                ? 'Guardar cambios'
-                : 'Crear flashcard'}
+            {isPending ? 'Guardando...' : isEditing ? 'Guardar cambios' : 'Crear flashcard'}
           </Button>
         </div>
       </DialogFooter>

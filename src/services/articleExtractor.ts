@@ -148,9 +148,7 @@ function escapeXmlText(raw: string): string {
 }
 
 function escapeXmlAttr(raw: string): string {
-  return escapeXmlText(raw)
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  return escapeXmlText(raw).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function getMetaContent(doc: Document, selectors: string[]): string | null {
@@ -199,10 +197,7 @@ function resolveSafeRasterUrl(
   return resolved;
 }
 
-function resolveSafeLinkUrl(
-  raw: string | null | undefined,
-  baseUrl: string | null,
-): string | null {
+function resolveSafeLinkUrl(raw: string | null | undefined, baseUrl: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.startsWith('#')) return null;
@@ -230,8 +225,7 @@ function promoteLazyImages(doc: Document): void {
   const images = doc.querySelectorAll('img');
   for (const img of Array.from(images)) {
     const currentSrc = img.getAttribute('src')?.trim() ?? '';
-    const isPlaceholder =
-      !currentSrc || /^data:image\/(svg\+xml|gif)/i.test(currentSrc);
+    const isPlaceholder = !currentSrc || /^data:image\/(svg\+xml|gif)/i.test(currentSrc);
     if (!isPlaceholder) continue;
 
     const candidate =
@@ -293,8 +287,7 @@ function countWords(text: string): number {
 function buildExcerpt(text: string, fallback: string | null): string {
   const cleanFallback = cleanMetadataString(fallback, 260);
   const normalized = text.replace(/\s+/g, ' ').trim();
-  const source =
-    cleanFallback && cleanFallback.length >= 40 ? cleanFallback : normalized;
+  const source = cleanFallback && cleanFallback.length >= 40 ? cleanFallback : normalized;
   if (source.length <= 260) return source;
   const sliced = source.slice(0, 257);
   const lastSpace = sliced.lastIndexOf(' ');
@@ -304,7 +297,10 @@ function buildExcerpt(text: string, fallback: string | null): string {
 
 function sanitizeLanguage(raw: string | null | undefined): string {
   if (!raw) return 'es';
-  const clean = raw.trim().replace(/[^A-Za-z0-9-]/g, '').slice(0, 16);
+  const clean = raw
+    .trim()
+    .replace(/[^A-Za-z0-9-]/g, '')
+    .slice(0, 16);
   return clean.length >= 2 ? clean : 'es';
 }
 
@@ -651,25 +647,14 @@ export function extractReadableArticleFromHtml(
   }
 
   const title =
-    (cleanMetadataString(parsedTitle ?? metaTitle ?? docTitle, 512) ??
-      domainFallback) ||
+    (cleanMetadataString(parsedTitle ?? metaTitle ?? docTitle, 512) ?? domainFallback) ||
     'Artículo sin título';
-  const author =
-    cleanMetadataString(parsedAuthor ?? metaAuthor ?? metaSiteName, 256) ?? '';
-  const siteName =
-    cleanMetadataString(parsedSiteName ?? metaSiteName ?? domainFallback, 128) ??
-    '';
-  const publishedAt = formatPublishedDate(
-    parsedPublished ?? metaPublished ?? timeElDate ?? null,
-  );
+  const author = cleanMetadataString(parsedAuthor ?? metaAuthor ?? metaSiteName, 256) ?? '';
+  const siteName = cleanMetadataString(parsedSiteName ?? metaSiteName ?? domainFallback, 128) ?? '';
+  const publishedAt = formatPublishedDate(parsedPublished ?? metaPublished ?? timeElDate ?? null);
   const language = sanitizeLanguage(parsedLang ?? docLang);
 
-  const sanitized = sanitizeArticleFragment(
-    contentRoot,
-    title,
-    normalizedBase,
-    ownerDocument,
-  );
+  const sanitized = sanitizeArticleFragment(contentRoot, title, normalizedBase, ownerDocument);
   const wordCount = countWords(sanitized.plainText);
   if (wordCount === 0 && sanitized.imageUrls.length === 0) {
     throw new Error(
@@ -678,10 +663,7 @@ export function extractReadableArticleFromHtml(
   }
 
   const readingMinutes = Math.max(1, Math.round(wordCount / WORDS_PER_MINUTE));
-  const excerpt = buildExcerpt(
-    sanitized.plainText,
-    parsedExcerpt ?? metaDescription,
-  );
+  const excerpt = buildExcerpt(sanitized.plainText, parsedExcerpt ?? metaDescription);
   const leadImageUrl = metaLeadImage ?? sanitized.imageUrls[0] ?? null;
 
   return {
@@ -716,9 +698,7 @@ export function buildArticleFromManualInput(
   ownerDocument: Document = document,
 ): ExtractedWebArticle {
   if (params.rawContent.length > MAX_MANUAL_ARTICLE_CHARS) {
-    throw new Error(
-      'El contenido pegado supera el límite máximo permitido (4 MB).',
-    );
+    throw new Error('El contenido pegado supera el límite máximo permitido (4 MB).');
   }
   const raw = params.rawContent.trim();
   if (!raw) {

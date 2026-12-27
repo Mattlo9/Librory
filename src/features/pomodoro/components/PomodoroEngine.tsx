@@ -74,10 +74,7 @@ export function PomodoroEngine() {
 
       const nowMs = Date.now();
       const remainingMs = state.targetEndMs - nowMs;
-      const delayMs =
-        remainingMs <= 0
-          ? 50
-          : Math.max(50, (remainingMs % 1000) || 1000);
+      const delayMs = remainingMs <= 0 ? 50 : Math.max(50, remainingMs % 1000 || 1000);
 
       timerId = window.setTimeout(runTick, delayMs);
     };
@@ -91,8 +88,7 @@ export function PomodoroEngine() {
         return;
       }
 
-      const mayPersistFocus =
-        stateBefore.phase === 'focus' && isTauriRuntime();
+      const mayPersistFocus = stateBefore.phase === 'focus' && isTauriRuntime();
       if (mayPersistFocus) {
         suppressNoticeChime = true;
       }
@@ -111,10 +107,7 @@ export function PomodoroEngine() {
           void (async () => {
             try {
               await createStudySession(completedSession);
-              if (
-                completedNotice &&
-                usePomodoroSessionStore.getState().notice === null
-              ) {
+              if (completedNotice && usePomodoroSessionStore.getState().notice === null) {
                 usePomodoroSessionStore.setState({ notice: completedNotice });
               }
               await invalidateStudySessionMutation(queryClient);
@@ -154,10 +147,7 @@ export function PomodoroEngine() {
         triggerChimeIfNeeded();
       }
 
-      if (
-        state.status !== prevState.status ||
-        state.targetEndMs !== prevState.targetEndMs
-      ) {
+      if (state.status !== prevState.status || state.targetEndMs !== prevState.targetEndMs) {
         if (state.status === 'running') {
           scheduleNextTick();
         } else {

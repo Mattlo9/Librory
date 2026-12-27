@@ -1,9 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/query/keys';
-import type {
-  LibraryItemWithRelations,
-  LibraryViewSnapshotPayload,
-} from '@/types/domain';
+import type { LibraryItemWithRelations, LibraryViewSnapshotPayload } from '@/types/domain';
 
 export function removeItemsFromCaches(
   queryClient: QueryClient,
@@ -200,9 +197,7 @@ export function invalidateItemsDelete(
   ]);
 }
 
-export function invalidateItemsBulkStatus(
-  queryClient: QueryClient,
-): Promise<void[]> {
+export function invalidateItemsBulkStatus(queryClient: QueryClient): Promise<void[]> {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
@@ -241,9 +236,7 @@ export function invalidateShelfMutation(
     }),
   ];
   if (options?.deletedShelf) {
-    tasks.push(
-      queryClient.invalidateQueries({ queryKey: queryKeys.itemDetailRoot }),
-    );
+    tasks.push(queryClient.invalidateQueries({ queryKey: queryKeys.itemDetailRoot }));
   }
   return Promise.all(tasks);
 }
@@ -280,17 +273,12 @@ export function invalidateTagMutation(
     queryClient.invalidateQueries({ queryKey: queryKeys.statusCountsRoot }),
   ];
   if (options?.deletedTag) {
-    tasks.push(
-      queryClient.invalidateQueries({ queryKey: queryKeys.itemDetailRoot }),
-    );
+    tasks.push(queryClient.invalidateQueries({ queryKey: queryKeys.itemDetailRoot }));
   }
   return Promise.all(tasks);
 }
 
-export function invalidateTagMembership(
-  queryClient: QueryClient,
-  itemId: string,
-): Promise<void[]> {
+export function invalidateTagMembership(queryClient: QueryClient, itemId: string): Promise<void[]> {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
     queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
@@ -373,9 +361,7 @@ export function invalidateUpdateHighlight(
   ]);
 }
 
-export function invalidateDeleteHighlight(
-  queryClient: QueryClient,
-): Promise<void[]> {
+export function invalidateDeleteHighlight(queryClient: QueryClient): Promise<void[]> {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.highlights }),
     queryClient.invalidateQueries({ queryKey: queryKeys.itemHighlightsRoot }),
@@ -476,9 +462,7 @@ export function invalidateNoteMutation(
   return Promise.all(tasks);
 }
 
-export function invalidateFlashcardMutation(
-  queryClient: QueryClient,
-): Promise<void[]> {
+export function invalidateFlashcardMutation(queryClient: QueryClient): Promise<void[]> {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.flashcardsRoot }),
     queryClient.invalidateQueries({ queryKey: queryKeys.dueFlashcardsRoot }),
@@ -494,9 +478,7 @@ export function invalidateFlashcardMutation(
   ]);
 }
 
-export function invalidateFlashcardReview(
-  queryClient: QueryClient,
-): Promise<void[]> {
+export function invalidateFlashcardReview(queryClient: QueryClient): Promise<void[]> {
   return Promise.all([
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardsRoot,
@@ -512,24 +494,17 @@ export function invalidateFlashcardReview(
   ]);
 }
 
-export function invalidateStudySessionMutation(
-  queryClient: QueryClient,
-): Promise<void> {
+export function invalidateStudySessionMutation(queryClient: QueryClient): Promise<void> {
   return queryClient.invalidateQueries({
     queryKey: queryKeys.studyStatsRoot,
   });
 }
 
-export function invalidateSampleLibraryMutation(
-  queryClient: QueryClient,
-): Promise<void> {
+export function invalidateSampleLibraryMutation(queryClient: QueryClient): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: queryKeys.all });
 }
 
-export function invalidateBookIndexed(
-  queryClient: QueryClient,
-  itemId: string,
-): Promise<void[]> {
+export function invalidateBookIndexed(queryClient: QueryClient, itemId: string): Promise<void[]> {
   return Promise.all([
     queryClient.invalidateQueries({
       queryKey: queryKeys.bookIndexSummary,

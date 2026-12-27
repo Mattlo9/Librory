@@ -61,10 +61,7 @@ export interface ReaderWorkspaceState {
   pendingSplitNoteQuote: SplitNoteQuoteInsert | null;
 
   openTab: (itemId: string, options?: OpenTargetOptions) => ReaderDocumentTab;
-  updateTabMeta: (
-    tabId: string,
-    meta: { title?: string; fileFormat?: FileFormat },
-  ) => void;
+  updateTabMeta: (tabId: string, meta: { title?: string; fileFormat?: FileFormat }) => void;
   clearTabJump: (tabId: string) => void;
   setActiveTab: (tabId: string) => void;
   cycleTab: (direction: 1 | -1) => void;
@@ -98,10 +95,7 @@ function makeTabId(itemId: string): string {
 
 function clampSplitRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_RATIO;
-  return Math.min(
-    MAX_SPLIT_RATIO,
-    Math.max(MIN_SPLIT_RATIO, Math.round(ratio * 1000) / 1000),
-  );
+  return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, Math.round(ratio * 1000) / 1000));
 }
 
 function sanitizePositivePage(raw: unknown): number | undefined {
@@ -121,16 +115,12 @@ function sanitizeTabTitle(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  return trimmed.length > MAX_TAB_TITLE_LENGTH
-    ? trimmed.slice(0, MAX_TAB_TITLE_LENGTH)
-    : trimmed;
+  return trimmed.length > MAX_TAB_TITLE_LENGTH ? trimmed.slice(0, MAX_TAB_TITLE_LENGTH) : trimmed;
 }
 
 function sanitizeTabFormat(raw: unknown): FileFormat | undefined {
   if (typeof raw !== 'string') return undefined;
-  return (FILE_FORMATS as readonly string[]).includes(raw)
-    ? (raw as FileFormat)
-    : undefined;
+  return (FILE_FORMATS as readonly string[]).includes(raw) ? (raw as FileFormat) : undefined;
 }
 
 function sanitizePersistedTabs(rawTabs: unknown): ReaderDocumentTab[] {
@@ -152,9 +142,7 @@ function sanitizePersistedTabs(rawTabs: unknown): ReaderDocumentTab[] {
     const title = sanitizeTabTitle(rec.title);
     const fileFormat = sanitizeTabFormat(rec.fileFormat);
     const jumpNonce =
-      typeof rec.jumpNonce === 'number' &&
-      Number.isFinite(rec.jumpNonce) &&
-      rec.jumpNonce >= 0
+      typeof rec.jumpNonce === 'number' && Number.isFinite(rec.jumpNonce) && rec.jumpNonce >= 0
         ? Math.floor(rec.jumpNonce)
         : 0;
     out.push({
@@ -169,9 +157,7 @@ function sanitizePersistedTabs(rawTabs: unknown): ReaderDocumentTab[] {
   return out;
 }
 
-function sanitizePersistedSplitPane(
-  rawPane: unknown,
-): ReaderSplitPaneTarget | null {
+function sanitizePersistedSplitPane(rawPane: unknown): ReaderSplitPaneTarget | null {
   if (!rawPane || typeof rawPane !== 'object') return null;
   const rec = rawPane as Record<string, unknown>;
   if (rec.kind === 'book') {
@@ -179,9 +165,7 @@ function sanitizePersistedSplitPane(
     if (!itemId) return null;
     const page = sanitizePositivePage(rec.page);
     const jumpNonce =
-      typeof rec.jumpNonce === 'number' &&
-      Number.isFinite(rec.jumpNonce) &&
-      rec.jumpNonce >= 0
+      typeof rec.jumpNonce === 'number' && Number.isFinite(rec.jumpNonce) && rec.jumpNonce >= 0
         ? Math.floor(rec.jumpNonce)
         : 0;
     return {
@@ -238,9 +222,7 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
                 page: undefined,
                 searchQuery: undefined,
               };
-          const nextTabs = tabs.map((tab) =>
-            tab.id === existing.id ? updated : tab,
-          );
+          const nextTabs = tabs.map((tab) => (tab.id === existing.id ? updated : tab));
           set({
             tabs: nextTabs,
             activeTabId: updated.id,
@@ -262,14 +244,9 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
         let nextTabs = [...tabs, newTab];
         if (nextTabs.length > MAX_READER_TABS) {
           const activeId = get().activeTabId;
-          const dropIdx = nextTabs.findIndex(
-            (t) => t.id !== activeId && t.id !== newTab.id,
-          );
+          const dropIdx = nextTabs.findIndex((t) => t.id !== activeId && t.id !== newTab.id);
           if (dropIdx >= 0) {
-            nextTabs = [
-              ...nextTabs.slice(0, dropIdx),
-              ...nextTabs.slice(dropIdx + 1),
-            ];
+            nextTabs = [...nextTabs.slice(0, dropIdx), ...nextTabs.slice(dropIdx + 1)];
           } else {
             nextTabs = nextTabs.slice(nextTabs.length - MAX_READER_TABS);
           }
@@ -287,12 +264,9 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
         const { tabs } = get();
         const target = tabs.find((t) => t.id === tabId);
         if (!target) return;
-        const nextTitle =
-          meta.title !== undefined ? sanitizeTabTitle(meta.title) : target.title;
+        const nextTitle = meta.title !== undefined ? sanitizeTabTitle(meta.title) : target.title;
         const nextFormat =
-          meta.fileFormat !== undefined
-            ? sanitizeTabFormat(meta.fileFormat)
-            : target.fileFormat;
+          meta.fileFormat !== undefined ? sanitizeTabFormat(meta.fileFormat) : target.fileFormat;
         if (target.title === nextTitle && target.fileFormat === nextFormat) {
           return;
         }
@@ -302,9 +276,7 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
               ? {
                   ...t,
                   ...(nextTitle !== undefined ? { title: nextTitle } : {}),
-                  ...(nextFormat !== undefined
-                    ? { fileFormat: nextFormat }
-                    : {}),
+                  ...(nextFormat !== undefined ? { fileFormat: nextFormat } : {}),
                 }
               : t,
           ),
@@ -331,9 +303,7 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
         const nextTabs =
           activeTabId && activeTabId !== target.id
             ? tabs.map((t) =>
-                t.id === activeTabId
-                  ? { ...t, page: undefined, searchQuery: undefined }
-                  : t,
+                t.id === activeTabId ? { ...t, page: undefined, searchQuery: undefined } : t,
               )
             : tabs;
         set({
@@ -354,9 +324,7 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
         const nextTabs =
           activeTabId && activeTabId !== nextTab.id
             ? tabs.map((t) =>
-                t.id === activeTabId
-                  ? { ...t, page: undefined, searchQuery: undefined }
-                  : t,
+                t.id === activeTabId ? { ...t, page: undefined, searchQuery: undefined } : t,
               )
             : tabs;
         set({
@@ -475,9 +443,7 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
         if (activeTab.itemId === splitPane.itemId) return;
 
         // If the secondary book already lives in another tab, switch primary to it and put the old primary in secondary.
-        const existingSecondaryTab = tabs.find(
-          (t) => t.itemId === splitPane.itemId,
-        );
+        const existingSecondaryTab = tabs.find((t) => t.itemId === splitPane.itemId);
         if (existingSecondaryTab) {
           set({
             activeTabId: existingSecondaryTab.id,
@@ -550,9 +516,7 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
         const nextTabs = tabs.filter((tab) => !deletedSet.has(tab.itemId));
         const tabsChanged = nextTabs.length !== tabs.length;
         const nextSplitPane =
-          splitPane?.kind === 'book' && deletedSet.has(splitPane.itemId)
-            ? null
-            : splitPane;
+          splitPane?.kind === 'book' && deletedSet.has(splitPane.itemId) ? null : splitPane;
         const splitChanged = nextSplitPane !== splitPane;
 
         if (!tabsChanged && !splitChanged) return;
@@ -564,8 +528,7 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
           nextActiveTabId = nextTabs[0]?.id ?? null;
         }
 
-        const nextSplitOpen =
-          nextTabs.length === 0 || nextSplitPane === null ? false : splitOpen;
+        const nextSplitOpen = nextTabs.length === 0 || nextSplitPane === null ? false : splitOpen;
         set({
           tabs: nextTabs,
           activeTabId: nextActiveTabId,
@@ -615,9 +578,7 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
             ? {
                 kind: 'book' as const,
                 itemId: state.splitPane.itemId,
-                ...(state.splitPane.page !== undefined
-                  ? { page: state.splitPane.page }
-                  : {}),
+                ...(state.splitPane.page !== undefined ? { page: state.splitPane.page } : {}),
                 jumpNonce: state.splitPane.jumpNonce,
               }
             : state.splitPane?.kind === 'note'
@@ -631,8 +592,7 @@ export const useReaderWorkspaceStore = create<ReaderWorkspaceState>()(
         }
         const raw = persistedState as Record<string, unknown>;
         const tabs = sanitizePersistedTabs(raw.tabs);
-        const rawActiveId =
-          typeof raw.activeTabId === 'string' ? raw.activeTabId : null;
+        const rawActiveId = typeof raw.activeTabId === 'string' ? raw.activeTabId : null;
         const activeTabId =
           rawActiveId && tabs.some((t) => t.id === rawActiveId)
             ? rawActiveId

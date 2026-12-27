@@ -5,10 +5,7 @@ import type { IpcCommandMap } from '@/ipc/commands';
  * Checks whether the frontend is running inside a Tauri v2 WebView.
  */
 export function isTauriRuntime(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    '__TAURI_INTERNALS__' in window
-  );
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
 /**
@@ -16,9 +13,7 @@ export function isTauriRuntime(): boolean {
  */
 export async function invokeCommand<K extends keyof IpcCommandMap>(
   command: K,
-  ...args: IpcCommandMap[K]['args'] extends void
-    ? []
-    : [args: IpcCommandMap[K]['args']]
+  ...args: IpcCommandMap[K]['args'] extends void ? [] : [args: IpcCommandMap[K]['args']]
 ): Promise<IpcCommandMap[K]['result']> {
   if (!isTauriRuntime()) {
     throw new Error('SQLite y el sistema de archivos solo están disponibles dentro de Tauri.');
@@ -45,9 +40,7 @@ export async function invokeBinaryRead(
   if (!isTauriRuntime()) {
     throw new Error('El sistema de archivos local solo está disponible dentro de Tauri.');
   }
-  return args === undefined
-    ? invoke<ArrayBuffer>(command)
-    : invoke<ArrayBuffer>(command, args);
+  return args === undefined ? invoke<ArrayBuffer>(command) : invoke<ArrayBuffer>(command, args);
 }
 
 /**

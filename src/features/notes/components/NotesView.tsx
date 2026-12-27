@@ -1,13 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, FileText, NotebookPen, Plus } from 'lucide-react';
-import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
@@ -53,10 +46,7 @@ import {
 import { usePomodoroBookOptions } from '@/features/stats/hooks/useStudyStats';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { queryKeys } from '@/query/keys';
-import {
-  getNoteById,
-  normalizeNoteTags,
-} from '@/services/noteRepository';
+import { getNoteById, normalizeNoteTags } from '@/services/noteRepository';
 import { useNavigationStore } from '@/store/navigationStore';
 import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import type {
@@ -107,8 +97,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const [viewMode, setViewMode] = useState<NoteEditorViewMode>('split');
   const [draft, setDraft] = useState<NoteDraft | null>(null);
   const [tagInput, setTagInput] = useState('');
-  const [notePendingDelete, setNotePendingDelete] =
-    useState<NoteMetaWithItem | null>(null);
+  const [notePendingDelete, setNotePendingDelete] = useState<NoteMetaWithItem | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const noteDetailQuery = useNoteDetail(selectedNoteId);
@@ -180,20 +169,15 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       const updatedAt = new Date().toISOString();
 
       const applyPatchToMeta = (meta: NoteMetaWithItem): NoteMetaWithItem => {
-        const nextItemId =
-          patch.item_id !== undefined ? patch.item_id : meta.item_id;
+        const nextItemId = patch.item_id !== undefined ? patch.item_id : meta.item_id;
         const matchedBook =
           patch.item_id !== undefined && nextItemId
             ? bookOptionsRef.current.find((b) => b.id === nextItemId)
             : null;
         return {
           ...meta,
-          ...(patch.title !== undefined
-            ? { title: patch.title.trim() || 'Nota sin título' }
-            : {}),
-          ...(patch.content !== undefined
-            ? { snippet: patch.content.slice(0, 180) }
-            : {}),
+          ...(patch.title !== undefined ? { title: patch.title.trim() || 'Nota sin título' } : {}),
+          ...(patch.content !== undefined ? { snippet: patch.content.slice(0, 180) } : {}),
           ...(patch.folder !== undefined ? { folder: patch.folder.trim() } : {}),
           ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
           item_id: nextItemId,
@@ -214,23 +198,18 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       };
 
       queryClient.setQueryData<NoteMetaWithItem[]>(queryKeys.notesMeta, (prev) =>
-        prev?.map((entry) =>
-          entry.id === noteId ? applyPatchToMeta(entry) : entry,
-        ),
+        prev?.map((entry) => (entry.id === noteId ? applyPatchToMeta(entry) : entry)),
       );
 
-      queryClient.setQueryData<NoteWithItem | null>(
-        queryKeys.noteDetail(noteId),
-        (prev) => {
-          if (!prev) return prev;
-          const nextMeta = applyPatchToMeta(toNoteMeta(prev));
-          return {
-            ...prev,
-            ...nextMeta,
-            ...(patch.content !== undefined ? { content: patch.content } : {}),
-          };
-        },
-      );
+      queryClient.setQueryData<NoteWithItem | null>(queryKeys.noteDetail(noteId), (prev) => {
+        if (!prev) return prev;
+        const nextMeta = applyPatchToMeta(toNoteMeta(prev));
+        return {
+          ...prev,
+          ...nextMeta,
+          ...(patch.content !== undefined ? { content: patch.content } : {}),
+        };
+      });
     },
     [queryClient],
   );
@@ -244,14 +223,11 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     getPendingPatch,
     getNoteStatus,
   } = useNoteAutosave({
-    persist: (noteId, patch) =>
-      updateMutateAsyncRef.current({ id: noteId, patch }),
+    persist: (noteId, patch) => updateMutateAsyncRef.current({ id: noteId, patch }),
     onOptimisticPatch: applyOptimisticCachePatch,
     onError: (_noteId, error) => {
       console.error('Error guardando nota:', error);
-      showFeedbackRef.current(
-        'No se pudo guardar la nota. Revisa el botón Reintentar.',
-      );
+      showFeedbackRef.current('No se pudo guardar la nota. Revisa el botón Reintentar.');
     },
   });
 
@@ -301,11 +277,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       if (bookFilterId === '__none__' && note.item_id !== null) {
         return false;
       }
-      if (
-        bookFilterId !== 'all' &&
-        bookFilterId !== '__none__' &&
-        note.item_id !== bookFilterId
-      ) {
+      if (bookFilterId !== 'all' && bookFilterId !== '__none__' && note.item_id !== bookFilterId) {
         return false;
       }
       return true;
@@ -333,8 +305,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     }
     if (
       selectedNoteId &&
-      (allNotes.some((n) => n.id === selectedNoteId) ||
-        selectedNote?.id === selectedNoteId)
+      (allNotes.some((n) => n.id === selectedNoteId) || selectedNote?.id === selectedNoteId)
     ) {
       return;
     }
@@ -370,10 +341,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       content: pendingPatch?.content ?? selectedNote.content,
       folder: pendingPatch?.folder ?? selectedNote.folder,
       tags: pendingPatch?.tags ?? selectedNote.tags,
-      itemId:
-        pendingPatch?.item_id !== undefined
-          ? pendingPatch.item_id
-          : selectedNote.item_id,
+      itemId: pendingPatch?.item_id !== undefined ? pendingPatch.item_id : selectedNote.item_id,
     };
     draftRef.current = nextDraft;
     setDraft(nextDraft);
@@ -393,9 +361,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     return {
       id: draftId,
       title: draftTitle,
-      snippet: deferredPreviewContent
-        ? buildNoteSnippet(deferredPreviewContent)
-        : 'Nota vacía',
+      snippet: deferredPreviewContent ? buildNoteSnippet(deferredPreviewContent) : 'Nota vacía',
       folder: draftFolder,
       itemId: draftItemId,
     };
@@ -437,13 +403,9 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     async (prefillTitle?: string) => {
       await flushPendingSave();
       const defaultFolder =
-        folderFilter !== 'all' && folderFilter !== '__root__'
-          ? folderFilter
-          : '';
+        folderFilter !== 'all' && folderFilter !== '__root__' ? folderFilter : '';
       const defaultItemId =
-        bookFilterId !== 'all' && bookFilterId !== '__none__'
-          ? bookFilterId
-          : null;
+        bookFilterId !== 'all' && bookFilterId !== '__none__' ? bookFilterId : null;
 
       const created = await createMutateAsyncRef.current({
         title: prefillTitle?.trim() || 'Nueva nota',
@@ -468,13 +430,9 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     async (templateId: NoteTemplateId) => {
       await flushPendingSave();
       const activeFolder =
-        folderFilter !== 'all' && folderFilter !== '__root__'
-          ? folderFilter
-          : undefined;
+        folderFilter !== 'all' && folderFilter !== '__root__' ? folderFilter : undefined;
       const defaultItemId =
-        bookFilterId !== 'all' && bookFilterId !== '__none__'
-          ? bookFilterId
-          : null;
+        bookFilterId !== 'all' && bookFilterId !== '__none__' ? bookFilterId : null;
 
       const created = await createMutateAsyncRef.current(
         buildCreateNoteInputFromTemplate(templateId, {
@@ -530,10 +488,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       const targetLine = lines[lineIndex];
       if (targetLine === undefined) return;
 
-      const updatedLine = targetLine.replace(
-        CHECKLIST_LINE_RE,
-        `$1${checked ? 'x' : ' '}$2`,
-      );
+      const updatedLine = targetLine.replace(CHECKLIST_LINE_RE, `$1${checked ? 'x' : ' '}$2`);
       if (updatedLine === targetLine) return;
 
       lines[lineIndex] = updatedLine;
@@ -549,8 +504,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       const textarea = textareaRef.current;
 
       if (!textarea) {
-        const prefix =
-          current.content && !current.content.endsWith('\n') ? '\n\n' : '';
+        const prefix = current.content && !current.content.endsWith('\n') ? '\n\n' : '';
         scheduleDraftPatch({ content: `${current.content}${prefix}${snippet}` });
         return;
       }
@@ -574,8 +528,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         nextCursorStart = start + wrapSelection.before.length;
         nextCursorEnd = nextCursorStart + inner.length;
       } else {
-        nextContent =
-          current.content.slice(0, start) + snippet + current.content.slice(end);
+        nextContent = current.content.slice(0, start) + snippet + current.content.slice(end);
         nextCursorStart = start + snippet.length;
         nextCursorEnd = nextCursorStart;
       }
@@ -608,13 +561,9 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       tags: currentDraft.tags,
       item_id: currentDraft.itemId,
       item_title:
-        currentDraft.itemId === note.item_id
-          ? note.item_title
-          : (matchedBook?.title ?? null),
+        currentDraft.itemId === note.item_id ? note.item_title : (matchedBook?.title ?? null),
       item_author:
-        currentDraft.itemId === note.item_id
-          ? note.item_author
-          : (matchedBook?.author ?? null),
+        currentDraft.itemId === note.item_id ? note.item_author : (matchedBook?.author ?? null),
     };
   }, []);
 
@@ -647,9 +596,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
           showFeedback('Nota exportada en formato Markdown.');
         }
       } catch (error) {
-        showFeedback(
-          error instanceof Error ? error.message : 'No se pudo exportar la nota.',
-        );
+        showFeedback(error instanceof Error ? error.message : 'No se pudo exportar la nota.');
       }
     },
     [flushPendingSave, loadFullNoteForAction, resolveNoteSnapshot, showFeedback],
@@ -686,11 +633,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         });
         showFeedback(nextPinned ? 'Nota fijada.' : 'Nota desfijada.');
       } catch (error) {
-        showFeedback(
-          error instanceof Error
-            ? error.message
-            : 'No se pudo actualizar la nota.',
-        );
+        showFeedback(error instanceof Error ? error.message : 'No se pudo actualizar la nota.');
       }
     },
     [flushPendingSave, showFeedback],
@@ -713,11 +656,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         setSelectedNoteId(created.id);
         showFeedback('Nota duplicada.');
       } catch (error) {
-        showFeedback(
-          error instanceof Error
-            ? error.message
-            : 'No se pudo duplicar la nota.',
-        );
+        showFeedback(error instanceof Error ? error.message : 'No se pudo duplicar la nota.');
       }
     },
     [loadFullNoteForAction, showFeedback],
@@ -748,11 +687,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         );
       }
     } catch (error) {
-      showFeedback(
-        error instanceof Error
-          ? error.message
-          : 'No se pudo exportar la bóveda.',
-      );
+      showFeedback(error instanceof Error ? error.message : 'No se pudo exportar la bóveda.');
     }
   }, [allNotes.length, flushPendingSave, showFeedback]);
 
@@ -957,16 +892,12 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
                       {NOTE_TEMPLATES.map((template) => (
                         <DropdownMenuItem
                           key={template.id}
-                          onSelect={() =>
-                            void handleCreateFromTemplate(template.id)
-                          }
+                          onSelect={() => void handleCreateFromTemplate(template.id)}
                           className="flex items-start gap-2 py-2"
                         >
                           <FileText className="mt-0.5 size-3.5 shrink-0 text-accent-brand" />
                           <div className="min-w-0">
-                            <p className="text-xs font-medium text-foreground">
-                              {template.name}
-                            </p>
+                            <p className="text-xs font-medium text-foreground">{template.name}</p>
                             <p className="text-[10.5px] text-muted-foreground">
                               {template.description}
                             </p>
@@ -1013,9 +944,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
             onOpenReader={onOpenReader}
             onSelectNote={selectNote}
             onOpenBesideReader={
-              selectedNote.item_id || readerTabsCount > 0
-                ? onOpenBesideReaderClick
-                : undefined
+              selectedNote.item_id || readerTabsCount > 0 ? onOpenBesideReaderClick : undefined
             }
           />
         )}

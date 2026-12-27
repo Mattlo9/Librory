@@ -16,8 +16,7 @@ const RATING_META: Array<{
     rating: 1,
     label: 'Otra vez',
     shortcut: '1',
-    className:
-      'border-rose-500/30 hover:border-rose-500/60 hover:bg-rose-500/10 text-foreground',
+    className: 'border-rose-500/30 hover:border-rose-500/60 hover:bg-rose-500/10 text-foreground',
   },
   {
     rating: 2,
@@ -60,12 +59,7 @@ export const ReviewRatingBar = memo(function ReviewRatingBar({
   if (!revealed) {
     return (
       <div className="flex flex-col items-center gap-2">
-        <Button
-          type="button"
-          size="lg"
-          onClick={onReveal}
-          className="w-full max-w-xs gap-2"
-        >
+        <Button type="button" size="lg" onClick={onReveal} className="w-full max-w-xs gap-2">
           <Eye className="size-4" />
           <span>Mostrar respuesta</span>
           <Kbd className="ml-1 border border-primary-foreground/25 bg-primary-foreground/15 px-1.5 font-mono text-[10px] text-primary-foreground">
@@ -80,8 +74,7 @@ export const ReviewRatingBar = memo(function ReviewRatingBar({
     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
       {RATING_META.map((opt) => {
         const previewDays = ratingPreviewDays?.[opt.rating - 1];
-        const intervalLabel =
-          previewDays !== undefined ? formatIntervalShort(previewDays) : '—';
+        const intervalLabel = previewDays !== undefined ? formatIntervalShort(previewDays) : '—';
         return (
           <button
             key={opt.rating}

@@ -1,9 +1,4 @@
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isTauriRuntime } from '@/ipc/client';
 import { sanitizeFtsQuery } from '@/lib/text';
 import { invalidateNoteMutation } from '@/query/invalidations';
@@ -60,9 +55,10 @@ export function toNoteMeta(note: NoteWithItem): NoteMetaWithItem {
   };
 }
 
-function upsertNoteInList<
-  T extends { id: string; is_pinned: number; updated_at: string },
->(list: T[] | undefined, note: T): T[] | undefined {
+function upsertNoteInList<T extends { id: string; is_pinned: number; updated_at: string }>(
+  list: T[] | undefined,
+  note: T,
+): T[] | undefined {
   if (!list) return list;
   const next = list.filter((entry) => entry.id !== note.id);
   next.push(note);
@@ -79,10 +75,7 @@ function shallowEqualTags(a: string[], b: string[]): boolean {
   return true;
 }
 
-function areMetaVisibleFieldsEqual(
-  prev: NoteMetaWithItem,
-  next: NoteMetaWithItem,
-): boolean {
+function areMetaVisibleFieldsEqual(prev: NoteMetaWithItem, next: NoteMetaWithItem): boolean {
   return (
     prev.is_pinned === next.is_pinned &&
     prev.title === next.title &&
@@ -100,9 +93,7 @@ function hasWikilinkDelimiters(text: string | undefined): boolean {
   return Boolean(text && (text.includes('[[') || text.includes(']]')));
 }
 
-function patchNoteListInPlace<
-  T extends { id: string; is_pinned: number; updated_at: string },
->(
+function patchNoteListInPlace<T extends { id: string; is_pinned: number; updated_at: string }>(
   list: T[] | undefined,
   updated: T,
   isUnchanged?: (prev: T, next: T) => boolean,
@@ -115,12 +106,9 @@ function patchNoteListInPlace<
   const prevNeighbor = idx > 0 ? list[idx - 1] : undefined;
   const nextNeighbor = idx < list.length - 1 ? list[idx + 1] : undefined;
   const outOfOrder =
-    (prev.is_pinned !== updated.is_pinned ||
-      prev.updated_at !== updated.updated_at) &&
-    ((prevNeighbor !== undefined &&
-      compareNotesByOrder(prevNeighbor, updated) > 0) ||
-      (nextNeighbor !== undefined &&
-        compareNotesByOrder(updated, nextNeighbor) > 0));
+    (prev.is_pinned !== updated.is_pinned || prev.updated_at !== updated.updated_at) &&
+    ((prevNeighbor !== undefined && compareNotesByOrder(prevNeighbor, updated) > 0) ||
+      (nextNeighbor !== undefined && compareNotesByOrder(updated, nextNeighbor) > 0));
 
   if (!outOfOrder && isUnchanged?.(prev, updated)) {
     return list;
@@ -184,10 +172,7 @@ export function useItemNotesCount(itemId: string | null | undefined) {
   });
 }
 
-export function useItemNotes(
-  itemId: string | null | undefined,
-  enabled = true,
-) {
+export function useItemNotes(itemId: string | null | undefined, enabled = true) {
   const tauriActive = isTauriRuntime();
   return useQuery({
     queryKey: queryKeys.itemNotes(itemId ?? ''),
@@ -209,15 +194,8 @@ export function useSearchNotesFts(
   const limit = options?.limit ?? 50;
 
   return useQuery({
-    queryKey: queryKeys.searchNotesFts(
-      normalized,
-      folder,
-      itemId,
-      unlinkedOnly,
-      limit,
-    ),
-    queryFn: () =>
-      searchNotesFts(query, { folder, itemId, unlinkedOnly, limit }),
+    queryKey: queryKeys.searchNotesFts(normalized, folder, itemId, unlinkedOnly, limit),
+    queryFn: () => searchNotesFts(query, { folder, itemId, unlinkedOnly, limit }),
     enabled: tauriActive && enabled && normalized.length > 0,
     placeholderData: keepPreviousData,
     gcTime: FTS_GC_TIME,
@@ -231,9 +209,8 @@ export function useCreateNote() {
     onSuccess: (createdNote, variables) => {
       if (createdNote) {
         const meta = toNoteMeta(createdNote);
-        queryClient.setQueryData<NoteMetaWithItem[]>(
-          queryKeys.notesMeta,
-          (prev) => upsertNoteInList(prev, meta),
+        queryClient.setQueryData<NoteMetaWithItem[]>(queryKeys.notesMeta, (prev) =>
+          upsertNoteInList(prev, meta),
         );
         queryClient.setQueryData<NoteWithItem[]>(queryKeys.notes, (prev) =>
           upsertNoteInList(prev, createdNote),
@@ -247,9 +224,8 @@ export function useCreateNote() {
             queryKeys.itemNotes(createdNote.item_id),
             (prev) => upsertNoteInList(prev, createdNote),
           );
-          queryClient.setQueryData<number>(
-            queryKeys.itemNotesCount(createdNote.item_id),
-            (prev) => (typeof prev === 'number' ? prev + 1 : prev),
+          queryClient.setQueryData<number>(queryKeys.itemNotesCount(createdNote.item_id), (prev) =>
+            typeof prev === 'number' ? prev + 1 : prev,
           );
         }
 
@@ -300,8 +276,7 @@ export function useCreateNote() {
 export function useUpdateNote() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, patch }: { id: string; patch: UpdateNoteInput }) =>
-      updateNote(id, patch),
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateNoteInput }) => updateNote(id, patch),
     onSuccess: (updatedNote, variables) => {
       const invalidations: Array<Promise<unknown>> = [
         queryClient.invalidateQueries({
@@ -315,9 +290,8 @@ export function useUpdateNote() {
           queryKeys.noteDetail(updatedNote.id),
         );
         const meta = toNoteMeta(updatedNote);
-        queryClient.setQueryData<NoteMetaWithItem[]>(
-          queryKeys.notesMeta,
-          (prev) => patchNoteListInPlace(prev, meta, areMetaVisibleFieldsEqual),
+        queryClient.setQueryData<NoteMetaWithItem[]>(queryKeys.notesMeta, (prev) =>
+          patchNoteListInPlace(prev, meta, areMetaVisibleFieldsEqual),
         );
         queryClient.setQueryData<NoteWithItem[]>(queryKeys.notes, (prev) =>
           patchNoteListInPlace(prev, updatedNote),
@@ -359,9 +333,7 @@ export function useUpdateNote() {
           );
         }
       } else {
-        invalidations.push(
-          invalidateNoteMutation(queryClient, { noteId: variables.id }),
-        );
+        invalidations.push(invalidateNoteMutation(queryClient, { noteId: variables.id }));
       }
 
       void Promise.all(invalidations);

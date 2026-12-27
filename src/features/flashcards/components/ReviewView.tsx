@@ -1,12 +1,4 @@
-import {
-  Brain,
-  Check,
-  Download,
-  Flame,
-  Layers,
-  Plus,
-  Sparkles,
-} from 'lucide-react';
+import { Brain, Check, Download, Flame, Layers, Plus, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -44,11 +36,8 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
   const [editorOpen, setEditorOpen] = useState(false);
-  const [editingCard, setEditingCard] = useState<FlashcardWithItem | null>(
-    null,
-  );
-  const [sourceHighlight, setSourceHighlight] =
-    useState<FlashcardHighlightSource | null>(null);
+  const [editingCard, setEditingCard] = useState<FlashcardWithItem | null>(null);
+  const [sourceHighlight, setSourceHighlight] = useState<FlashcardHighlightSource | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [notice, setNotice] = useState<{
     kind: 'success' | 'error';
@@ -101,10 +90,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
 
   const activeCardCountForAnki = useMemo(() => {
     if (!hasLoadedAllCards) {
-      return Math.max(
-        0,
-        (stats?.totalCards ?? 0) - (stats?.suspendedCards ?? 0),
-      );
+      return Math.max(0, (stats?.totalCards ?? 0) - (stats?.suspendedCards ?? 0));
     }
     const active = allCards.filter((c) => c.is_suspended === 0);
     if (!selectedItemId) return active.length;
@@ -123,14 +109,11 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
     setEditorOpen(true);
   }, []);
 
-  const handleCreateFromHighlight = useCallback(
-    (source: FlashcardHighlightSource) => {
-      setEditingCard(null);
-      setSourceHighlight(source);
-      setEditorOpen(true);
-    },
-    [],
-  );
+  const handleCreateFromHighlight = useCallback((source: FlashcardHighlightSource) => {
+    setEditingCard(null);
+    setSourceHighlight(source);
+    setEditorOpen(true);
+  }, []);
 
   const handleExportAnki = useCallback(async () => {
     if (activeCardCountForAnki === 0 || isExporting) return;
@@ -153,9 +136,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
     }
   }, [activeCardCountForAnki, isExporting, selectedItemId, showNotice]);
 
-  const dueCountForTab = selectedItemId
-    ? dueCards.length
-    : (stats?.dueToday ?? dueCards.length);
+  const dueCountForTab = selectedItemId ? dueCards.length : (stats?.dueToday ?? dueCards.length);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 px-6 py-7">
@@ -164,34 +145,26 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
         className="grid grid-cols-2 gap-3 sm:grid-cols-4"
       >
         <div className="rounded-xl border border-border bg-card px-4 py-3">
-          <p className="text-[11px] font-medium text-muted-foreground">
-            Pendientes hoy
-          </p>
+          <p className="text-[11px] font-medium text-muted-foreground">Pendientes hoy</p>
           <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">
             {stats?.dueToday ?? 0}
           </p>
         </div>
         <div className="rounded-xl border border-border bg-card px-4 py-3">
-          <p className="text-[11px] font-medium text-muted-foreground">
-            Repasadas hoy
-          </p>
+          <p className="text-[11px] font-medium text-muted-foreground">Repasadas hoy</p>
           <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">
             {stats?.reviewedToday ?? 0}
           </p>
         </div>
         <div className="rounded-xl border border-border bg-card px-4 py-3">
-          <p className="text-[11px] font-medium text-muted-foreground">
-            Racha actual
-          </p>
+          <p className="text-[11px] font-medium text-muted-foreground">Racha actual</p>
           <p className="mt-1 inline-flex items-center gap-1.5 font-mono text-2xl font-semibold tabular-nums text-foreground">
             <Flame className="size-4 text-amber-500" />
             <span>{stats?.reviewStreakDays ?? 0} d</span>
           </p>
         </div>
         <div className="rounded-xl border border-border bg-card px-4 py-3">
-          <p className="text-[11px] font-medium text-muted-foreground">
-            Retención (30 d)
-          </p>
+          <p className="text-[11px] font-medium text-muted-foreground">Retención (30 d)</p>
           <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">
             {stats ? `${stats.retentionRate30d}%` : '0%'}
           </p>
@@ -275,11 +248,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
             <select
               aria-label="Filtrar repaso por libro"
               value={selectedItemId ?? 'all'}
-              onChange={(e) =>
-                setSelectedItemId(
-                  e.target.value === 'all' ? null : e.target.value,
-                )
-              }
+              onChange={(e) => setSelectedItemId(e.target.value === 'all' ? null : e.target.value)}
               className="h-8 max-w-[200px] rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:border-ring"
             >
               <option value="all">Todos los libros</option>
@@ -339,9 +308,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
               : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
           )}
         >
-          {notice.kind === 'success' ? (
-            <Check className="size-3.5 shrink-0" />
-          ) : null}
+          {notice.kind === 'success' ? <Check className="size-3.5 shrink-0" /> : null}
           <span>{notice.text}</span>
         </div>
       ) : null}

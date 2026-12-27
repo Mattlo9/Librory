@@ -79,10 +79,7 @@ export class NoteAutosaveQueue {
         } catch (error) {
           if (!this.discardedIds.has(noteId)) {
             const newerPatch = this.dirtyById.get(noteId);
-            this.dirtyById.set(
-              noteId,
-              newerPatch ? { ...patch, ...newerPatch } : patch,
-            );
+            this.dirtyById.set(noteId, newerPatch ? { ...patch, ...newerPatch } : patch);
             this.errorById.add(noteId);
             this.onError?.(noteId, error);
           }
@@ -100,10 +97,7 @@ export class NoteAutosaveQueue {
   }
 
   async flushAll(): Promise<void> {
-    const ids = new Set<string>([
-      ...this.dirtyById.keys(),
-      ...this.inFlightById.keys(),
-    ]);
+    const ids = new Set<string>([...this.dirtyById.keys(), ...this.inFlightById.keys()]);
     if (ids.size === 0) return;
     await Promise.all(Array.from(ids, (id) => this.flushNote(id)));
   }
