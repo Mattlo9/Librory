@@ -4,10 +4,7 @@ import { lazy, Suspense, useEffect, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  findCachedItemById,
-  useItemDetail,
-} from '@/features/library/hooks/useLibraryQueries';
+import { findCachedItemById, useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import type { ReaderSelectionPromptState } from '@/features/reader/components/ReaderShell';
 import { warmupSharedPdfEngine } from '@/features/reader/lib/pdfEnginePool';
 import { usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
@@ -89,9 +86,7 @@ export function BookReaderView({
   useEffect(() => {
     if (embedded) return;
     if (item) {
-      usePomodoroSessionStore
-        .getState()
-        .setReaderBook({ id: item.id, title: item.title });
+      usePomodoroSessionStore.getState().setReaderBook({ id: item.id, title: item.title });
     } else {
       usePomodoroSessionStore.getState().setReaderBook(null);
     }

@@ -118,17 +118,20 @@ jobs:
       - name: Frontend security audit (bun audit)
         run: bun audit
 
-      - name: Run frontend lint
+      - name: Run frontend lint (Oxlint)
         run: bun run lint
 
-      - name: Run frontend typecheck
-        run: bun run typecheck
+      - name: Run frontend format check (Bun fmt)
+        run: bun run fmt:check
+
+      - name: Run frontend typecheck (Bun check)
+        run: bun run check
 
       - name: Run frontend tests
-        run: bun test
+        run: bun test --isolate
 
       - name: Verify IPC contract
-        run: node scripts/verify-ipc-contract.mjs
+        run: bun scripts/verify-ipc-contract.mjs
 
       - name: Run Rust formatting check
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
@@ -159,8 +162,8 @@ jobs:
 
       - name: Verify prebuilt frontend bundles
         run: |
-          node scripts/smoke-dist.mjs dist-windows windows
-          node scripts/smoke-dist.mjs dist-unix unix
+          bun scripts/smoke-dist.mjs dist-windows windows
+          bun scripts/smoke-dist.mjs dist-unix unix
 
       - name: Upload Windows frontend bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

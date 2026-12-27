@@ -56,8 +56,7 @@ export function useReaderProgress({
       itemId !== null &&
       itemLastOpenedAt !== null &&
       itemPageCount > 0 &&
-      (persistedProgressRef.current === null ||
-        persistedProgressRef.current.itemId !== itemId)
+      (persistedProgressRef.current === null || persistedProgressRef.current.itemId !== itemId)
     ) {
       persistedProgressRef.current = {
         itemId,

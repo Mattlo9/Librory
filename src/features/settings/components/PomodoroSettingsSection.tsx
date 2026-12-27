@@ -1,10 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import {
-  POMODORO_PHASE_MAX_MINUTES,
-  usePomodoroSessionStore,
-} from '@/store/pomodoroSessionStore';
+import { POMODORO_PHASE_MAX_MINUTES, usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 
 const PRESETS = [
@@ -22,14 +19,7 @@ interface NumericSettingProps {
   onCommit: (next: number) => void;
 }
 
-function NumericSettingField({
-  id,
-  label,
-  value,
-  min,
-  max,
-  onCommit,
-}: NumericSettingProps) {
+function NumericSettingField({ id, label, value, min, max, onCommit }: NumericSettingProps) {
   const [draft, setDraft] = useState(String(value));
 
   useEffect(() => {
@@ -74,9 +64,7 @@ export function PomodoroSettingsSection() {
   const focusMinutes = usePreferencesStore((s) => s.focusMinutes);
   const shortBreakMinutes = usePreferencesStore((s) => s.shortBreakMinutes);
   const longBreakMinutes = usePreferencesStore((s) => s.longBreakMinutes);
-  const cyclesBeforeLongBreak = usePreferencesStore(
-    (s) => s.cyclesBeforeLongBreak,
-  );
+  const cyclesBeforeLongBreak = usePreferencesStore((s) => s.cyclesBeforeLongBreak);
   const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
   const autoStartNext = usePreferencesStore((s) => s.autoStartNext);
 
@@ -97,23 +85,18 @@ export function PomodoroSettingsSection() {
             Pomodoro y enfoque
           </h2>
           <p className="text-xs text-muted-foreground">
-            Duraciones predeterminadas, ciclos y comportamiento del
-            temporizador.
+            Duraciones predeterminadas, ciclos y comportamiento del temporizador.
           </p>
         </div>
 
         <div className="flex items-center gap-1.5">
           {PRESETS.map((preset) => {
-            const active =
-              focusMinutes === preset.focus &&
-              shortBreakMinutes === preset.short;
+            const active = focusMinutes === preset.focus && shortBreakMinutes === preset.short;
             return (
               <button
                 key={preset.label}
                 type="button"
-                onClick={() =>
-                  applyPreset(preset.focus, preset.short, preset.long)
-                }
+                onClick={() => applyPreset(preset.focus, preset.short, preset.long)}
                 className={cn(
                   'rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors',
                   active
@@ -164,42 +147,49 @@ export function PomodoroSettingsSection() {
       </div>
 
       <div className="mt-4 divide-y divide-border/60 border-t border-border/60">
-        <label className="flex cursor-pointer items-center justify-between gap-3 py-3">
+        <div className="flex items-center justify-between gap-3 py-3">
           <div>
-            <span className="block text-xs font-medium text-foreground">
+            <label
+              htmlFor="settings-pomo-autostart"
+              className="block cursor-pointer text-xs font-medium text-foreground"
+            >
               Iniciar siguiente fase automáticamente
-            </span>
-            <span className="text-[11px] text-muted-foreground">
-              Al terminar un bloque de enfoque o descanso, comienza el siguiente
-              sin esperar clic.
-            </span>
+            </label>
+            <p id="settings-pomo-autostart-desc" className="text-[11px] text-muted-foreground">
+              Al terminar un bloque de enfoque o descanso, comienza el siguiente sin esperar clic.
+            </p>
           </div>
           <input
+            id="settings-pomo-autostart"
             type="checkbox"
+            aria-describedby="settings-pomo-autostart-desc"
             checked={autoStartNext}
-            onChange={(e) =>
-              updateSettings({ autoStartNext: e.target.checked })
-            }
-            className="size-4 accent-emerald-600"
+            onChange={(e) => updateSettings({ autoStartNext: e.target.checked })}
+            className="size-4 cursor-pointer accent-emerald-600"
           />
-        </label>
+        </div>
 
-        <label className="flex cursor-pointer items-center justify-between gap-3 py-3 last:pb-0">
+        <div className="flex items-center justify-between gap-3 py-3 last:pb-0">
           <div>
-            <span className="block text-xs font-medium text-foreground">
+            <label
+              htmlFor="settings-pomo-sound"
+              className="block cursor-pointer text-xs font-medium text-foreground"
+            >
               Sonido suave al terminar
-            </span>
-            <span className="text-[11px] text-muted-foreground">
+            </label>
+            <p id="settings-pomo-sound-desc" className="text-[11px] text-muted-foreground">
               Reproduce un aviso sintetizado offline al completar una fase.
-            </span>
+            </p>
           </div>
           <input
+            id="settings-pomo-sound"
             type="checkbox"
+            aria-describedby="settings-pomo-sound-desc"
             checked={soundEnabled}
             onChange={(e) => updateSettings({ soundEnabled: e.target.checked })}
-            className="size-4 accent-emerald-600"
+            className="size-4 cursor-pointer accent-emerald-600"
           />
-        </label>
+        </div>
       </div>
     </section>
   );

@@ -142,8 +142,7 @@ export function splitHref(href: string): {
   const withoutHash = hashIndex >= 0 ? href.slice(0, hashIndex) : href;
   const hashPart = hashIndex >= 0 ? href.slice(hashIndex + 1) : null;
   const queryIndex = withoutHash.indexOf('?');
-  const pathPart =
-    queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+  const pathPart = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
   return {
     pathPart,
     hashPart: hashPart ? decodeSafe(hashPart) : null,
@@ -156,9 +155,7 @@ export function resolveRelativePath(baseFilePath: string, href: string): string 
   const normalizedBase = baseFilePath.replace(/\\/g, '/').replace(/^\/+/, '');
   const lastSlash = normalizedBase.lastIndexOf('/');
   const baseParts =
-    lastSlash >= 0
-      ? normalizedBase.slice(0, lastSlash).split('/').filter(Boolean)
-      : [];
+    lastSlash >= 0 ? normalizedBase.slice(0, lastSlash).split('/').filter(Boolean) : [];
 
   for (const segment of decoded.split('/')) {
     if (!segment || segment === '.') continue;
@@ -172,10 +169,7 @@ export function resolveRelativePath(baseFilePath: string, href: string): string 
   return baseParts.join('/');
 }
 
-function getElementsByLocalName(
-  root: Document | Element,
-  localName: string,
-): Element[] {
+function getElementsByLocalName(root: Document | Element, localName: string): Element[] {
   const byNs = root.getElementsByTagNameNS('*', localName);
   if (byNs.length > 0) {
     return Array.from(byNs);
@@ -183,10 +177,7 @@ function getElementsByLocalName(
   return Array.from(root.getElementsByTagName(localName));
 }
 
-function getAttributeByLocalName(
-  el: Element,
-  targetLocalName: string,
-): string | null {
+function getAttributeByLocalName(el: Element, targetLocalName: string): string | null {
   const direct = el.getAttribute(targetLocalName);
   if (direct !== null) return direct;
   const attrs = el.attributes;
@@ -199,10 +190,7 @@ function getAttributeByLocalName(
   return null;
 }
 
-function sanitizePositiveIntAttr(
-  raw: string | null,
-  max: number,
-): string | null {
+function sanitizePositiveIntAttr(raw: string | null, max: number): string | null {
   if (!raw) return null;
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed < 1 || parsed > max) return null;
@@ -226,15 +214,9 @@ function getSharedDomParser(): DOMParser {
  * (XHTML first, HTML fallback). Callers may still pass an explicit parser
  * instance (for example, from an isolated test Window).
  */
-export function parseChapterDocument(
-  rawMarkup: string,
-  parser?: DOMParser,
-): Document {
+export function parseChapterDocument(rawMarkup: string, parser?: DOMParser): Document {
   const activeParser = parser ?? getSharedDomParser();
-  const xhtmlDoc = activeParser.parseFromString(
-    rawMarkup,
-    'application/xhtml+xml',
-  );
+  const xhtmlDoc = activeParser.parseFromString(rawMarkup, 'application/xhtml+xml');
   if (xhtmlDoc.getElementsByTagName('parsererror').length === 0) {
     return xhtmlDoc;
   }
@@ -280,10 +262,7 @@ export function sanitizeChapterMarkupToHtml(
       }
       chapterDataUriChars += trimmed.length;
       resolvedSrc = trimmed;
-    } else if (
-      !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) &&
-      !trimmed.startsWith('//')
-    ) {
+    } else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !trimmed.startsWith('//')) {
       const imgZipPath = resolveRelativePath(chapterZipPath, trimmed);
       resolvedSrc = resolveRasterImageUrl(imgZipPath);
     }
@@ -368,8 +347,7 @@ export function sanitizeChapterMarkupToHtml(
 
     // Store original anchor IDs in `data-epub-id` instead of live `id`/`name` to prevent DOM Clobbering.
     const rawAnchorId =
-      getAttributeByLocalName(sourceEl, 'id') ??
-      getAttributeByLocalName(sourceEl, 'name');
+      getAttributeByLocalName(sourceEl, 'id') ?? getAttributeByLocalName(sourceEl, 'name');
     if (rawAnchorId && rawAnchorId.trim() && rawAnchorId.length <= 200) {
       cleanEl.setAttribute('data-epub-id', rawAnchorId.trim());
     }
@@ -390,21 +368,12 @@ export function sanitizeChapterMarkupToHtml(
     }
 
     if (localTag === 'td' || localTag === 'th') {
-      const colspan = sanitizePositiveIntAttr(
-        getAttributeByLocalName(sourceEl, 'colspan'),
-        50,
-      );
-      const rowspan = sanitizePositiveIntAttr(
-        getAttributeByLocalName(sourceEl, 'rowspan'),
-        50,
-      );
+      const colspan = sanitizePositiveIntAttr(getAttributeByLocalName(sourceEl, 'colspan'), 50);
+      const rowspan = sanitizePositiveIntAttr(getAttributeByLocalName(sourceEl, 'rowspan'), 50);
       if (colspan) cleanEl.setAttribute('colspan', colspan);
       if (rowspan) cleanEl.setAttribute('rowspan', rowspan);
     } else if (localTag === 'ol') {
-      const start = sanitizePositiveIntAttr(
-        getAttributeByLocalName(sourceEl, 'start'),
-        10_000,
-      );
+      const start = sanitizePositiveIntAttr(getAttributeByLocalName(sourceEl, 'start'), 10_000);
       if (start) cleanEl.setAttribute('start', start);
     } else if (localTag === 'a') {
       const rawHref = getAttributeByLocalName(sourceEl, 'href')?.trim() ?? '';
@@ -420,10 +389,7 @@ export function sanitizeChapterMarkupToHtml(
           cleanEl.setAttribute('href', '#');
           cleanEl.setAttribute('data-epub-path', chapterZipPath);
           cleanEl.setAttribute('data-epub-hash', decodeSafe(rawHref.slice(1)));
-        } else if (
-          !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawHref) &&
-          !rawHref.startsWith('//')
-        ) {
+        } else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawHref) && !rawHref.startsWith('//')) {
           const targetPath = resolveRelativePath(chapterZipPath, rawHref);
           const { hashPart } = splitHref(rawHref);
           cleanEl.setAttribute('href', '#');

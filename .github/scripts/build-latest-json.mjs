@@ -28,11 +28,7 @@ function readSignature(signaturesByName, sigName) {
 
 function decodeBase64Strict(value, label) {
   const cleaned = value.trim();
-  if (
-    !cleaned ||
-    cleaned.length % 4 !== 0 ||
-    !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)
-  ) {
+  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) {
     throw new Error(`Invalid base64 encoding for ${label}.`);
   }
   const bytes = Buffer.from(cleaned, 'base64');
@@ -63,10 +59,7 @@ function splitNonEmptyTrailingLines(text) {
 }
 
 function parseMinisignPublicKey(expectedPubkeyBase64) {
-  const text = decodeMinisignEnvelope(
-    expectedPubkeyBase64,
-    'minisign public key',
-  );
+  const text = decodeMinisignEnvelope(expectedPubkeyBase64, 'minisign public key');
   const lines = splitNonEmptyTrailingLines(text);
   if (lines.length !== 2 || !lines[0]?.startsWith('untrusted comment:')) {
     throw new Error(
@@ -98,43 +91,24 @@ function parseMinisignPublicKey(expectedPubkeyBase64) {
  * Ed25519 public key, checking algorithm, keyId, global Ed25519 signature over
  * `sig || trustedComment`, and optional signed `version:<expectedVersion>` token.
  */
-export function verifyMinisignSignature({
-  signatureText,
-  expectedPubkeyBase64,
-  expectedVersion,
-}) {
-  const { keyId: expectedKeyId, publicKey } =
-    parseMinisignPublicKey(expectedPubkeyBase64);
+export function verifyMinisignSignature({ signatureText, expectedPubkeyBase64, expectedVersion }) {
+  const { keyId: expectedKeyId, publicKey } = parseMinisignPublicKey(expectedPubkeyBase64);
 
-  const decodedSigText = decodeMinisignEnvelope(
-    signatureText,
-    'minisign signature',
-  );
+  const decodedSigText = decodeMinisignEnvelope(signatureText, 'minisign signature');
   const lines = splitNonEmptyTrailingLines(decodedSigText);
   if (lines.length !== 4) {
-    throw new Error(
-      `Invalid minisign signature structure: expected 4 lines, got ${lines.length}.`,
-    );
+    throw new Error(`Invalid minisign signature structure: expected 4 lines, got ${lines.length}.`);
   }
   if (!lines[0]?.startsWith('untrusted comment:')) {
-    throw new Error(
-      'Invalid minisign signature: line 1 must start with "untrusted comment:".',
-    );
+    throw new Error('Invalid minisign signature: line 1 must start with "untrusted comment:".');
   }
   if (!lines[2]?.startsWith('trusted comment: ')) {
-    throw new Error(
-      'Invalid minisign signature: line 3 must start with "trusted comment: ".',
-    );
+    throw new Error('Invalid minisign signature: line 3 must start with "trusted comment: ".');
   }
 
-  const sigPacket = decodeBase64Strict(
-    lines[1] ?? '',
-    'minisign signature packet',
-  );
+  const sigPacket = decodeBase64Strict(lines[1] ?? '', 'minisign signature packet');
   if (sigPacket.length !== 74) {
-    throw new Error(
-      `Invalid minisign signature packet length: ${sigPacket.length} (expected 74).`,
-    );
+    throw new Error(`Invalid minisign signature packet length: ${sigPacket.length} (expected 74).`);
   }
   const sigAlg = sigPacket.subarray(0, 2).toString('ascii');
   // "ED" = Blake2b-512 prehashed Ed25519 (modern Tauri/minisign), "Ed" = legacy pure Ed25519.
@@ -150,20 +124,14 @@ export function verifyMinisignSignature({
   const sigBytes64 = sigPacket.subarray(10, 74);
 
   const trustedComment = lines[2].slice('trusted comment: '.length);
-  const globalSigBytes64 = decodeBase64Strict(
-    lines[3] ?? '',
-    'minisign global signature',
-  );
+  const globalSigBytes64 = decodeBase64Strict(lines[3] ?? '', 'minisign global signature');
   if (globalSigBytes64.length !== 64) {
     throw new Error(
       `Invalid minisign global signature length: ${globalSigBytes64.length} (expected 64).`,
     );
   }
 
-  const signedGlobalPayload = Buffer.concat([
-    sigBytes64,
-    Buffer.from(trustedComment, 'utf8'),
-  ]);
+  const signedGlobalPayload = Buffer.concat([sigBytes64, Buffer.from(trustedComment, 'utf8')]);
   const isValid = verify(null, signedGlobalPayload, publicKey, globalSigBytes64);
   if (!isValid) {
     throw new Error(
@@ -172,13 +140,8 @@ export function verifyMinisignSignature({
   }
 
   if (expectedVersion !== undefined) {
-    if (
-      typeof expectedVersion !== 'string' ||
-      !SEMVER_REGEX.test(expectedVersion.trim())
-    ) {
-      throw new Error(
-        `Invalid expectedVersion for minisign verification: "${expectedVersion}".`,
-      );
+    if (typeof expectedVersion !== 'string' || !SEMVER_REGEX.test(expectedVersion.trim())) {
+      throw new Error(`Invalid expectedVersion for minisign verification: "${expectedVersion}".`);
     }
     const targetVersion = expectedVersion.trim();
     // Matches tauri-plugin-updater's tab-delimited `version:` lookup, falling back to
@@ -187,10 +150,7 @@ export function verifyMinisignSignature({
       ? trustedComment.split('\t')
       : trustedComment.split(/\s+/);
     const versionFields = fields.filter((field) => field.startsWith('version:'));
-    if (
-      versionFields.length !== 1 ||
-      versionFields[0] !== `version:${targetVersion}`
-    ) {
+    if (versionFields.length !== 1 || versionFields[0] !== `version:${targetVersion}`) {
       throw new Error(
         `Minisign trusted comment does not bind exact version:${targetVersion}. Found: ${versionFields.join(', ') || '(none)'}`,
       );
@@ -212,18 +172,11 @@ function normalizeDownloadUrl(rawUrl, tag) {
   if (!tag) return rawUrl.trim();
   return rawUrl
     .trim()
-    .replace(
-      /\/download\/untagged-[^/]+\//,
-      `/download/${encodeURIComponent(tag)}/`,
-    );
+    .replace(/\/download\/untagged-[^/]+\//, `/download/${encodeURIComponent(tag)}/`);
 }
 
 function validateDownloadUrl(url, targetName, { tag, version, repo }) {
-  if (
-    !url ||
-    url.includes('__VERSION__') ||
-    url.includes('/untagged-')
-  ) {
+  if (!url || url.includes('__VERSION__') || url.includes('/untagged-')) {
     throw new Error(`Invalid download URL for "${targetName}": "${url}"`);
   }
 
@@ -243,9 +196,7 @@ function validateDownloadUrl(url, targetName, { tag, version, repo }) {
     parsed.search !== '' ||
     parsed.hash !== ''
   ) {
-    throw new Error(
-      `Disallowed download URL origin/components for "${targetName}": "${url}"`,
-    );
+    throw new Error(`Disallowed download URL origin/components for "${targetName}": "${url}"`);
   }
 
   if (repo !== undefined && repo !== '') {
@@ -335,12 +286,7 @@ export function extractUpdaterNotesFromMarkdown(markdown) {
       if (paragraphLines.length > 0) break;
       continue;
     }
-    if (
-      line.startsWith('#') ||
-      line === '---' ||
-      line.startsWith('- ') ||
-      line.startsWith('* ')
-    ) {
+    if (line.startsWith('#') || line === '---' || line.startsWith('- ') || line.startsWith('* ')) {
       if (paragraphLines.length > 0) break;
       continue;
     }
@@ -365,23 +311,15 @@ export function buildLatestJsonManifest({
   repo,
   expectedPubkey,
 }) {
-  if (
-    typeof version !== 'string' ||
-    !version.trim() ||
-    version.includes('__VERSION__')
-  ) {
+  if (typeof version !== 'string' || !version.trim() || version.includes('__VERSION__')) {
     throw new Error(`Invalid release version for latest.json: "${version}"`);
   }
   const trimmedVersion = version.trim();
   if (!SEMVER_REGEX.test(trimmedVersion)) {
-    throw new Error(
-      `Invalid SemVer release version for latest.json: "${trimmedVersion}"`,
-    );
+    throw new Error(`Invalid SemVer release version for latest.json: "${trimmedVersion}"`);
   }
   if (tag !== undefined && tag !== '' && tag !== `v${trimmedVersion}`) {
-    throw new Error(
-      `Release tag "${tag}" does not match expected "v${trimmedVersion}".`,
-    );
+    throw new Error(`Release tag "${tag}" does not match expected "v${trimmedVersion}".`);
   }
   if (!Array.isArray(assets) || assets.length === 0) {
     throw new Error('Release contains no assets to build latest.json.');
@@ -407,9 +345,7 @@ export function buildLatestJsonManifest({
     const targetName = asset.name.slice(0, -4);
     const targetAsset = assetsByName.get(targetName);
     if (!targetAsset) {
-      throw new Error(
-        `Signature "${asset.name}" has no matching binary asset "${targetName}".`,
-      );
+      throw new Error(`Signature "${asset.name}" has no matching binary asset "${targetName}".`);
     }
 
     const { isPrimary, keys: candidateKeys } = resolvePlatformEntries(targetName);
@@ -455,7 +391,9 @@ export function buildLatestJsonManifest({
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`Signature verification failed for "${asset.name}": ${message}`);
+        throw new Error(`Signature verification failed for "${asset.name}": ${message}`, {
+          cause: error,
+        });
       }
     }
 
@@ -471,9 +409,7 @@ export function buildLatestJsonManifest({
     }
   }
 
-  const missingPlatforms = REQUIRED_UPDATER_PLATFORMS.filter(
-    (platform) => !platforms[platform],
-  );
+  const missingPlatforms = REQUIRED_UPDATER_PLATFORMS.filter((platform) => !platforms[platform]);
   if (missingPlatforms.length > 0) {
     throw new Error(
       `latest.json is missing required platforms: ${missingPlatforms.join(', ')}. Found: ${Object.keys(platforms).join(', ') || '(none)'}`,
@@ -488,9 +424,7 @@ export function buildLatestJsonManifest({
   };
 
   if (JSON.stringify(manifest).includes('__VERSION__')) {
-    throw new Error(
-      'latest.json still contains unresolved __VERSION__ placeholder.',
-    );
+    throw new Error('latest.json still contains unresolved __VERSION__ placeholder.');
   }
 
   return manifest;
@@ -508,9 +442,7 @@ async function githubRequest(url, token, options = {}) {
     parsed.username !== '' ||
     parsed.password !== ''
   ) {
-    throw new Error(
-      `Refusing to send GitHub credentials to untrusted origin: "${parsed.origin}"`,
-    );
+    throw new Error(`Refusing to send GitHub credentials to untrusted origin: "${parsed.origin}"`);
   }
 
   const response = await fetch(url, {
@@ -519,7 +451,7 @@ async function githubRequest(url, token, options = {}) {
       Authorization: `Bearer ${token}`,
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'librory-release-manifest-builder',
-      ...(options.headers ?? {}),
+      ...options.headers,
     },
   });
 
@@ -577,9 +509,7 @@ async function main() {
   const tauriConf = JSON.parse(readFileSync(tauriConfPath, 'utf8'));
   const expectedPubkey = tauriConf?.plugins?.updater?.pubkey;
   if (typeof expectedPubkey !== 'string' || !expectedPubkey.trim()) {
-    throw new Error(
-      `Missing plugins.updater.pubkey in "${tauriConfPath}".`,
-    );
+    throw new Error(`Missing plugins.updater.pubkey in "${tauriConfPath}".`);
   }
 
   const assets = await listReleaseAssets(repo, releaseId, token);
@@ -604,9 +534,7 @@ async function main() {
     expectedPubkey: expectedPubkey.trim(),
   });
 
-  const existingLatestAssets = assets.filter(
-    (asset) => asset.name === 'latest.json',
-  );
+  const existingLatestAssets = assets.filter((asset) => asset.name === 'latest.json');
   for (const existingLatest of existingLatestAssets) {
     await githubRequest(
       `https://api.github.com/repos/${repo}/releases/assets/${existingLatest.id}`,
@@ -639,8 +567,7 @@ async function main() {
 }
 
 const isMain =
-  Boolean(process.argv[1]) &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
 if (isMain) {
   main().catch((error) => {

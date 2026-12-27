@@ -79,9 +79,7 @@ describe('Bibliographic citation generator (APA 7, MLA 9, BibTeX)', () => {
       source_url: null,
     };
 
-    expect(formatApaCitation(source)).toBe(
-      'Meadows, D. H. (2008). Thinking in Systems: A Primer.',
-    );
+    expect(formatApaCitation(source)).toBe('Meadows, D. H. (2008). Thinking in Systems: A Primer.');
     expect(formatMlaCitation(source)).toBe(
       'Meadows, Donella H. Thinking in Systems: A Primer. 2008.',
     );
@@ -164,15 +162,9 @@ describe('Bibliographic citation generator (APA 7, MLA 9, BibTeX)', () => {
       publication_year: 2019,
       source_url: null,
     };
-    expect(formatApaCitation(etAl)).toBe(
-      'Kleppmann, M., et al. (2019). Local-First Software.',
-    );
-    expect(formatMlaCitation(etAl)).toBe(
-      'Kleppmann, Martin, et al. "Local-First Software." 2019.',
-    );
-    expect(formatBibtexCitation(etAl)).toContain(
-      'author = {Kleppmann, Martin and others}',
-    );
+    expect(formatApaCitation(etAl)).toBe('Kleppmann, M., et al. (2019). Local-First Software.');
+    expect(formatMlaCitation(etAl)).toBe('Kleppmann, Martin, et al. "Local-First Software." 2019.');
+    expect(formatBibtexCitation(etAl)).toContain('author = {Kleppmann, Martin and others}');
   });
 
   test('maps summary/course/unsorted types to @misc in BibTeX', () => {
@@ -204,9 +196,9 @@ describe('SQLite migration 015 rating, publication_year & started_at', () => {
 
     const getStarted = (id: string) =>
       (
-        db
-          .query('SELECT started_at FROM items WHERE id = ?')
-          .get(id) as { started_at: string | null } | null
+        db.query('SELECT started_at FROM items WHERE id = ?').get(id) as {
+          started_at: string | null;
+        } | null
       )?.started_at ?? null;
 
     expect(getStarted('r1')).toBe('2026-12-01T10:00:00.000Z');
@@ -219,10 +211,7 @@ describe('SQLite migration 015 rating, publication_year & started_at', () => {
         `SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_items_rating', 'idx_items_publication_year') ORDER BY name`,
       )
       .all() as Array<{ name: string }>;
-    expect(indexes.map((i) => i.name)).toEqual([
-      'idx_items_publication_year',
-      'idx_items_rating',
-    ]);
+    expect(indexes.map((i) => i.name)).toEqual(['idx_items_publication_year', 'idx_items_rating']);
   });
 
   test('enforces validation triggers on rating, publication_year, and started_at', async () => {
@@ -235,9 +224,7 @@ describe('SQLite migration 015 rating, publication_year & started_at', () => {
 
     for (const badRating of [0, 6, -1]) {
       expect(() =>
-        db
-          .query(`UPDATE items SET rating = ? WHERE id = 'ok1'`)
-          .run(badRating),
+        db.query(`UPDATE items SET rating = ? WHERE id = 'ok1'`).run(badRating),
       ).toThrow();
     }
     expect(() =>
@@ -251,26 +238,16 @@ describe('SQLite migration 015 rating, publication_year & started_at', () => {
 
     for (const badYear of [0, 2101, -10]) {
       expect(() =>
-        db
-          .query(`UPDATE items SET publication_year = ? WHERE id = 'ok1'`)
-          .run(badYear),
+        db.query(`UPDATE items SET publication_year = ? WHERE id = 'ok1'`).run(badYear),
       ).toThrow();
     }
 
+    expect(() => db.query(`UPDATE items SET started_at = '   ' WHERE id = 'ok1'`).run()).toThrow();
     expect(() =>
-      db
-        .query(`UPDATE items SET started_at = '   ' WHERE id = 'ok1'`)
-        .run(),
+      db.query(`UPDATE items SET started_at = ? WHERE id = 'ok1'`).run('2026-12-10\0Z'),
     ).toThrow();
     expect(() =>
-      db
-        .query(`UPDATE items SET started_at = ? WHERE id = 'ok1'`)
-        .run('2026-12-10\0Z'),
-    ).toThrow();
-    expect(() =>
-      db
-        .query(`UPDATE items SET started_at = ? WHERE id = 'ok1'`)
-        .run('x'.repeat(65)),
+      db.query(`UPDATE items SET started_at = ? WHERE id = 'ok1'`).run('x'.repeat(65)),
     ).toThrow();
   });
 });

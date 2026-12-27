@@ -2,11 +2,7 @@ import type { LocalEngine } from '@embedpdf/engine';
 import { encodeRasterBytesToWebp } from '@/lib/imageEncoding';
 import { cleanMetadataString, isSafeStoredBookPath } from '@/lib/validation';
 import { replaceBookContentIndex } from '@/services/bookContentRepository';
-import {
-  bulkDeleteItems,
-  createItem,
-  updateItem,
-} from '@/services/bookRepository';
+import { bulkDeleteItems, createItem, updateItem } from '@/services/bookRepository';
 import {
   copyExternalBookToLibrary,
   epubExtractMetadata,
@@ -135,9 +131,7 @@ async function extractDocumentMetadata(
 ): Promise<ExtractedDocumentMeta> {
   if (format === 'pdf') {
     const bytes = await readStoredFileBytes(relativePath);
-    const { extractPdfMetadataAndCover } = await import(
-      '@/services/pdfProcessor'
-    );
+    const { extractPdfMetadataAndCover } = await import('@/services/pdfProcessor');
     return extractPdfMetadataAndCover(bytes, {
       engine: pdfEngine,
       transferData: true,
@@ -225,7 +219,7 @@ export async function importLocalFiles(
   const pdfEngineState: {
     promise: Promise<{
       engine: LocalEngine;
-      processPdfForImport: typeof import('@/services/pdfProcessor')['processPdfForImport'];
+      processPdfForImport: (typeof import('@/services/pdfProcessor'))['processPdfForImport'];
       release: (engine: LocalEngine | null | undefined) => void;
     }> | null;
     engine: LocalEngine | null;
@@ -266,11 +260,7 @@ export async function importLocalFiles(
     let savedCoverPath: string | null = null;
 
     try {
-      const report = await copyExternalBookToLibrary(
-        sourcePath,
-        itemId,
-        getBatchHashesSnapshot(),
-      );
+      const report = await copyExternalBookToLibrary(sourcePath, itemId, getBatchHashesSnapshot());
 
       if (report.status === 'duplicate') {
         summary.duplicates.push(report.originalFilename);
@@ -314,10 +304,7 @@ export async function importLocalFiles(
             preExtractedPdf = pdfResult;
             extracted = pdfResult;
           } else {
-            extracted = await extractDocumentMetadata(
-              report.filePath,
-              report.fileFormat,
-            );
+            extracted = await extractDocumentMetadata(report.filePath, report.fileFormat);
           }
         } catch (metaError) {
           // Reject structural archive bombs and malformed EPUBs cleanly; allow benign cover-thumbnail failures to fall back.
@@ -341,31 +328,22 @@ export async function importLocalFiles(
 
       if (extracted.coverWebpBytes) {
         try {
-          savedCoverPath = await writeCoverWebp(
-            itemId,
-            extracted.coverWebpBytes,
-          );
+          savedCoverPath = await writeCoverWebp(itemId, extracted.coverWebpBytes);
         } catch {
           savedCoverPath = null;
         }
       }
 
       const resolvedTitle =
-        cleanMetadataString(extracted.title, MAX_METADATA_TITLE_LEN) ??
-        fallbackMeta.title;
+        cleanMetadataString(extracted.title, MAX_METADATA_TITLE_LEN) ?? fallbackMeta.title;
       const resolvedAuthor =
-        cleanMetadataString(extracted.author, MAX_METADATA_AUTHOR_LEN) ??
-        fallbackMeta.author;
+        cleanMetadataString(extracted.author, MAX_METADATA_AUTHOR_LEN) ?? fallbackMeta.author;
 
       const item = await createItem({
         id: itemId,
         title: resolvedTitle,
         author: resolvedAuthor,
-        type: inferInitialItemType(
-          report.fileFormat,
-          extracted.pageCount,
-          report.originalFilename,
-        ),
+        type: inferInitialItemType(report.fileFormat, extracted.pageCount, report.originalFilename),
         status: 'inbox',
         file_path: report.filePath,
         cover_path: savedCoverPath,
@@ -376,11 +354,7 @@ export async function importLocalFiles(
         publication_year: extracted.publicationYear ?? null,
       });
 
-      if (
-        inlinePdfIndexing &&
-        preExtractedPdf &&
-        preExtractedPdf.textExtractionError === null
-      ) {
+      if (inlinePdfIndexing && preExtractedPdf && preExtractedPdf.textExtractionError === null) {
         try {
           await replaceBookContentIndex({
             item_id: item.id,
@@ -395,10 +369,7 @@ export async function importLocalFiles(
 
       summary.imported.push(item);
     } catch (error) {
-      await Promise.all([
-        removeStoredFile(copiedFilePath),
-        removeStoredFile(savedCoverPath),
-      ]);
+      await Promise.all([removeStoredFile(copiedFilePath), removeStoredFile(savedCoverPath)]);
       summary.errors.push({
         filename,
         reason: error instanceof Error ? error.message : String(error),
@@ -430,35 +401,24 @@ export async function importLocalFiles(
   return summary;
 }
 
-export async function extractCoverBytesFromBookFile(
-  item: LibraryItem,
-): Promise<Uint8Array | null> {
+export async function extractCoverBytesFromBookFile(item: LibraryItem): Promise<Uint8Array | null> {
   if (!isSafeStoredBookPath(item.file_path)) {
     return null;
   }
   if (item.file_size > MAX_METADATA_EXTRACT_BYTES) {
-    throw new Error(
-      'El archivo supera el límite máximo (128 MB) para extraer la portada.',
-    );
+    throw new Error('El archivo supera el límite máximo (128 MB) para extraer la portada.');
   }
-  const extracted = await extractDocumentMetadata(
-    item.file_path,
-    item.file_format,
-  );
+  const extracted = await extractDocumentMetadata(item.file_path, item.file_format);
   return extracted.coverWebpBytes;
 }
 
-export async function regenerateItemCover(
-  item: LibraryItem,
-): Promise<LibraryItem | null> {
+export async function regenerateItemCover(item: LibraryItem): Promise<LibraryItem | null> {
   if (!isSafeStoredBookPath(item.file_path)) {
     return item;
   }
 
   if (item.file_size > MAX_METADATA_EXTRACT_BYTES) {
-    throw new Error(
-      'El archivo supera el límite máximo (128 MB) para regenerar la portada.',
-    );
+    throw new Error('El archivo supera el límite máximo (128 MB) para regenerar la portada.');
   }
 
   const extracted = await extractDocumentMetadata(item.file_path, item.file_format);
@@ -475,10 +435,7 @@ export async function regenerateItemCover(
   const updated = await updateItem(item.id, {
     cover_path: nextCoverPath,
     cover_preset: nextCoverPath ? null : undefined,
-    page_count:
-      item.page_count === 0 && extracted.pageCount > 0
-        ? extracted.pageCount
-        : undefined,
+    page_count: item.page_count === 0 && extracted.pageCount > 0 ? extracted.pageCount : undefined,
   });
 
   if (staleCoverPath) {
@@ -514,9 +471,7 @@ export async function applyItemCoverPreset(
   return updated;
 }
 
-export async function clearItemCover(
-  item: LibraryItem,
-): Promise<LibraryItem | null> {
+export async function clearItemCover(item: LibraryItem): Promise<LibraryItem | null> {
   const previousCoverPath = item.cover_path;
   const updated = await updateItem(item.id, { cover_path: null });
   if (previousCoverPath) {

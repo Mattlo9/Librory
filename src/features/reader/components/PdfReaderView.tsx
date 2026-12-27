@@ -1,24 +1,17 @@
 import './pdf-reader.css';
-import {
-  actionsPlugin,
-  useActionsUiAdapter,
-} from '@embedpdf/react/actions';
+import { actionsPlugin, useActionsUiAdapter } from '@embedpdf/react/actions';
 import { interactionPlugin } from '@embedpdf/react/interaction';
 import { linkPlugin, LinkLayer } from '@embedpdf/react/link';
 import { outlinePlugin, useOutline, useOutlineState } from '@embedpdf/react/outline';
 import { RenderLayer, renderPlugin } from '@embedpdf/react/render';
 import {
   DocumentGate,
+  type DocumentGateProps,
   type PageContextValue,
   Viewer,
   usePageList,
 } from '@embedpdf/react/runtime';
-import {
-  SearchLayer,
-  searchPlugin,
-  useSearch,
-  useSearchState,
-} from '@embedpdf/react/search';
+import { SearchLayer, searchPlugin, useSearch, useSearchState } from '@embedpdf/react/search';
 import {
   SelectionClipboard,
   SelectionLayer,
@@ -27,13 +20,7 @@ import {
   useSelectionEvent,
   useSelectionState,
 } from '@embedpdf/react/selection';
-import {
-  Scrollbar,
-  Stage,
-  stagePlugin,
-  useStage,
-  useStageState,
-} from '@embedpdf/react/stage';
+import { Scrollbar, Stage, stagePlugin, useStage, useStageState } from '@embedpdf/react/stage';
 import {
   ArrowLeft,
   BookOpen,
@@ -49,14 +36,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
@@ -66,10 +46,7 @@ import {
   useDeleteBookmark,
   useItemBookmarks,
 } from '@/features/bookmarks/hooks/useBookmarks';
-import {
-  useCreateHighlight,
-  useItemHighlights,
-} from '@/features/highlights/hooks/useHighlights';
+import { useCreateHighlight, useItemHighlights } from '@/features/highlights/hooks/useHighlights';
 import { useOpenBookExternally } from '@/features/library/hooks/useLibraryMutations';
 import { useItemDetail } from '@/features/library/hooks/useLibraryQueries';
 import { useItemNotesCount } from '@/features/notes/hooks/useNotes';
@@ -101,12 +78,7 @@ import { isSafeHttpUrl, isSafeStoredBookPath } from '@/lib/validation';
 import { buildBookProtocolUrl } from '@/services/fileService';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
-import type {
-  Bookmark,
-  Highlight,
-  HighlightColor,
-  LibraryItem,
-} from '@/types/domain';
+import type { Bookmark, Highlight, HighlightColor, LibraryItem } from '@/types/domain';
 
 interface PdfReaderViewProps {
   itemId: string;
@@ -303,9 +275,7 @@ function PdfDocumentSession({
       fallback={
         <div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-background p-8">
           <Skeleton className="h-[74%] w-[520px] max-w-full rounded-md" />
-          <p className="font-mono text-xs text-muted-foreground">
-            Inicializando motor PDF...
-          </p>
+          <p className="font-mono text-xs text-muted-foreground">Inicializando motor PDF...</p>
         </div>
       }
       renderError={(err) => (
@@ -508,28 +478,19 @@ const PdfTocContent = memo(function PdfTocContent() {
                 const actionRoot = row.item.action?.root;
                 if (actionRoot?.type === 'uri') {
                   if (isSafeHttpUrl(actionRoot.uri)) {
-                    useNavigationStore
-                      .getState()
-                      .requestOpenExternalUrl(actionRoot.uri);
+                    useNavigationStore.getState().requestOpenExternalUrl(actionRoot.uri);
                   }
                   return;
                 }
                 if (row.item.target?.kind === 'uri') {
                   if (isSafeHttpUrl(row.item.target.uri)) {
-                    useNavigationStore
-                      .getState()
-                      .requestOpenExternalUrl(row.item.target.uri);
+                    useNavigationStore.getState().requestOpenExternalUrl(row.item.target.uri);
                   }
                   return;
                 }
                 const activation = outline.activate(row.item.ref);
-                if (
-                  activation.status === 'uri' &&
-                  isSafeHttpUrl(activation.uri)
-                ) {
-                  useNavigationStore
-                    .getState()
-                    .requestOpenExternalUrl(activation.uri);
+                if (activation.status === 'uri' && isSafeHttpUrl(activation.uri)) {
+                  useNavigationStore.getState().requestOpenExternalUrl(activation.uri);
                 }
               }}
               style={{
@@ -626,9 +587,7 @@ const PdfSelectionBridge = memo(function PdfSelectionBridge({
         if (selectionSeqRef.current !== seq) return;
         const normalized = raw.replace(/\s+/g, ' ').trim();
         onSelectionPromptChange(
-          normalized.length >= 2
-            ? { quote: normalized, pageNumber, locationCfi }
-            : null,
+          normalized.length >= 2 ? { quote: normalized, pageNumber, locationCfi } : null,
         );
       })
       .catch(() => {
@@ -741,29 +700,18 @@ function PdfViewerController({
   const documentReady = stagePageCount > 0;
 
   const [tocCount, setTocCount] = useState(0);
-  const [sidePanelTab, setSidePanelTab] =
-    useState<ReaderSidePanelTab | null>(null);
-  const [leftDrawerTab, setLeftDrawerTab] =
-    useState<ReaderLeftDrawerTab | null>(null);
-  const [searchOpen, setSearchOpen] = useState(() =>
-    Boolean(initialSearchQuery?.trim()),
-  );
-  const [searchInput, setSearchInput] = useState(
-    () => initialSearchQuery?.trim() ?? '',
-  );
-  const [composerDraft, setComposerDraft] =
-    useState<ReaderHighlightDraft | null>(null);
-  const [pendingNoteQuote, setPendingNoteQuote] =
-    useState<ReaderNoteQuoteInsert | null>(null);
-  const [selectionPrompt, setSelectionPrompt] =
-    useState<ReaderSelectionPromptState | null>(null);
+  const [sidePanelTab, setSidePanelTab] = useState<ReaderSidePanelTab | null>(null);
+  const [leftDrawerTab, setLeftDrawerTab] = useState<ReaderLeftDrawerTab | null>(null);
+  const [searchOpen, setSearchOpen] = useState(() => Boolean(initialSearchQuery?.trim()));
+  const [searchInput, setSearchInput] = useState(() => initialSearchQuery?.trim() ?? '');
+  const [composerDraft, setComposerDraft] = useState<ReaderHighlightDraft | null>(null);
+  const [pendingNoteQuote, setPendingNoteQuote] = useState<ReaderNoteQuoteInsert | null>(null);
+  const [selectionPrompt, setSelectionPrompt] = useState<ReaderSelectionPromptState | null>(null);
   const [quickToast, setQuickToast] = useState<{
     message: string;
     action: 'highlights' | 'bookmarks';
   } | null>(null);
-  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
-    null,
-  );
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -779,14 +727,13 @@ function PdfViewerController({
   const composerDraftRef = useRef<ReaderHighlightDraft | null>(null);
   composerDraftRef.current = composerDraft;
 
-  const { isSavingProgress, flushPendingProgress, toggleFinished } =
-    useReaderProgress({
-      item,
-      enabled: syncReadingProgress,
-      ready: documentReady && initialRestoreDoneRef.current,
-      currentPage,
-      pageCount: numPages,
-    });
+  const { isSavingProgress, flushPendingProgress, toggleFinished } = useReaderProgress({
+    item,
+    enabled: syncReadingProgress,
+    ready: documentReady && initialRestoreDoneRef.current,
+    currentPage,
+    pageCount: numPages,
+  });
 
   useEffect(() => {
     return () => {
@@ -877,8 +824,7 @@ function PdfViewerController({
     [bookmarks, currentPage],
   );
   const isCurrentPageBookmarked = currentPageBookmarks.length > 0;
-  const defaultBookmarkTitle =
-    defaultOutlineTitleRef.current || `Página ${currentPage}`;
+  const defaultBookmarkTitle = defaultOutlineTitleRef.current || `Página ${currentPage}`;
 
   const handleToggleBookmark = useCallback(async () => {
     if (!documentReady) return;
@@ -889,15 +835,10 @@ function PdfViewerController({
           page_number: currentPage,
           title: defaultOutlineTitleRef.current || `Página ${currentPage}`,
         });
-        showToastMessage(
-          `Marcador guardado (pág. ${currentPage})`,
-          'bookmarks',
-        );
+        showToastMessage(`Marcador guardado (pág. ${currentPage})`, 'bookmarks');
       } catch (err) {
         showToastMessage(
-          err instanceof Error
-            ? err.message
-            : 'No se pudo guardar el marcador.',
+          err instanceof Error ? err.message : 'No se pudo guardar el marcador.',
           'bookmarks',
         );
       }
@@ -911,9 +852,7 @@ function PdfViewerController({
         showToastMessage('Marcador eliminado', 'bookmarks');
       } catch (err) {
         showToastMessage(
-          err instanceof Error
-            ? err.message
-            : 'No se pudo eliminar el marcador.',
+          err instanceof Error ? err.message : 'No se pudo eliminar el marcador.',
           'bookmarks',
         );
       }
@@ -1003,9 +942,7 @@ function PdfViewerController({
         showToastMessage('Subrayado guardado en Highlights');
       } catch (err) {
         selection.clear();
-        showToastMessage(
-          err instanceof Error ? err.message : 'No se pudo guardar el subrayado.',
-        );
+        showToastMessage(err instanceof Error ? err.message : 'No se pudo guardar el subrayado.');
       }
     },
     [createHighlight, item.id, selection, showToastMessage],
@@ -1128,9 +1065,7 @@ function PdfViewerController({
       const lower = event.key.toLowerCase();
       if (lower === 'h') {
         event.preventDefault();
-        setSidePanelTab((prev) =>
-          prev === 'highlights' ? null : 'highlights',
-        );
+        setSidePanelTab((prev) => (prev === 'highlights' ? null : 'highlights'));
       } else if (lower === 'n') {
         event.preventDefault();
         setSidePanelTab((prev) => (prev === 'notes' ? null : 'notes'));
@@ -1324,6 +1259,19 @@ function PdfViewerController({
     search.clear();
   }, [search]);
 
+  const { mutateAsync: openBookExternallyAsync } = openBookExternally;
+  const renderDocumentError = useCallback(
+    (failed: Parameters<NonNullable<DocumentGateProps['error']>>[0]) => (
+      <PdfDocumentErrorState
+        message={failed.error.message}
+        embedded={embedded}
+        onClose={handleClose}
+        onOpenExternal={() => void openBookExternallyAsync(item)}
+      />
+    ),
+    [embedded, handleClose, item, openBookExternallyAsync],
+  );
+
   return (
     <ReaderShell
       item={item}
@@ -1349,9 +1297,7 @@ function PdfViewerController({
       onSendSelectionToNote={handleSendSelectionToNote}
       onDismissSelection={handleDismissSelection}
       quickToast={quickToast?.message ?? null}
-      toastActionLabel={
-        quickToast?.action === 'bookmarks' ? 'Ver marcadores' : 'Ver panel'
-      }
+      toastActionLabel={quickToast?.action === 'bookmarks' ? 'Ver marcadores' : 'Ver panel'}
       onDismissQuickToastToPanel={() => {
         if (quickToast?.action === 'bookmarks') {
           setLeftDrawerTab('bookmarks');
@@ -1372,10 +1318,7 @@ function PdfViewerController({
       onToggleBookmark={() => void handleToggleBookmark()}
     >
       <div className="librory-pdf-stage relative min-h-0 flex-1 overflow-hidden">
-        <PdfOutlineBridge
-          defaultTitleRef={defaultOutlineTitleRef}
-          onRowCountChange={setTocCount}
-        />
+        <PdfOutlineBridge defaultTitleRef={defaultOutlineTitleRef} onRowCountChange={setTocCount} />
         <PdfSelectionBridge
           documentReady={documentReady}
           currentPageRef={currentPageRef}
@@ -1397,51 +1340,53 @@ function PdfViewerController({
           fallback={
             <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-8">
               <Skeleton className="h-[74%] w-[520px] max-w-full rounded-md" />
-              <p className="font-mono text-xs text-muted-foreground">
-                Cargando PDF local...
-              </p>
+              <p className="font-mono text-xs text-muted-foreground">Cargando PDF local...</p>
             </div>
           }
-          error={(failed) => (
-            <div className="flex h-full w-full items-center justify-center p-6">
-              <EmptyState
-                icon={<BookOpen className="size-5" />}
-                title="No se pudo abrir el archivo PDF"
-                description={
-                  failed.error.message || 'El documento PDF parece dañado o protegido.'
-                }
-                actions={
-                  <>
-                    {!embedded ? (
-                      <Button type="button" size="sm" onClick={handleClose}>
-                        Volver
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void openBookExternally.mutateAsync(item)}
-                    >
-                      <ExternalLink className="size-4" />
-                      Abrir externo
-                    </Button>
-                  </>
-                }
-              />
-            </div>
-          )}
+          error={renderDocumentError}
         >
           {isFocused ? <SelectionClipboard /> : null}
-          <Stage
-            className="h-full w-full"
-            overlay={<Scrollbar axis="y" />}
-          >
+          <Stage className="h-full w-full" overlay={<Scrollbar axis="y" />}>
             {renderPageLayers}
           </Stage>
         </DocumentGate>
       </div>
     </ReaderShell>
+  );
+}
+
+function PdfDocumentErrorState({
+  message,
+  embedded,
+  onClose,
+  onOpenExternal,
+}: {
+  message?: string;
+  embedded: boolean;
+  onClose: () => void;
+  onOpenExternal: () => void;
+}) {
+  return (
+    <div className="flex h-full w-full items-center justify-center p-6">
+      <EmptyState
+        icon={<BookOpen className="size-5" />}
+        title="No se pudo abrir el archivo PDF"
+        description={message || 'El documento PDF parece dañado o protegido.'}
+        actions={
+          <>
+            {!embedded ? (
+              <Button type="button" size="sm" onClick={onClose}>
+                Volver
+              </Button>
+            ) : null}
+            <Button type="button" variant="outline" size="sm" onClick={onOpenExternal}>
+              <ExternalLink className="size-4" />
+              Abrir externo
+            </Button>
+          </>
+        }
+      />
+    </div>
   );
 }
 
@@ -1465,11 +1410,8 @@ export function PdfReaderView({
   const openBookExternally = useOpenBookExternally();
 
   const item = detailQuery.data ?? null;
-  const isReadablePdf = Boolean(
-    item && isPdfReadableLocally(item.file_path, item.file_format),
-  );
-  const bookUrl =
-    isReadablePdf && item ? buildBookProtocolUrl(item.file_path) : null;
+  const isReadablePdf = Boolean(item && isPdfReadableLocally(item.file_path, item.file_format));
+  const bookUrl = isReadablePdf && item ? buildBookProtocolUrl(item.file_path) : null;
 
   if (detailQuery.isLoading) {
     return (
@@ -1487,10 +1429,7 @@ export function PdfReaderView({
   }
 
   if (!item || !isReadablePdf || !bookUrl) {
-    const isRealEpub =
-      item &&
-      item.file_format === 'epub' &&
-      isSafeStoredBookPath(item.file_path);
+    const isRealEpub = item && item.file_format === 'epub' && isSafeStoredBookPath(item.file_path);
 
     return (
       <div className="flex h-full w-full flex-col bg-background">

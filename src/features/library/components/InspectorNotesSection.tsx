@@ -29,11 +29,7 @@ export const InspectorNotesSection = memo(function InspectorNotesSection({
   const highlights = highlightsQuery.data ?? [];
 
   const entries = useMemo(
-    () =>
-      mergeItemNotesAndBacklinks(
-        itemNotesQuery.data ?? [],
-        backlinksQuery.data ?? [],
-      ),
+    () => mergeItemNotesAndBacklinks(itemNotesQuery.data ?? [], backlinksQuery.data ?? []),
     [itemNotesQuery.data, backlinksQuery.data],
   );
 
@@ -97,13 +93,9 @@ export const InspectorNotesSection = memo(function InspectorNotesSection({
                   <NotebookPen className="size-3.5 shrink-0 text-accent-brand" />
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-foreground">
-                    {entry.title}
-                  </p>
+                  <p className="truncate font-medium text-foreground">{entry.title}</p>
                   {entry.folder ? (
-                    <p className="truncate text-[10.5px] text-muted-foreground">
-                      {entry.folder}
-                    </p>
+                    <p className="truncate text-[10.5px] text-muted-foreground">{entry.folder}</p>
                   ) : null}
                 </div>
                 <span className="shrink-0 rounded bg-background px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">

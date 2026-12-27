@@ -45,9 +45,7 @@ export async function saveWebArticleToLibrary(
     throw new Error('El título del artículo no puede estar vacío.');
   }
   const author = cleanMetadataString(draft.author, 256) ?? '';
-  const sourceUrl = draft.article.sourceUrl
-    ? normalizeArticleUrl(draft.article.sourceUrl)
-    : null;
+  const sourceUrl = draft.article.sourceUrl ? normalizeArticleUrl(draft.article.sourceUrl) : null;
   const itemId = crypto.randomUUID();
 
   const hasPreviewCoverBytes =
@@ -62,9 +60,7 @@ export async function saveWebArticleToLibrary(
   // Skip re-downloading leadImageUrl in Rust when previewCoverBytes is already cached,
   // unless Rust is already fetching that same URL as a deduplicated body image.
   const coverImageUrl =
-    draft.useExtractedCover && (!hasPreviewCoverBytes || isLeadImageInBody)
-      ? leadImageUrl
-      : null;
+    draft.useExtractedCover && (!hasPreviewCoverBytes || isLeadImageInBody) ? leadImageUrl : null;
 
   const epubReport = await saveWebArticleEpub({
     itemId,
@@ -133,9 +129,7 @@ export async function saveWebArticleToLibrary(
   // Assign shelves and tags best-effort after the item exists.
   const relationTasks: Promise<void>[] = [];
   for (const shelfId of draft.shelfIds) {
-    relationTasks.push(
-      assignItemToShelf(createdItem.id, shelfId).catch(() => {}),
-    );
+    relationTasks.push(assignItemToShelf(createdItem.id, shelfId).catch(() => {}));
   }
   for (const tagId of draft.tagIds) {
     relationTasks.push(assignTagToItem(createdItem.id, tagId).catch(() => {}));

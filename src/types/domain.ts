@@ -1,33 +1,15 @@
-export const ITEM_TYPES = [
-  'book',
-  'summary',
-  'article',
-  'paper',
-  'course',
-  'unsorted',
-] as const;
+export const ITEM_TYPES = ['book', 'summary', 'article', 'paper', 'course', 'unsorted'] as const;
 
 export type ItemType = (typeof ITEM_TYPES)[number];
 
-export const ITEM_STATUSES = [
-  'inbox',
-  'to_read',
-  'reading',
-  'reference',
-  'finished',
-] as const;
+export const ITEM_STATUSES = ['inbox', 'to_read', 'reading', 'reference', 'finished'] as const;
 
 export type ItemStatus = (typeof ITEM_STATUSES)[number];
 
 export const FILE_FORMATS = ['pdf', 'epub'] as const;
 export type FileFormat = (typeof FILE_FORMATS)[number];
 
-export const SHELF_CATEGORIES = [
-  'project',
-  'area',
-  'author',
-  'custom',
-] as const;
+export const SHELF_CATEGORIES = ['project', 'area', 'author', 'custom'] as const;
 export type ShelfCategory = (typeof SHELF_CATEGORIES)[number];
 
 export const HIGHLIGHT_COLORS = ['amber', 'sage', 'clay', 'slate'] as const;
@@ -38,12 +20,7 @@ export type PomodoroPhase = (typeof POMODORO_PHASES)[number];
 
 export type StudyStatsRange = 'all' | '30d' | '7d';
 
-export type StudyEvolutionGranularity =
-  | 'day14'
-  | 'day30'
-  | 'week12'
-  | 'month12'
-  | 'year';
+export type StudyEvolutionGranularity = 'day14' | 'day30' | 'week12' | 'month12' | 'year';
 
 export interface StudyEvolutionBucket {
   key: string;
@@ -105,12 +82,7 @@ export type NavigationSection =
 
 export type ViewMode = 'grid' | 'list';
 
-export type SortOption =
-  | 'created_desc'
-  | 'title_asc'
-  | 'author_asc'
-  | 'rating_desc'
-  | 'year_desc';
+export type SortOption = 'created_desc' | 'title_asc' | 'author_asc' | 'rating_desc' | 'year_desc';
 
 export const CITATION_FORMATS = ['apa', 'mla', 'bibtex'] as const;
 export type CitationFormat = (typeof CITATION_FORMATS)[number];
@@ -557,12 +529,7 @@ export interface ActivityStatsSnapshot {
 export const FLASHCARD_TYPES = ['qa', 'cloze', 'recall'] as const;
 export type FlashcardType = (typeof FLASHCARD_TYPES)[number];
 
-export const FLASHCARD_STATES = [
-  'new',
-  'learning',
-  'review',
-  'relearning',
-] as const;
+export const FLASHCARD_STATES = ['new', 'learning', 'review', 'relearning'] as const;
 export type FlashcardState = (typeof FLASHCARD_STATES)[number];
 
 export type ReviewRating = 1 | 2 | 3 | 4;

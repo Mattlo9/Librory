@@ -17,18 +17,11 @@ import { useAssetUrl } from '@/features/library/hooks/useAssetUrl';
 import { ActivityChartCard } from '@/features/stats/components/ActivityChartCard';
 import { StudyEvolutionCard } from '@/features/stats/components/StudyEvolutionCard';
 import { StudyOverviewCard } from '@/features/stats/components/StudyOverviewCard';
-import {
-  useReadingStats,
-  useStatsDashboard,
-} from '@/features/stats/hooks/useReadingStats';
+import { useReadingStats, useStatsDashboard } from '@/features/stats/hooks/useReadingStats';
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_LABELS } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import type {
-  ItemStatus,
-  LibraryItem,
-  NavigationSection,
-} from '@/types/domain';
+import type { ItemStatus, LibraryItem, NavigationSection } from '@/types/domain';
 
 interface StatsViewProps {
   onOpenItem: (itemId: string) => void;
@@ -49,11 +42,7 @@ const STATUS_BAR_CLASS: Record<ItemStatus, string> = {
 };
 
 const READING_STATS_TOP_SKELETON = (
-  <div
-    role="status"
-    aria-label="Cargando estadísticas de lectura"
-    className="space-y-6"
-  >
+  <div role="status" aria-label="Cargando estadísticas de lectura" className="space-y-6">
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {Array.from({ length: 4 }, (_, idx) => (
         <Skeleton key={idx} className="h-28 rounded-xl" />
@@ -93,9 +82,7 @@ const InProgressCard = memo(function InProgressCard({
   return (
     <button
       type="button"
-      onClick={() =>
-        canReadLocally ? onOpenReader(item.id) : onOpenItem(item.id)
-      }
+      onClick={() => (canReadLocally ? onOpenReader(item.id) : onOpenItem(item.id))}
       title={
         canReadLocally
           ? `Continuar lectura en el lector ${item.file_format.toUpperCase()}`
@@ -188,9 +175,7 @@ const RecentlyFinishedRow = memo(function RecentlyFinishedRow({
         variant="secondary"
         className="shrink-0 rounded-md font-mono text-[10px] font-normal tabular-nums text-muted-foreground"
       >
-        {item.page_count > 0
-          ? `${item.page_count} ${unitLabel}`
-          : item.file_format.toUpperCase()}
+        {item.page_count > 0 ? `${item.page_count} ${unitLabel}` : item.file_format.toUpperCase()}
       </Badge>
     </button>
   );
@@ -212,10 +197,7 @@ export function StatsView({
   const totals = stats?.totals ?? null;
   const pagesPercent =
     totals && totals.totalLibraryPages > 0
-      ? Math.min(
-          100,
-          Math.round((totals.totalPagesRead / totals.totalLibraryPages) * 100),
-        )
+      ? Math.min(100, Math.round((totals.totalPagesRead / totals.totalLibraryPages) * 100))
       : 0;
 
   return (
@@ -315,8 +297,7 @@ export function StatsView({
                   />
                 </div>
                 <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                  {totals.averageActiveProgress}% progreso medio ·{' '}
-                  {totals.toReadCount} por leer
+                  {totals.averageActiveProgress}% progreso medio · {totals.toReadCount} por leer
                 </p>
               </div>
             </div>
@@ -330,9 +311,7 @@ export function StatsView({
                 <span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
                   {totals.totalHighlights}
                 </span>
-                <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                  citas
-                </span>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">citas</span>
               </div>
               <div className="mt-3 flex items-center justify-between">
                 <span className="font-mono text-[11px] text-muted-foreground">
@@ -386,19 +365,14 @@ export function StatsView({
               <div className="mt-4 space-y-3">
                 {stats.byStatus.map(({ status, count }) => {
                   const pct =
-                    totals.totalItems > 0
-                      ? Math.round((count / totals.totalItems) * 100)
-                      : 0;
+                    totals.totalItems > 0 ? Math.round((count / totals.totalItems) * 100) : 0;
                   return (
                     <div key={status} className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
                         <span className="flex items-center gap-2 text-foreground">
                           <span
                             aria-hidden="true"
-                            className={cn(
-                              'size-2 rounded-full',
-                              STATUS_BAR_CLASS[status],
-                            )}
+                            className={cn('size-2 rounded-full', STATUS_BAR_CLASS[status])}
                           />
                           <span>{ITEM_STATUS_LABELS[status]}</span>
                         </span>
@@ -450,15 +424,11 @@ export function StatsView({
               <div className="mt-4 space-y-3">
                 {stats.byType.map(({ type, count }) => {
                   const pct =
-                    totals.totalItems > 0
-                      ? Math.round((count / totals.totalItems) * 100)
-                      : 0;
+                    totals.totalItems > 0 ? Math.round((count / totals.totalItems) * 100) : 0;
                   return (
                     <div key={type} className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="text-foreground">
-                          {ITEM_TYPE_LABELS[type]}
-                        </span>
+                        <span className="text-foreground">{ITEM_TYPE_LABELS[type]}</span>
                         <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                           {count} ({pct}%)
                         </span>
@@ -523,13 +493,12 @@ export function StatsView({
                     <button
                       key={shelf.id}
                       type="button"
+                      aria-label={`${shelf.name}: ${shelf.finishedCount} de ${shelf.totalCount} (${pct}%)`}
                       onClick={() => onSelectShelf(shelf.id)}
                       className="block w-full space-y-1.5 rounded-lg p-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <div className="flex items-center justify-between text-xs">
-                        <span className="truncate font-medium text-foreground">
-                          {shelf.name}
-                        </span>
+                        <span className="truncate font-medium text-foreground">{shelf.name}</span>
                         <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
                           {shelf.finishedCount}/{shelf.totalCount} ({pct}%)
                         </span>
@@ -562,11 +531,7 @@ export function StatsView({
             ) : (
               <div className="mt-3 divide-y divide-border/50">
                 {stats.recentlyFinished.map((item) => (
-                  <RecentlyFinishedRow
-                    key={item.id}
-                    item={item}
-                    onOpenItem={onOpenItem}
-                  />
+                  <RecentlyFinishedRow key={item.id} item={item} onOpenItem={onOpenItem} />
                 ))}
               </div>
             )}

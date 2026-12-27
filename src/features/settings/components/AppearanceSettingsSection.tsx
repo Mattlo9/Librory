@@ -2,11 +2,7 @@ import { LayoutGrid, List, Monitor, Moon, Sun } from 'lucide-react';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { SORT_OPTION_LABELS } from '@/lib/text';
 import { usePreferencesStore } from '@/store/preferencesStore';
-import type {
-  SortOption,
-  ThemePreference,
-  ViewMode,
-} from '@/types/domain';
+import type { SortOption, ThemePreference, ViewMode } from '@/types/domain';
 
 const SORT_OPTIONS: SortOption[] = ['created_desc', 'title_asc', 'author_asc'];
 
@@ -73,9 +69,7 @@ export function AppearanceSettingsSection() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div>
-            <p className="text-xs font-medium text-foreground">
-              Vista predeterminada
-            </p>
+            <p className="text-xs font-medium text-foreground">Vista predeterminada</p>
             <p className="text-[11px] text-muted-foreground">
               Muestra la biblioteca como cuadrícula de portadas o tabla.
             </p>
@@ -128,22 +122,27 @@ export function AppearanceSettingsSection() {
           </select>
         </div>
 
-        <label className="flex cursor-pointer items-center justify-between gap-3 py-3 last:pb-0">
+        <div className="flex items-center justify-between gap-3 py-3 last:pb-0">
           <div>
-            <span className="block text-xs font-medium text-foreground">
+            <label
+              htmlFor="settings-group-by-shelf"
+              className="block cursor-pointer text-xs font-medium text-foreground"
+            >
               Agrupar por estanterías en cuadrícula
-            </span>
-            <span className="text-[11px] text-muted-foreground">
+            </label>
+            <p id="settings-group-by-shelf-desc" className="text-[11px] text-muted-foreground">
               Organiza All Books y estanterías padre en secciones jerárquicas.
-            </span>
+            </p>
           </div>
           <input
+            id="settings-group-by-shelf"
             type="checkbox"
+            aria-describedby="settings-group-by-shelf-desc"
             checked={groupByShelf}
             onChange={(e) => setGroupByShelf(e.target.checked)}
-            className="size-4 accent-accent-brand"
+            className="size-4 cursor-pointer accent-accent-brand"
           />
-        </label>
+        </div>
       </div>
     </section>
   );

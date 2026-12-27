@@ -2,9 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
-import {
-  extractUpdaterNotesFromMarkdown,
-} from '../../.github/scripts/build-latest-json.mjs';
+import { extractUpdaterNotesFromMarkdown } from '../../.github/scripts/build-latest-json.mjs';
 import {
   __resetAppDataDirSingletonForTest,
   useAssetUrl,
@@ -157,7 +155,9 @@ describe('UI hooks hardening (useAssetUrl singleton & useGlobalShortcuts modal g
       g.document = win.document;
       g.HTMLElement = win.HTMLElement;
       g.IS_REACT_ACT_ENVIRONMENT = true;
-      g.__TAURI_INTERNALS__ = (win as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__;
+      g.__TAURI_INTERNALS__ = (
+        win as unknown as { __TAURI_INTERNALS__: unknown }
+      ).__TAURI_INTERNALS__;
 
       __resetAppDataDirSingletonForTest(async () => {
         loaderCalls += 1;

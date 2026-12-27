@@ -46,22 +46,18 @@ describe('Web article URL normalization helpers', () => {
       ),
     ).toBe('https://www.example.org/blog/offline-reading?id=42');
 
-    expect(
-      normalizeArticleUrl('https://example.org/post/?gclid=123&mc_cid=abc'),
-    ).toBe('https://example.org/post');
-
-    expect(normalizeArticleUrl('https://example.org/')).toBe(
-      'https://example.org/',
+    expect(normalizeArticleUrl('https://example.org/post/?gclid=123&mc_cid=abc')).toBe(
+      'https://example.org/post',
     );
+
+    expect(normalizeArticleUrl('https://example.org/')).toBe('https://example.org/');
 
     expect(normalizeArticleUrl('javascript:alert(1)')).toBeNull();
     expect(normalizeArticleUrl('file:///etc/passwd')).toBeNull();
     expect(normalizeArticleUrl('http://localhost:3000/post')).toBeNull();
     expect(normalizeArticleUrl('http://127.0.0.1/admin')).toBeNull();
 
-    expect(getDisplayDomain('https://www.example.org/blog/a')).toBe(
-      'example.org',
-    );
+    expect(getDisplayDomain('https://www.example.org/blog/a')).toBe('example.org');
     expect(getDisplayDomain('javascript:alert(1)')).toBe('');
   });
 });
@@ -175,9 +171,7 @@ describe('Article Readability extractor & well-formed XHTML serializer', () => {
       expect(plain.title).toBe('Ensayo Manual & Notas');
       expect(plain.author).toBe('Autora');
       expect(plain.sourceUrl).toBe('https://example.org/manual');
-      expect(plain.tocEntries).toEqual([
-        { id: 'sec-1', label: 'Sección Uno', depth: 1 },
-      ]);
+      expect(plain.tocEntries).toEqual([{ id: 'sec-1', label: 'Sección Uno', depth: 1 }]);
       expect(plain.bodyXhtml).toContain('&lt;caracteres&gt;');
       expect(plain.bodyXhtml).toContain('<br/>');
 
@@ -235,11 +229,7 @@ describe('SQLite migration 014 source_url constraints & index', () => {
     ).toThrow();
 
     expect(() =>
-      db
-        .query(
-          `UPDATE items SET source_url = 'file:///C:/Windows/win.ini' WHERE id = 'a1'`,
-        )
-        .run(),
+      db.query(`UPDATE items SET source_url = 'file:///C:/Windows/win.ini' WHERE id = 'a1'`).run(),
     ).toThrow();
 
     expect(() =>
@@ -249,9 +239,7 @@ describe('SQLite migration 014 source_url constraints & index', () => {
     ).toThrow();
 
     expect(() =>
-      db
-        .query(`UPDATE items SET source_url = ? WHERE id = 'a1'`)
-        .run('https://example.org/a\0b'),
+      db.query(`UPDATE items SET source_url = ? WHERE id = 'a1'`).run('https://example.org/a\0b'),
     ).toThrow();
 
     const idx = db

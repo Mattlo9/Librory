@@ -52,18 +52,12 @@ import {
 import { isItemReadableLocally } from '@/lib/itemGuards';
 import { cn } from '@/lib/utils';
 import { useNavigationStore } from '@/store/navigationStore';
-import {
-  HIGHLIGHT_COLORS,
-  type HighlightColor,
-  type HighlightWithItem,
-} from '@/types/domain';
+import { HIGHLIGHT_COLORS, type HighlightColor, type HighlightWithItem } from '@/types/domain';
 
 const LazyFlashcardEditorDialog = lazy(() =>
-  import('@/features/flashcards/components/FlashcardEditorDialog').then(
-    (m) => ({
-      default: m.FlashcardEditorDialog,
-    }),
-  ),
+  import('@/features/flashcards/components/FlashcardEditorDialog').then((m) => ({
+    default: m.FlashcardEditorDialog,
+  })),
 );
 
 interface HighlightsViewProps {
@@ -113,10 +107,7 @@ const HighlightItemCard = memo(function HighlightItemCard({
   onEdit,
   onDelete,
 }: HighlightItemCardProps) {
-  const canOpenLocally = isItemReadableLocally(
-    entry.item_file_path,
-    entry.item_file_format,
-  );
+  const canOpenLocally = isItemReadableLocally(entry.item_file_path, entry.item_file_format);
   const unitLabel = entry.item_file_format === 'epub' ? 'cap.' : 'pág.';
 
   return (
@@ -152,9 +143,7 @@ const HighlightItemCard = memo(function HighlightItemCard({
             }
             className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-sm text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-accent-brand focus-visible:text-accent-brand focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {canOpenLocally ? (
-              <BookOpen className="size-3.5 shrink-0 text-accent-brand" />
-            ) : null}
+            {canOpenLocally ? <BookOpen className="size-3.5 shrink-0 text-accent-brand" /> : null}
             <span className="truncate">{entry.item_title}</span>
             {entry.item_author ? (
               <span className="hidden truncate font-serif italic sm:inline">
@@ -204,9 +193,7 @@ const HighlightItemCard = memo(function HighlightItemCard({
             )}
           >
             <Layers className="size-3" />
-            <span className="hidden sm:inline">
-              {hasFlashcard ? 'En repaso' : 'Flashcard'}
-            </span>
+            <span className="hidden sm:inline">{hasFlashcard ? 'En repaso' : 'Flashcard'}</span>
           </Button>
 
           <Button
@@ -268,10 +255,8 @@ export function HighlightsView({
   const [itemFilter, setItemFilter] = useState<string>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [highlightToDelete, setHighlightToDelete] =
-    useState<HighlightWithItem | null>(null);
-  const [flashcardSource, setFlashcardSource] =
-    useState<FlashcardHighlightSource | null>(null);
+  const [highlightToDelete, setHighlightToDelete] = useState<HighlightWithItem | null>(null);
+  const [flashcardSource, setFlashcardSource] = useState<FlashcardHighlightSource | null>(null);
 
   const allHighlightsQuery = useHighlightsList(!isFtsActive);
   const ftsHighlightsQuery = useSearchHighlightsFts(trimmedQuery, isFtsActive, {
@@ -342,9 +327,7 @@ export function HighlightsView({
   }, [allHighlights, itemFilter]);
 
   const hasActiveFilters =
-    searchText.trim().length > 0 ||
-    colorFilter !== 'all' ||
-    itemFilter !== 'all';
+    searchText.trim().length > 0 || colorFilter !== 'all' || itemFilter !== 'all';
 
   function resetFilters() {
     setSearchText('');
@@ -452,9 +435,7 @@ export function HighlightsView({
             onChange={(e) => setItemFilter(e.target.value)}
             className="h-9 max-w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 sm:w-56"
           >
-            <option value="all">
-              Todos los recursos ({resourceOptions.length})
-            </option>
+            <option value="all">Todos los recursos ({resourceOptions.length})</option>
             {resourceOptions.map((res) => (
               <option key={res.id} value={res.id}>
                 {res.title}
@@ -490,9 +471,7 @@ export function HighlightsView({
                   key={color}
                   type="button"
                   aria-pressed={active}
-                  onClick={() =>
-                    setColorFilter((prev) => (prev === color ? 'all' : color))
-                  }
+                  onClick={() => setColorFilter((prev) => (prev === color ? 'all' : color))}
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
                     active
@@ -512,9 +491,7 @@ export function HighlightsView({
 
           <div className="flex items-center gap-2">
             {isFtsActive && ftsHighlightsQuery.isFetching ? (
-              <span className="font-mono text-[11px] text-muted-foreground">
-                Buscando...
-              </span>
+              <span className="font-mono text-[11px] text-muted-foreground">Buscando...</span>
             ) : null}
             <Badge
               variant="secondary"
@@ -577,12 +554,7 @@ export function HighlightsView({
             description="Prueba con otros términos en el buscador FTS5 o limpia los filtros de color y recurso."
             actions={
               hasActiveFilters ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={resetFilters}
-                >
+                <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
                   Limpiar filtros
                 </Button>
               ) : undefined
@@ -698,9 +670,7 @@ function VirtualizedHighlightsList({
     count: entries.length,
     getScrollElement: () =>
       scrollContainerRef?.current ??
-      (listContainerRef.current?.closest(
-        '.overflow-y-auto',
-      ) as HTMLElement | null) ??
+      (listContainerRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ??
       null,
     getItemKey: (index) => entries[index]?.id ?? index,
     estimateSize: () => 185,
@@ -734,9 +704,7 @@ function VirtualizedHighlightsList({
               width: '100%',
               transform: `translateY(${virtualRow.start}px)`,
               paddingBottom:
-                virtualRow.index < entries.length - 1
-                  ? `${HIGHLIGHT_ROW_GAP_PX}px`
-                  : undefined,
+                virtualRow.index < entries.length - 1 ? `${HIGHLIGHT_ROW_GAP_PX}px` : undefined,
             }}
           >
             {editingId === entry.id ? (

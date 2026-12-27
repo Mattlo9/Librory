@@ -84,10 +84,7 @@ function reviewSessionReducer(
       const idx = state.queue.findIndex((c) => c.id === action.cardId);
       if (idx < 0) return state;
       const targetCard = state.queue[idx]!;
-      const rest = [
-        ...state.queue.slice(0, idx),
-        ...state.queue.slice(idx + 1),
-      ];
+      const rest = [...state.queue.slice(0, idx), ...state.queue.slice(idx + 1)];
       const refreshedCard = action.updatedCard ?? targetCard;
       const nextQueue = [...rest, refreshedCard];
       const nextRequeued = state.requeuedIds.includes(action.cardId)
@@ -105,10 +102,7 @@ function reviewSessionReducer(
     case 'RATE_PASS': {
       const idx = state.queue.findIndex((c) => c.id === action.cardId);
       if (idx < 0) return state;
-      const rest = [
-        ...state.queue.slice(0, idx),
-        ...state.queue.slice(idx + 1),
-      ];
+      const rest = [...state.queue.slice(0, idx), ...state.queue.slice(idx + 1)];
       return {
         ...state,
         queue: rest,
@@ -147,8 +141,7 @@ function reviewSessionReducer(
             ? state.completedIds.filter((id) => id !== card.id)
             : state.completedIds,
         totalRated: Math.max(0, state.totalRated - 1),
-        passedCount:
-          rating !== 1 ? Math.max(0, state.passedCount - 1) : state.passedCount,
+        passedCount: rating !== 1 ? Math.max(0, state.passedCount - 1) : state.passedCount,
       };
     }
 
@@ -182,11 +175,7 @@ export function useReviewSession(
   dueCards: FlashcardWithItem[],
   isLoading: boolean,
 ) {
-  const [session, dispatch] = useReducer(
-    reviewSessionReducer,
-    scopeKey,
-    createEmptySession,
-  );
+  const [session, dispatch] = useReducer(reviewSessionReducer, scopeKey, createEmptySession);
   const cardShownAtRef = useRef<number>(Date.now());
 
   useEffect(() => {
@@ -195,10 +184,7 @@ export function useReviewSession(
   }, [dueCards, isLoading, scopeKey]);
 
   const currentCard = session.queue[0] ?? null;
-  const requeuedSet = useMemo(
-    () => new Set(session.requeuedIds),
-    [session.requeuedIds],
-  );
+  const requeuedSet = useMemo(() => new Set(session.requeuedIds), [session.requeuedIds]);
 
   const applyRatingOutcome = useCallback(
     (cardId: string, rating: ReviewRating, updatedCard?: FlashcardWithItem) => {
@@ -215,12 +201,9 @@ export function useReviewSession(
     dispatch({ type: 'REFRESH_CARD', updatedCard });
   }, []);
 
-  const rollbackRatingOutcome = useCallback(
-    (snapshot: RatingRollbackSnapshot) => {
-      dispatch({ type: 'ROLLBACK_RATING', snapshot });
-    },
-    [],
-  );
+  const rollbackRatingOutcome = useCallback((snapshot: RatingRollbackSnapshot) => {
+    dispatch({ type: 'ROLLBACK_RATING', snapshot });
+  }, []);
 
   const removeSuspendedCard = useCallback((cardId: string) => {
     dispatch({ type: 'SUSPEND', cardId });

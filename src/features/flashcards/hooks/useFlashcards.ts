@@ -1,9 +1,4 @@
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { isTauriRuntime } from '@/ipc/client';
 import { formatLocalDateKey } from '@/lib/date';
@@ -63,10 +58,8 @@ function reconcileStatsForCardTransition(
   localDate: string,
 ): FlashcardStatsSummary {
   const tomorrow = addDaysToLocalDate(localDate, 1);
-  const wasLearning =
-    prevCard.state === 'learning' || prevCard.state === 'relearning';
-  const isLearning =
-    nextCard.state === 'learning' || nextCard.state === 'relearning';
+  const wasLearning = prevCard.state === 'learning' || prevCard.state === 'relearning';
+  const isLearning = nextCard.state === 'learning' || nextCard.state === 'relearning';
   const wasMature = prevCard.state === 'review' && prevCard.interval_days >= 21;
   const isMature = nextCard.state === 'review' && nextCard.interval_days >= 21;
   const wasDueTomorrow = prevCard.due_date === tomorrow;
@@ -76,22 +69,11 @@ function reconcileStatsForCardTransition(
     ...prev,
     newCards: Math.max(
       0,
-      prev.newCards -
-        (prevCard.state === 'new' ? 1 : 0) +
-        (nextCard.state === 'new' ? 1 : 0),
+      prev.newCards - (prevCard.state === 'new' ? 1 : 0) + (nextCard.state === 'new' ? 1 : 0),
     ),
-    learningCards: Math.max(
-      0,
-      prev.learningCards - (wasLearning ? 1 : 0) + (isLearning ? 1 : 0),
-    ),
-    matureCards: Math.max(
-      0,
-      prev.matureCards - (wasMature ? 1 : 0) + (isMature ? 1 : 0),
-    ),
-    dueTomorrow: Math.max(
-      0,
-      prev.dueTomorrow - (wasDueTomorrow ? 1 : 0) + (isDueTomorrow ? 1 : 0),
-    ),
+    learningCards: Math.max(0, prev.learningCards - (wasLearning ? 1 : 0) + (isLearning ? 1 : 0)),
+    matureCards: Math.max(0, prev.matureCards - (wasMature ? 1 : 0) + (isMature ? 1 : 0)),
+    dueTomorrow: Math.max(0, prev.dueTomorrow - (wasDueTomorrow ? 1 : 0) + (isDueTomorrow ? 1 : 0)),
     reviewStreakDays: prev.reviewStreakDays > 0 ? prev.reviewStreakDays : 1,
   };
 }
@@ -107,11 +89,7 @@ export function useFlashcardsList(enabled = true) {
   });
 }
 
-export function useDueFlashcards(
-  localDate: string,
-  itemId: string | null = null,
-  enabled = true,
-) {
+export function useDueFlashcards(localDate: string, itemId: string | null = null, enabled = true) {
   const tauriActive = isTauriRuntime();
   return useQuery({
     queryKey: queryKeys.dueFlashcards(localDate, itemId),
@@ -160,14 +138,7 @@ export function useSearchFlashcardsFts(
   const limit = options?.limit ?? 50;
 
   return useQuery({
-    queryKey: queryKeys.searchFlashcardsFts(
-      normalized,
-      itemId,
-      cardType,
-      status,
-      localDate,
-      limit,
-    ),
+    queryKey: queryKeys.searchFlashcardsFts(normalized, itemId, cardType, status, localDate, limit),
     queryFn: () =>
       searchFlashcardsFts(query, {
         itemId,
@@ -251,16 +222,12 @@ export function useReviewFlashcard() {
       const statsKey = queryKeys.flashcardStats(variables.local_date);
       const navCountsKey = queryKeys.navCounts(variables.local_date);
 
-      const previousStats =
-        queryClient.getQueryData<FlashcardStatsSummary>(statsKey);
-      const previousNavCounts =
-        queryClient.getQueryData<NavigationCounts>(navCountsKey);
+      const previousStats = queryClient.getQueryData<FlashcardStatsSummary>(statsKey);
+      const previousNavCounts = queryClient.getQueryData<NavigationCounts>(navCountsKey);
       const previousFlashcards = queryClient.getQueryData<FlashcardWithItem[]>(
         queryKeys.flashcards,
       );
-      const previousDueQueries = queryClient.getQueriesData<
-        FlashcardWithItem[]
-      >({
+      const previousDueQueries = queryClient.getQueriesData<FlashcardWithItem[]>({
         queryKey: queryKeys.dueFlashcardsRoot,
       });
 
@@ -282,13 +249,8 @@ export function useReviewFlashcard() {
         queryClient.setQueryData<FlashcardStatsSummary>(statsKey, {
           ...previousStats,
           reviewedToday: previousStats.reviewedToday + 1,
-          dueToday: passed
-            ? Math.max(0, previousStats.dueToday - 1)
-            : previousStats.dueToday,
-          reviewStreakDays:
-            previousStats.reviewStreakDays > 0
-              ? previousStats.reviewStreakDays
-              : 1,
+          dueToday: passed ? Math.max(0, previousStats.dueToday - 1) : previousStats.dueToday,
+          reviewStreakDays: previousStats.reviewStreakDays > 0 ? previousStats.reviewStreakDays : 1,
         });
       }
 
@@ -316,9 +278,8 @@ export function useReviewFlashcard() {
     },
     onSuccess: (result, variables, context) => {
       const updatedCard = result.card;
-      queryClient.setQueryData<FlashcardWithItem[]>(
-        queryKeys.flashcards,
-        (prev) => replaceCardInList(prev, updatedCard),
+      queryClient.setQueryData<FlashcardWithItem[]>(queryKeys.flashcards, (prev) =>
+        replaceCardInList(prev, updatedCard),
       );
 
       if (result.nextDueDate > variables.local_date) {
@@ -338,12 +299,7 @@ export function useReviewFlashcard() {
         const statsKey = queryKeys.flashcardStats(variables.local_date);
         queryClient.setQueryData<FlashcardStatsSummary>(statsKey, (prev) =>
           prev
-            ? reconcileStatsForCardTransition(
-                prev,
-                prevCard,
-                updatedCard,
-                variables.local_date,
-              )
+            ? reconcileStatsForCardTransition(prev, prevCard, updatedCard, variables.local_date)
             : prev,
         );
       }
@@ -368,10 +324,7 @@ export function useReviewFlashcard() {
         );
       }
       if (context.previousFlashcards !== undefined) {
-        queryClient.setQueryData(
-          queryKeys.flashcards,
-          context.previousFlashcards,
-        );
+        queryClient.setQueryData(queryKeys.flashcards, context.previousFlashcards);
       }
       for (const [key, data] of context.previousDueQueries) {
         queryClient.setQueryData(key, data);

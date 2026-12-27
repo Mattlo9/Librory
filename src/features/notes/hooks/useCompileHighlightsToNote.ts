@@ -32,9 +32,7 @@ export function useCompileHighlightsToNote() {
         return created;
       } catch (err) {
         const message =
-          err instanceof Error
-            ? err.message
-            : 'No se pudo compilar la nota de subrayados.';
+          err instanceof Error ? err.message : 'No se pudo compilar la nota de subrayados.';
         setError(message);
         return null;
       }

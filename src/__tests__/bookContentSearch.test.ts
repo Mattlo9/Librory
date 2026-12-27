@@ -174,18 +174,16 @@ describe('SQLite migrations 008–010 compressed book_content_fts integration', 
 
     // Cascade delete must clear book_content_sections, book_index_status, and contentless_delete FTS5 index
     db.query(`DELETE FROM items WHERE id = 'book-1'`).run();
-    const docsize = db
-      .query(`SELECT COUNT(*) AS c FROM book_content_fts_docsize`)
-      .get() as { c: number };
-    const statusCount = db
-      .query(`SELECT COUNT(*) AS c FROM book_index_status`)
-      .get() as { c: number };
+    const docsize = db.query(`SELECT COUNT(*) AS c FROM book_content_fts_docsize`).get() as {
+      c: number;
+    };
+    const statusCount = db.query(`SELECT COUNT(*) AS c FROM book_index_status`).get() as {
+      c: number;
+    };
     expect(docsize.c).toBe(0);
     expect(statusCount.c).toBe(0);
 
-    db.exec(
-      `INSERT INTO book_content_fts(book_content_fts) VALUES('integrity-check');`,
-    );
+    db.exec(`INSERT INTO book_content_fts(book_content_fts) VALUES('integrity-check');`);
     db.close();
   });
 
@@ -197,31 +195,23 @@ describe('SQLite migrations 008–010 compressed book_content_fts integration', 
        VALUES ('p1', 'Preset OK', 'books/p1.pdf', 'pdf', 'editorial:indigo')`,
     ).run();
 
-    const row = db
-      .query(`SELECT cover_preset FROM items WHERE id = 'p1'`)
-      .get() as { cover_preset: string | null } | null;
+    const row = db.query(`SELECT cover_preset FROM items WHERE id = 'p1'`).get() as {
+      cover_preset: string | null;
+    } | null;
     expect(row?.cover_preset).toBe('editorial:indigo');
 
-    db.query(
-      `UPDATE items SET cover_preset = 'framed:crimson' WHERE id = 'p1'`,
-    ).run();
+    db.query(`UPDATE items SET cover_preset = 'framed:crimson' WHERE id = 'p1'`).run();
     expect(() =>
-      db
-        .query(
-          `UPDATE items SET cover_preset = 'invalid:a:b' WHERE id = 'p1'`,
-        )
-        .run(),
+      db.query(`UPDATE items SET cover_preset = 'invalid:a:b' WHERE id = 'p1'`).run(),
     ).toThrow();
     expect(() =>
-      db
-        .query(`UPDATE items SET cover_preset = 'INVALID' WHERE id = 'p1'`)
-        .run(),
+      db.query(`UPDATE items SET cover_preset = 'INVALID' WHERE id = 'p1'`).run(),
     ).toThrow();
 
     db.query(`UPDATE items SET cover_preset = NULL WHERE id = 'p1'`).run();
-    const cleared = db
-      .query(`SELECT cover_preset FROM items WHERE id = 'p1'`)
-      .get() as { cover_preset: string | null } | null;
+    const cleared = db.query(`SELECT cover_preset FROM items WHERE id = 'p1'`).get() as {
+      cover_preset: string | null;
+    } | null;
     expect(cleared?.cover_preset).toBe(null);
 
     db.close();

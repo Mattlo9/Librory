@@ -78,9 +78,7 @@ export const CoverImage = memo(function CoverImage({
   const showImage = Boolean(safeAssetUrl && failedUrl !== safeAssetUrl);
   const cachedFit = safeAssetUrl ? smartFitCache.get(safeAssetUrl) : undefined;
   const smartFit: SmartCoverFitMode =
-    (loadedFit?.url === safeAssetUrl ? loadedFit.mode : undefined) ??
-    cachedFit ??
-    'fill';
+    (loadedFit?.url === safeAssetUrl ? loadedFit.mode : undefined) ?? cachedFit ?? 'fill';
 
   return (
     <div
@@ -119,10 +117,7 @@ export const CoverImage = memo(function CoverImage({
                 event.currentTarget.naturalWidth,
                 event.currentTarget.naturalHeight,
               );
-              if (
-                smartFitCache.size >= MAX_FIT_CACHE &&
-                !smartFitCache.has(safeAssetUrl)
-              ) {
+              if (smartFitCache.size >= MAX_FIT_CACHE && !smartFitCache.has(safeAssetUrl)) {
                 const oldestKey = smartFitCache.keys().next().value;
                 if (oldestKey !== undefined) {
                   smartFitCache.delete(oldestKey);

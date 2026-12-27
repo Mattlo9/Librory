@@ -16,9 +16,7 @@ import {
 import { formatIntervalShort } from '@/features/flashcards/lib/formatting';
 import type { FlashcardWithItem, HighlightWithItem } from '@/types/domain';
 
-function makeFlashcardWithItem(
-  overrides: Partial<FlashcardWithItem> = {},
-): FlashcardWithItem {
+function makeFlashcardWithItem(overrides: Partial<FlashcardWithItem> = {}): FlashcardWithItem {
   return {
     id: 'fc-1',
     highlight_id: 'hl-1',
@@ -48,10 +46,7 @@ function makeFlashcardWithItem(
   };
 }
 
-function makeHighlight(
-  id: string,
-  overrides: Partial<HighlightWithItem> = {},
-): HighlightWithItem {
+function makeHighlight(id: string, overrides: Partial<HighlightWithItem> = {}): HighlightWithItem {
   return {
     id,
     item_id: 'item-1',
@@ -139,26 +134,12 @@ describe('Cloze parser and editor helpers', () => {
 
 describe('Daily highlight digest and draft generation', () => {
   test('rotates deterministically across days and prioritizes unconverted highlights', () => {
-    const highlights = Array.from({ length: 12 }, (_, idx) =>
-      makeHighlight(`hl-${idx + 1}`),
-    );
+    const highlights = Array.from({ length: 12 }, (_, idx) => makeHighlight(`hl-${idx + 1}`));
     const converted = new Set<string>(['hl-1', 'hl-2', 'hl-3', 'hl-4']);
     const reviewedToday = new Set<string>();
 
-    const dayA1 = selectDailyHighlightDigest(
-      highlights,
-      '2026-12-12',
-      reviewedToday,
-      converted,
-      5,
-    );
-    const dayA2 = selectDailyHighlightDigest(
-      highlights,
-      '2026-12-12',
-      reviewedToday,
-      converted,
-      5,
-    );
+    const dayA1 = selectDailyHighlightDigest(highlights, '2026-12-12', reviewedToday, converted, 5);
+    const dayA2 = selectDailyHighlightDigest(highlights, '2026-12-12', reviewedToday, converted, 5);
     expect(dayA1.items.map((h) => h.id)).toEqual(dayA2.items.map((h) => h.id));
     expect(dayA1.items.length).toBe(5);
     // Unconverted highlights (hl-5..hl-12) must fill all 5 slots before converted ones
@@ -166,16 +147,8 @@ describe('Daily highlight digest and draft generation', () => {
       expect(converted.has(entry.id)).toBe(false);
     }
 
-    const dayB = selectDailyHighlightDigest(
-      highlights,
-      '2026-12-13',
-      reviewedToday,
-      converted,
-      5,
-    );
-    expect(dayB.items.map((h) => h.id)).not.toEqual(
-      dayA1.items.map((h) => h.id),
-    );
+    const dayB = selectDailyHighlightDigest(highlights, '2026-12-13', reviewedToday, converted, 5);
+    expect(dayB.items.map((h) => h.id)).not.toEqual(dayA1.items.map((h) => h.id));
 
     const reviewedOne = new Set<string>([dayA1.items[0]!.id]);
     const dayAAfterReview = selectDailyHighlightDigest(
@@ -186,9 +159,7 @@ describe('Daily highlight digest and draft generation', () => {
       5,
     );
     expect(dayAAfterReview.pending.length).toBe(4);
-    expect(
-      dayAAfterReview.pending.some((h) => h.id === dayA1.items[0]!.id),
-    ).toBe(false);
+    expect(dayAAfterReview.pending.some((h) => h.id === dayA1.items[0]!.id)).toBe(false);
   });
 
   test('builds tailored initial drafts for qa, cloze, and recall', () => {
@@ -311,13 +282,9 @@ describe('Anki TSV export formatting and escaping', () => {
     expect(row1Cols[1]).toBe(
       '¿Qué hace &lt;script&gt;alert(1)&lt;/script&gt;?    Segunda parte<br><strong>Negrita</strong> y <code>código</code>',
     );
-    expect(row1Cols[2]).toContain(
-      'Responde &amp; escapa &quot;comillas&quot;<br>Línea tras CR',
-    );
+    expect(row1Cols[2]).toContain('Responde &amp; escapa &quot;comillas&quot;<br>Línea tras CR');
     expect(row1Cols[2]).toContain('<blockquote>Cita fuente en tarjeta QA</blockquote>');
-    expect(row1Cols[2]).toContain(
-      '<em>Diseño &amp; Sistemas 101 (A. Autor), pág. 42</em>',
-    );
+    expect(row1Cols[2]).toContain('<em>Diseño &amp; Sistemas 101 (A. Autor), pág. 42</em>');
     expect(row1Cols[2]!.includes('\r')).toBe(false);
     expect(row1Cols[3]).toBe('librory librory::qa book::diseno_sistemas_101');
 
@@ -333,12 +300,8 @@ describe('Anki TSV export formatting and escaping', () => {
     const row3Cols = lines[6]!.split('\t');
     expect(row3Cols.length).toBe(4);
     expect(row3Cols[0]).toBe('Cloze');
-    expect(row3Cols[1]).toBe(
-      'En {{c1::local-first}} el disco es {{c2::primario::clave}}.',
-    );
-    expect(row3Cols[2]).toContain(
-      '<blockquote>En local-first el disco es primario.</blockquote>',
-    );
+    expect(row3Cols[1]).toBe('En {{c1::local-first}} el disco es {{c2::primario::clave}}.');
+    expect(row3Cols[2]).toContain('<blockquote>En local-first el disco es primario.</blockquote>');
     expect(row3Cols[2]).toContain('cap. 3');
     expect(row3Cols[3]).toBe('librory librory::cloze book::arquitectura');
   });
@@ -549,9 +512,7 @@ describe('SQLite migration 007 flashcards schema, triggers & FTS5 integrity', ()
       .get() as { c: number };
     expect(oldHit.c).toBe(1); // still present in source_quote
     const newHit = db
-      .query(
-        `SELECT COUNT(*) AS c FROM flashcards_fts WHERE flashcards_fts MATCH '"sintesis"*'`,
-      )
+      .query(`SELECT COUNT(*) AS c FROM flashcards_fts WHERE flashcards_fts MATCH '"sintesis"*'`)
       .get() as { c: number };
     expect(newHit.c).toBe(1);
 
@@ -564,23 +525,17 @@ describe('SQLite migration 007 flashcards schema, triggers & FTS5 integrity', ()
 
     // Deleting the item cascades to flashcard, review history, and FTS5 index
     db.query(`DELETE FROM items WHERE id = 'b1'`).run();
-    const fcCount = db
-      .query(`SELECT COUNT(*) AS c FROM flashcards`)
-      .get() as { c: number };
-    const revCount = db
-      .query(`SELECT COUNT(*) AS c FROM flashcard_reviews`)
-      .get() as { c: number };
-    const ftsCount = db
-      .query(`SELECT COUNT(*) AS c FROM flashcards_fts_docsize`)
-      .get() as { c: number };
+    const fcCount = db.query(`SELECT COUNT(*) AS c FROM flashcards`).get() as { c: number };
+    const revCount = db.query(`SELECT COUNT(*) AS c FROM flashcard_reviews`).get() as { c: number };
+    const ftsCount = db.query(`SELECT COUNT(*) AS c FROM flashcards_fts_docsize`).get() as {
+      c: number;
+    };
     expect(fcCount.c).toBe(0);
     expect(revCount.c).toBe(0);
     expect(ftsCount.c).toBe(0);
 
     // Built-in FTS5 integrity check must succeed cleanly
-    db.exec(
-      `INSERT INTO flashcards_fts(flashcards_fts) VALUES('integrity-check');`,
-    );
+    db.exec(`INSERT INTO flashcards_fts(flashcards_fts) VALUES('integrity-check');`);
     db.close();
   });
 });

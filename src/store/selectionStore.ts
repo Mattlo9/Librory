@@ -46,9 +46,7 @@ export const useSelectionStore = create<SelectionState>((set, get) => ({
 
   selectItemRange: (orderedIds, targetId) => {
     const { lastSelectedItemId, selectedItemIds, toggleItemSelection } = get();
-    const anchorIdx = lastSelectedItemId
-      ? orderedIds.indexOf(lastSelectedItemId)
-      : -1;
+    const anchorIdx = lastSelectedItemId ? orderedIds.indexOf(lastSelectedItemId) : -1;
     const targetIdx = orderedIds.indexOf(targetId);
 
     if (anchorIdx < 0 || targetIdx < 0) {

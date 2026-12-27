@@ -5,10 +5,7 @@ import path from 'node:path';
 import { Window } from 'happy-dom';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import {
-  INLINE_TOKEN_REGEX,
-  MarkdownPreview,
-} from '@/components/ui/markdown-preview';
+import { INLINE_TOKEN_REGEX, MarkdownPreview } from '@/components/ui/markdown-preview';
 import { filterWikilinkSuggestions } from '@/features/notes/lib/wikilinkAutocomplete';
 import type { PomodoroBookOption } from '@/types/domain';
 
@@ -84,14 +81,8 @@ function makeTempDist(options: {
   const entryCssName = 'index-def456.css';
   const workerName = options.workerName ?? 'embedpdf-worker-win.js';
 
-  writeFileSync(
-    path.join(assetsDir, entryJsName),
-    Buffer.alloc(options.entryJsSize ?? 1024),
-  );
-  writeFileSync(
-    path.join(assetsDir, entryCssName),
-    Buffer.alloc(options.entryCssSize ?? 512),
-  );
+  writeFileSync(path.join(assetsDir, entryJsName), Buffer.alloc(options.entryJsSize ?? 1024));
+  writeFileSync(path.join(assetsDir, entryCssName), Buffer.alloc(options.entryCssSize ?? 512));
   writeFileSync(path.join(assetsDir, 'pdfium-abc.wasm'), Buffer.alloc(128));
   writeFileSync(path.join(assetsDir, workerName), Buffer.alloc(128));
 
@@ -151,12 +142,7 @@ describe('MarkdownPreview ReDoS fix and memoized blocks', () => {
   test('renders multi-block markdown and updates edited paragraph while keeping checklist indices accurate', async () => {
     const win = new Window();
     const g = globalThis as unknown as Record<string, unknown>;
-    const keys = [
-      'window',
-      'document',
-      'HTMLElement',
-      'IS_REACT_ACT_ENVIRONMENT',
-    ] as const;
+    const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT'] as const;
     const prev = new Map<string, PropertyDescriptor | undefined>();
     for (const k of keys) {
       prev.set(k, Object.getOwnPropertyDescriptor(g, k));
@@ -219,15 +205,11 @@ describe('MarkdownPreview ReDoS fix and memoized blocks', () => {
         );
       });
 
-      const checkboxes = Array.from(
-        container.querySelectorAll('input[type="checkbox"]'),
-      );
+      const checkboxes = Array.from(container.querySelectorAll('input[type="checkbox"]'));
       expect(checkboxes.length).toBe(2);
 
       await act(async () => {
-        checkboxes[0]?.dispatchEvent(
-          new win.MouseEvent('click', { bubbles: true }),
-        );
+        checkboxes[0]?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
       });
       expect(toggled).toEqual([{ lineIndex: 5, checked: true }]);
 
@@ -277,16 +259,10 @@ describe('public/theme-init.js cold-start theme resolution', () => {
 
   test('resolves system theme using matchMedia and defaults to dark when empty', () => {
     expect(
-      runThemeInit(
-        { 'librory-prefs-v1': JSON.stringify({ state: { theme: 'system' } }) },
-        false,
-      ),
+      runThemeInit({ 'librory-prefs-v1': JSON.stringify({ state: { theme: 'system' } }) }, false),
     ).toEqual({ hasDarkClass: false, colorScheme: 'light' });
     expect(
-      runThemeInit(
-        { 'librory-prefs-v1': JSON.stringify({ state: { theme: 'system' } }) },
-        true,
-      ),
+      runThemeInit({ 'librory-prefs-v1': JSON.stringify({ state: { theme: 'system' } }) }, true),
     ).toEqual({ hasDarkClass: true, colorScheme: 'dark' });
     expect(runThemeInit({})).toEqual({
       hasDarkClass: true,
@@ -365,15 +341,9 @@ describe('smoke-dist entry budget verification', () => {
       expect(summary.entryCssBytes).toBe(512);
       expect(summary.fontPreloadCount).toBe(1);
 
-      expect(() => verifyDistBundle(oversizedJs, 'windows')).toThrow(
-        /Entry JS bundle/,
-      );
-      expect(() => verifyDistBundle(oversizedCss, 'windows')).toThrow(
-        /Entry CSS bundle/,
-      );
-      expect(() => verifyDistBundle(leakedDep, 'windows')).toThrow(
-        /Heavy lazy dependency leaked/,
-      );
+      expect(() => verifyDistBundle(oversizedJs, 'windows')).toThrow(/Entry JS bundle/);
+      expect(() => verifyDistBundle(oversizedCss, 'windows')).toThrow(/Entry CSS bundle/);
+      expect(() => verifyDistBundle(leakedDep, 'windows')).toThrow(/Heavy lazy dependency leaked/);
       expect(() => verifyDistBundle(missingFont, 'windows')).toThrow(
         /font preload asset does not exist/,
       );

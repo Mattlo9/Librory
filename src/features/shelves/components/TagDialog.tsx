@@ -33,12 +33,7 @@ interface TagDialogFormProps extends Omit<TagDialogProps, 'open'> {
   onSubmitTag: (payload: { name: string; color: string | null }) => Promise<void>;
 }
 
-function TagDialogForm({
-  onOpenChange,
-  editingTag,
-  isPending,
-  onSubmitTag,
-}: TagDialogFormProps) {
+function TagDialogForm({ onOpenChange, editingTag, isPending, onSubmitTag }: TagDialogFormProps) {
   const [name, setName] = useState(editingTag?.name ?? '');
   const [color, setColor] = useState<string | null>(editingTag?.color ?? '#818cf8');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -65,10 +60,7 @@ function TagDialogForm({
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
       <div className="space-y-1.5">
-        <label
-          htmlFor="tag-name"
-          className="block text-xs font-medium text-muted-foreground"
-        >
+        <label htmlFor="tag-name" className="block text-xs font-medium text-muted-foreground">
           Nombre
         </label>
         <Input
@@ -88,17 +80,10 @@ function TagDialogForm({
       </div>
 
       <div className="space-y-2">
-        <span
-          id="tag-color-label"
-          className="block text-xs font-medium text-muted-foreground"
-        >
+        <span id="tag-color-label" className="block text-xs font-medium text-muted-foreground">
           Marcador visual
         </span>
-        <div
-          role="group"
-          aria-labelledby="tag-color-label"
-          className="flex items-center gap-2"
-        >
+        <div role="group" aria-labelledby="tag-color-label" className="flex items-center gap-2">
           {TAG_SWATCHES.map((swatch) => (
             <button
               key={swatch.value}
@@ -145,11 +130,7 @@ function TagDialogForm({
           Cancelar
         </Button>
         <Button type="submit" size="sm" disabled={isPending}>
-          {isPending
-            ? 'Guardando...'
-            : isEditing
-              ? 'Guardar cambios'
-              : 'Crear etiqueta'}
+          {isPending ? 'Guardando...' : isEditing ? 'Guardar cambios' : 'Crear etiqueta'}
         </Button>
       </DialogFooter>
     </form>
@@ -170,10 +151,7 @@ export const TagDialog = memo(function TagDialog({
     onOpenChange(nextOpen);
   };
 
-  async function handleSubmitTag(payload: {
-    name: string;
-    color: string | null;
-  }) {
+  async function handleSubmitTag(payload: { name: string; color: string | null }) {
     if (editingTag) {
       await updateTag.mutateAsync({
         id: editingTag.id,

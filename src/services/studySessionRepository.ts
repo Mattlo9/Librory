@@ -52,9 +52,7 @@ function capitalizeFirst(text: string): string {
 /**
  * Maps daily focus seconds into GitHub-style intensity tiers 0..4 for UI rendering & tests.
  */
-export function computeHeatmapIntensity(
-  focusSeconds: number,
-): 0 | 1 | 2 | 3 | 4 {
+export function computeHeatmapIntensity(focusSeconds: number): 0 | 1 | 2 | 3 | 4 {
   if (focusSeconds <= 0) return 0;
   if (focusSeconds < 15 * 60) return 1;
   if (focusSeconds < 45 * 60) return 2;
@@ -62,10 +60,7 @@ export function computeHeatmapIntensity(
   return 4;
 }
 
-function computeRangeStartDate(
-  range: StudyStatsRange,
-  localDate: string,
-): string | null {
+function computeRangeStartDate(range: StudyStatsRange, localDate: string): string | null {
   if (range === 'all') return null;
   const parsed = parseLocalDateKey(localDate) ?? new Date();
   const offset = range === '7d' ? -6 : -29;
@@ -127,9 +122,7 @@ export function decorateEvolutionBucket(
   };
 }
 
-export async function createStudySession(
-  input: CreateStudySessionInput,
-): Promise<StudySession> {
+export async function createStudySession(input: CreateStudySessionInput): Promise<StudySession> {
   if (!Number.isFinite(input.duration_seconds) || input.duration_seconds <= 0) {
     throw new Error('La duración de la sesión de estudio debe ser positiva.');
   }
@@ -156,9 +149,7 @@ export function decorateStudyEvolutionPayload(
   return {
     granularity: payload.granularity,
     summaries: payload.summaries,
-    buckets: payload.buckets.map((bucket) =>
-      decorateEvolutionBucket(bucket, payload.granularity),
-    ),
+    buckets: payload.buckets.map((bucket) => decorateEvolutionBucket(bucket, payload.granularity)),
     periodTotalSeconds: payload.periodTotalSeconds,
     periodSessions: payload.periodSessions,
     averageBucketSeconds: payload.averageBucketSeconds,

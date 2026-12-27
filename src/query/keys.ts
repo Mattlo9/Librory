@@ -1,8 +1,4 @@
-import type {
-  ActivityRange,
-  StudyEvolutionGranularity,
-  StudyStatsRange,
-} from '@/types/domain';
+import type { ActivityRange, StudyEvolutionGranularity, StudyStatsRange } from '@/types/domain';
 
 export const FTS_GC_TIME = 30_000;
 
@@ -52,32 +48,12 @@ export const queryKeys = {
   navCounts: (localDate: string) => ['library', 'nav-counts', localDate] as const,
 
   typeCountsRoot: ['library', 'type-counts'] as const,
-  typeCounts: (
-    sectionKey: string,
-    statusFilter: string,
-    shelfIds?: readonly string[],
-  ) =>
-    [
-      'library',
-      'type-counts',
-      sectionKey,
-      statusFilter,
-      shelfIds ?? [],
-    ] as const,
+  typeCounts: (sectionKey: string, statusFilter: string, shelfIds?: readonly string[]) =>
+    ['library', 'type-counts', sectionKey, statusFilter, shelfIds ?? []] as const,
 
   statusCountsRoot: ['library', 'status-counts'] as const,
-  statusCounts: (
-    sectionKey: string,
-    typeFilter: string,
-    shelfIds?: readonly string[],
-  ) =>
-    [
-      'library',
-      'status-counts',
-      sectionKey,
-      typeFilter,
-      shelfIds ?? [],
-    ] as const,
+  statusCounts: (sectionKey: string, typeFilter: string, shelfIds?: readonly string[]) =>
+    ['library', 'status-counts', sectionKey, typeFilter, shelfIds ?? []] as const,
 
   itemsRoot: ['library', 'items'] as const,
   items: (
@@ -86,16 +62,7 @@ export const queryKeys = {
     statusFilter: string,
     sortBy: string,
     shelfIds?: readonly string[],
-  ) =>
-    [
-      'library',
-      'items',
-      sectionKey,
-      typeFilter,
-      statusFilter,
-      sortBy,
-      shelfIds ?? [],
-    ] as const,
+  ) => ['library', 'items', sectionKey, typeFilter, statusFilter, sortBy, shelfIds ?? []] as const,
 
   itemDetailRoot: ['library', 'item'] as const,
   itemDetail: (id: string) => ['library', 'item', id] as const,
@@ -108,8 +75,7 @@ export const queryKeys = {
 
   highlights: ['library', 'highlights'] as const,
   itemHighlightsRoot: ['library', 'item-highlights'] as const,
-  itemHighlights: (itemId: string) =>
-    ['library', 'item-highlights', itemId] as const,
+  itemHighlights: (itemId: string) => ['library', 'item-highlights', itemId] as const,
   searchHighlightsFtsRoot: ['library', 'search-highlights-fts'] as const,
   searchHighlightsFts: (
     query: string,
@@ -128,14 +94,9 @@ export const queryKeys = {
 
   bookmarks: ['library', 'bookmarks'] as const,
   itemBookmarksRoot: ['library', 'item-bookmarks'] as const,
-  itemBookmarks: (itemId: string) =>
-    ['library', 'item-bookmarks', itemId] as const,
+  itemBookmarks: (itemId: string) => ['library', 'item-bookmarks', itemId] as const,
   searchBookmarksFtsRoot: ['library', 'search-bookmarks-fts'] as const,
-  searchBookmarksFts: (
-    query: string,
-    itemId?: string | null,
-    limit?: number,
-  ) =>
+  searchBookmarksFts: (query: string, itemId?: string | null, limit?: number) =>
     [
       'library',
       'search-bookmarks-fts',
@@ -149,13 +110,11 @@ export const queryKeys = {
   noteDetailRoot: ['library', 'note-detail'] as const,
   noteDetail: (id: string) => ['library', 'note-detail', id] as const,
   noteBacklinksRoot: ['library', 'note-backlinks'] as const,
-  noteBacklinks: (id: string, title: string) =>
-    ['library', 'note-backlinks', id, title] as const,
+  noteBacklinks: (id: string, title: string) => ['library', 'note-backlinks', id, title] as const,
   itemNotesRoot: ['library', 'item-notes'] as const,
   itemNotes: (itemId: string) => ['library', 'item-notes', itemId] as const,
   itemNotesCountRoot: ['library', 'item-notes-count'] as const,
-  itemNotesCount: (itemId: string) =>
-    ['library', 'item-notes-count', itemId] as const,
+  itemNotesCount: (itemId: string) => ['library', 'item-notes-count', itemId] as const,
   searchNotesFtsRoot: ['library', 'search-notes-fts'] as const,
   searchNotesFts: (
     query: string,
@@ -180,8 +139,7 @@ export const queryKeys = {
     ['library', 'due-flashcards', localDate, itemId ?? 'all'] as const,
   flashcardHighlightIds: ['library', 'flashcard-highlight-ids'] as const,
   flashcardStatsRoot: ['library', 'flashcard-stats'] as const,
-  flashcardStats: (localDate: string) =>
-    ['library', 'flashcard-stats', localDate] as const,
+  flashcardStats: (localDate: string) => ['library', 'flashcard-stats', localDate] as const,
   searchFlashcardsFtsRoot: ['library', 'search-flashcards-fts'] as const,
   searchFlashcardsFts: (
     query: string,
@@ -210,20 +168,16 @@ export const queryKeys = {
   studyStatsRoot: ['library', 'study-stats'] as const,
   studyOverview: (range: StudyStatsRange, localDate: string) =>
     ['library', 'study-stats', 'overview', range, localDate] as const,
-  studyEvolution: (
-    granularity: StudyEvolutionGranularity,
-    localDate: string,
-  ) => ['library', 'study-stats', 'evolution', granularity, localDate] as const,
+  studyEvolution: (granularity: StudyEvolutionGranularity, localDate: string) =>
+    ['library', 'study-stats', 'evolution', granularity, localDate] as const,
 
   pomodoroBookOptions: ['library', 'pomodoro-books'] as const,
   searchBookOptions: ['library', 'search-book-options'] as const,
   hasSample: ['library', 'has-sample'] as const,
 
   bookContentSearchRoot: ['library', 'book-content-search'] as const,
-  bookContentSearch: (filterKey: string) =>
-    ['library', 'book-content-search', filterKey] as const,
+  bookContentSearch: (filterKey: string) => ['library', 'book-content-search', filterKey] as const,
   bookIndexSummary: ['library', 'book-index-summary'] as const,
   itemIndexStatusRoot: ['library', 'item-index-status'] as const,
-  itemIndexStatus: (itemId: string) =>
-    ['library', 'item-index-status', itemId] as const,
+  itemIndexStatus: (itemId: string) => ['library', 'item-index-status', itemId] as const,
 };

@@ -1,10 +1,5 @@
 import { invokeCommand } from '@/ipc/client';
-import type {
-  CreateShelfInput,
-  Shelf,
-  ShelfWithCount,
-  UpdateShelfInput,
-} from '@/types/domain';
+import type { CreateShelfInput, Shelf, ShelfWithCount, UpdateShelfInput } from '@/types/domain';
 
 export async function listShelvesWithCounts(): Promise<ShelfWithCount[]> {
   return invokeCommand('db_list_shelves_with_counts');
@@ -17,10 +12,7 @@ export async function createShelf(input: CreateShelfInput): Promise<Shelf> {
   return invokeCommand('db_create_shelf', { input });
 }
 
-export async function updateShelf(
-  id: string,
-  patch: UpdateShelfInput,
-): Promise<Shelf | null> {
+export async function updateShelf(id: string, patch: UpdateShelfInput): Promise<Shelf | null> {
   if (patch.parent_id === id) {
     throw new Error('Una estantería no puede ser su propio padre.');
   }
@@ -39,10 +31,7 @@ export async function removeItemFromShelf(itemId: string, shelfId: string): Prom
   await invokeCommand('db_remove_item_from_shelf', { itemId, shelfId });
 }
 
-export async function bulkAssignItemsToShelf(
-  itemIds: string[],
-  shelfId: string,
-): Promise<void> {
+export async function bulkAssignItemsToShelf(itemIds: string[], shelfId: string): Promise<void> {
   const uniqueIds = Array.from(new Set(itemIds));
   if (uniqueIds.length === 0) return;
   await invokeCommand('db_bulk_assign_items_to_shelf', {
@@ -51,10 +40,7 @@ export async function bulkAssignItemsToShelf(
   });
 }
 
-export async function bulkRemoveItemsFromShelf(
-  itemIds: string[],
-  shelfId: string,
-): Promise<void> {
+export async function bulkRemoveItemsFromShelf(itemIds: string[], shelfId: string): Promise<void> {
   const uniqueIds = Array.from(new Set(itemIds));
   if (uniqueIds.length === 0) return;
   await invokeCommand('db_bulk_remove_items_from_shelf', {

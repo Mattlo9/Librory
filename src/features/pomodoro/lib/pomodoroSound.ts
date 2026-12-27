@@ -8,8 +8,7 @@ function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const AudioCtx =
     window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) return null;
   if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
     sharedAudioContext = new AudioCtx();
@@ -67,6 +66,7 @@ function scheduleBellNote(
   osc.connect(gain);
   gain.connect(ctx.destination);
 
+  // oxlint-disable-next-line unicorn/prefer-add-event-listener -- AudioNode mock in phase2.test.ts implements onended without addEventListener.
   osc.onended = () => {
     try {
       osc.disconnect();
@@ -85,9 +85,7 @@ function scheduleBellNote(
  * Plays a gentle synthesized bell chime using Web Audio API without external audio assets.
  * Uses a generation guard and resume timeout so rapid chimes never overlap or get suspended mid-play.
  */
-export async function playPomodoroChime(
-  kind: 'focus_complete' | 'break_complete',
-): Promise<void> {
+export async function playPomodoroChime(kind: 'focus_complete' | 'break_complete'): Promise<void> {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;

@@ -44,13 +44,9 @@ interface FlashcardsDeckTableProps {
   onCreateNew: () => void;
 }
 
-type DeckStatusFilter =
-  | 'all'
-  | 'due'
-  | 'new'
-  | 'learning'
-  | 'mature'
-  | 'suspended';
+type DeckStatusFilter = 'all' | 'due' | 'new' | 'learning' | 'mature' | 'suspended';
+
+const EMPTY_FLASHCARDS: FlashcardWithItem[] = [];
 
 const STATUS_FILTER_OPTIONS: Array<{ value: DeckStatusFilter; label: string }> = [
   { value: 'all', label: 'Todas' },
@@ -80,15 +76,13 @@ function getDueBadge(
   if (card.due_date <= localDate) {
     return {
       label: card.state === 'new' ? 'Nueva · hoy' : 'Pendiente hoy',
-      className:
-        'border-accent-brand/40 bg-accent-brand/12 text-accent-brand',
+      className: 'border-accent-brand/40 bg-accent-brand/12 text-accent-brand',
     };
   }
   if (card.state === 'review' && card.interval_days >= 21) {
     return {
       label: `Dominada · ${formatIntervalShort(card.interval_days)}`,
-      className:
-        'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+      className: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
     };
   }
   return {
@@ -174,16 +168,8 @@ const DeckCardRow = memo(function DeckCardRow({
             variant="ghost"
             size="icon-xs"
             disabled={isPending}
-            title={
-              card.is_suspended === 1
-                ? 'Reactivar tarjeta'
-                : 'Suspender tarjeta'
-            }
-            aria-label={
-              card.is_suspended === 1
-                ? 'Reactivar tarjeta'
-                : 'Suspender tarjeta'
-            }
+            title={card.is_suspended === 1 ? 'Reactivar tarjeta' : 'Suspender tarjeta'}
+            aria-label={card.is_suspended === 1 ? 'Reactivar tarjeta' : 'Suspender tarjeta'}
             onClick={() => onToggleSuspend(card)}
             className="text-muted-foreground hover:text-foreground"
           >
@@ -295,23 +281,16 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
   const updateFlashcard = useUpdateFlashcard();
   const resetFlashcard = useResetFlashcardProgress();
   const deleteFlashcard = useDeleteFlashcard();
-  const [cardToDelete, setCardToDelete] = useState<FlashcardWithItem | null>(
-    null,
-  );
-  const [cardToReset, setCardToReset] = useState<FlashcardWithItem | null>(
-    null,
-  );
+  const [cardToDelete, setCardToDelete] = useState<FlashcardWithItem | null>(null);
+  const [cardToReset, setCardToReset] = useState<FlashcardWithItem | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const sourceList = isFtsActive ? (ftsQuery.data ?? []) : cards;
+  const sourceList = isFtsActive ? (ftsQuery.data ?? EMPTY_FLASHCARDS) : cards;
 
   const filteredCards = useMemo(() => {
     return sourceList.filter((card) => {
-      if (
-        selectedItemIdFilter &&
-        card.item_id !== selectedItemIdFilter
-      ) {
+      if (selectedItemIdFilter && card.item_id !== selectedItemIdFilter) {
         return false;
       }
       if (typeFilter !== 'all' && card.card_type !== typeFilter) {
@@ -328,16 +307,11 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
       }
       if (statusFilter === 'learning') {
         return (
-          card.is_suspended === 0 &&
-          (card.state === 'learning' || card.state === 'relearning')
+          card.is_suspended === 0 && (card.state === 'learning' || card.state === 'relearning')
         );
       }
       if (statusFilter === 'mature') {
-        return (
-          card.is_suspended === 0 &&
-          card.state === 'review' &&
-          card.interval_days >= 21
-        );
+        return card.is_suspended === 0 && card.state === 'review' && card.interval_days >= 21;
       }
       return true;
     });
@@ -396,12 +370,7 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
                 <Layers className="size-3.5" />
                 Importar subrayados
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onCreateNew}
-              >
+              <Button type="button" variant="outline" size="sm" onClick={onCreateNew}>
                 Nueva flashcard
               </Button>
             </>
@@ -412,9 +381,7 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
   }
 
   const hasActiveFilters =
-    searchText.trim().length > 0 ||
-    statusFilter !== 'all' ||
-    typeFilter !== 'all';
+    searchText.trim().length > 0 || statusFilter !== 'all' || typeFilter !== 'all';
 
   return (
     <div className="space-y-4">
@@ -449,9 +416,7 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
           <select
             aria-label="Filtrar por tipo de flashcard"
             value={typeFilter}
-            onChange={(e) =>
-              setTypeFilter(e.target.value as FlashcardType | 'all')
-            }
+            onChange={(e) => setTypeFilter(e.target.value as FlashcardType | 'all')}
             className="h-9 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:border-ring sm:w-48"
           >
             <option value="all">Todos los tipos</option>
@@ -492,8 +457,7 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
             variant="secondary"
             className="h-5 rounded-md px-2 font-mono text-[11px] font-normal tabular-nums text-muted-foreground"
           >
-            {filteredCards.length}{' '}
-            {filteredCards.length === 1 ? 'tarjeta' : 'tarjetas'}
+            {filteredCards.length} {filteredCards.length === 1 ? 'tarjeta' : 'tarjetas'}
           </Badge>
         </div>
       </section>
@@ -548,10 +512,7 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
                     left: 0,
                     width: '100%',
                     transform: `translateY(${virtualRow.start}px)`,
-                    paddingBottom:
-                      virtualRow.index < filteredCards.length - 1
-                        ? '12px'
-                        : undefined,
+                    paddingBottom: virtualRow.index < filteredCards.length - 1 ? '12px' : undefined,
                   }}
                 >
                   <DeckCardRow

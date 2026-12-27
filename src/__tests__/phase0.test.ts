@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  NoteAutosaveQueue,
-  type NoteAutosaveStatus,
-} from '@/features/notes/lib/noteAutosaveQueue';
-import {
-  POMODORO_SLEEP_GAP_MS,
-  usePomodoroSessionStore,
-} from '@/store/pomodoroSessionStore';
+import { NoteAutosaveQueue, type NoteAutosaveStatus } from '@/features/notes/lib/noteAutosaveQueue';
+import { POMODORO_SLEEP_GAP_MS, usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { buildLatestJsonManifest } from '../../.github/scripts/build-latest-json.mjs';
 
@@ -31,12 +25,8 @@ describe('Pomodoro Phase 0 reliability and deletion cleanup', () => {
   test('clearDeletedBooks clears linked, active session, and reader book references only for deleted IDs', () => {
     resetPomodoroStoreForTest();
 
-    usePomodoroSessionStore
-      .getState()
-      .setLinkedBook({ id: 'book-a', title: 'Libro A' });
-    usePomodoroSessionStore
-      .getState()
-      .setReaderBook({ id: 'book-a', title: 'Libro A' });
+    usePomodoroSessionStore.getState().setLinkedBook({ id: 'book-a', title: 'Libro A' });
+    usePomodoroSessionStore.getState().setReaderBook({ id: 'book-a', title: 'Libro A' });
     usePomodoroSessionStore.getState().start();
 
     expect(usePomodoroSessionStore.getState().sessionItemId).toBe('book-a');
@@ -121,14 +111,10 @@ describe('Pomodoro Phase 0 reliability and deletion cleanup', () => {
     const startMs = usePomodoroSessionStore.getState().lastTickMs!;
 
     // Below 60s returns null
-    expect(usePomodoroSessionStore.getState().preparePartialSession(startMs + 30_000)).toBe(
-      null,
-    );
+    expect(usePomodoroSessionStore.getState().preparePartialSession(startMs + 30_000)).toBe(null);
 
     // At 3 minutes, preparePartialSession pauses and returns payload without clearing session
-    const snap = usePomodoroSessionStore
-      .getState()
-      .preparePartialSession(startMs + 180_000);
+    const snap = usePomodoroSessionStore.getState().preparePartialSession(startMs + 180_000);
     expect(snap).not.toBe(null);
     expect(snap?.elapsedMinutes).toBe(3);
     expect(snap?.payload.duration_seconds).toBe(180);
@@ -362,19 +348,21 @@ describe('Release latest.json deterministic manifest builder', () => {
     });
 
     expect(manifest.version).toBe('0.4.1');
-    expect(Object.keys(manifest.platforms).sort()).toEqual([
-      'darwin-aarch64',
-      'darwin-aarch64-app',
-      'darwin-x86_64',
-      'darwin-x86_64-app',
-      'linux-x86_64',
-      'linux-x86_64-appimage',
-      'linux-x86_64-deb',
-      'linux-x86_64-rpm',
-      'windows-x86_64',
-      'windows-x86_64-msi',
-      'windows-x86_64-nsis',
-    ]);
+    expect(new Set(Object.keys(manifest.platforms))).toEqual(
+      new Set([
+        'darwin-aarch64',
+        'darwin-aarch64-app',
+        'darwin-x86_64',
+        'darwin-x86_64-app',
+        'linux-x86_64',
+        'linux-x86_64-appimage',
+        'linux-x86_64-deb',
+        'linux-x86_64-rpm',
+        'windows-x86_64',
+        'windows-x86_64-msi',
+        'windows-x86_64-nsis',
+      ]),
+    );
     expect(manifest.platforms['windows-x86_64']).toEqual({
       signature: 'sig-win-msi',
       url: 'https://github.com/Mattlo9/Librory/releases/download/v0.4.1/Librory_0.4.1_x64_en-US.msi',
@@ -385,9 +373,7 @@ describe('Release latest.json deterministic manifest builder', () => {
   });
 
   test('fails if any required platform, signature, or version is missing or unresolved', () => {
-    const withoutLinux = sampleAssets.filter(
-      (a) => !a.name.includes('AppImage'),
-    );
+    const withoutLinux = sampleAssets.filter((a) => !a.name.includes('AppImage'));
     expect(() =>
       buildLatestJsonManifest({
         version: '0.4.1',

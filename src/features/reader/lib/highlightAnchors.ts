@@ -33,9 +33,7 @@ export interface LegacyEpubHighlightAnchor {
   chapter: number;
 }
 
-export type ParsedEpubHighlightAnchor =
-  | EpubHighlightAnchor
-  | LegacyEpubHighlightAnchor;
+export type ParsedEpubHighlightAnchor = EpubHighlightAnchor | LegacyEpubHighlightAnchor;
 
 const MAX_PDF_ANCHOR_RECTS = 48;
 const MAX_EPUB_CONTEXT_CHARS = 32;
@@ -123,9 +121,7 @@ export function serializePdfHighlightAnchor(
   return JSON.stringify(payload);
 }
 
-export function parsePdfHighlightAnchor(
-  raw: string | null | undefined,
-): PdfHighlightAnchor | null {
+export function parsePdfHighlightAnchor(raw: string | null | undefined): PdfHighlightAnchor | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed.startsWith('{')) return null;
@@ -168,9 +164,7 @@ export function parsePdfHighlightAnchor(
       }
     }
 
-    return rects.length > 0
-      ? { v: 1, kind: 'pdf', page: parsed.page, rects }
-      : null;
+    return rects.length > 0 ? { v: 1, kind: 'pdf', page: parsed.page, rects } : null;
   } catch {
     return null;
   }
@@ -329,10 +323,7 @@ function buildRangeFromOffsets(
       startSeg.node,
       Math.min(startSeg.node.data.length, startOffset - startSeg.start),
     );
-    range.setEnd(
-      endSeg.node,
-      Math.min(endSeg.node.data.length, endOffset - endSeg.start),
-    );
+    range.setEnd(endSeg.node, Math.min(endSeg.node.data.length, endOffset - endSeg.start));
     return range;
   } catch {
     return null;
@@ -349,16 +340,10 @@ export function captureEpubSelectionAnchor(
   chapterNumber: number,
   chapterVersion?: string | number,
 ): string | null {
-  const { segments, fullText } = getOrBuildEpubTextIndex(
-    container,
-    chapterVersion,
-  );
+  const { segments, fullText } = getOrBuildEpubTextIndex(container, chapterVersion);
   if (segments.length === 0) return null;
 
-  const findContainerOffset = (
-    targetNode: Node,
-    targetOffset: number,
-  ): number | null => {
+  const findContainerOffset = (targetNode: Node, targetOffset: number): number | null => {
     for (const seg of segments) {
       if (seg.node === targetNode) {
         return seg.start + Math.min(seg.node.data.length, targetOffset);
@@ -402,10 +387,7 @@ export function captureEpubSelectionAnchor(
     return null;
   }
 
-  const prefix = fullText.slice(
-    Math.max(0, start - MAX_EPUB_CONTEXT_CHARS),
-    start,
-  );
+  const prefix = fullText.slice(Math.max(0, start - MAX_EPUB_CONTEXT_CHARS), start);
   const suffix = fullText.slice(end, end + MAX_EPUB_CONTEXT_CHARS);
 
   return serializeEpubHighlightAnchor({
@@ -434,12 +416,7 @@ export function resolveEpubAnchorRange(
   if (anchor && anchor.end <= fullText.length) {
     const slice = normalizeWs(fullText.slice(anchor.start, anchor.end));
     if (slice === cleanQuote || slice.includes(cleanQuote)) {
-      const exactRange = buildRangeFromOffsets(
-        doc,
-        segments,
-        anchor.start,
-        anchor.end,
-      );
+      const exactRange = buildRangeFromOffsets(doc, segments, anchor.start, anchor.end);
       if (exactRange) return exactRange;
     }
   }
@@ -458,10 +435,7 @@ export function resolveEpubAnchorRange(
 
       let score = 1;
       if (anchor) {
-        const candPrefix = fullText.slice(
-          Math.max(0, found - MAX_EPUB_CONTEXT_CHARS),
-          found,
-        );
+        const candPrefix = fullText.slice(Math.max(0, found - MAX_EPUB_CONTEXT_CHARS), found);
         const candSuffix = fullText.slice(
           found + searchNeedle.length,
           found + searchNeedle.length + MAX_EPUB_CONTEXT_CHARS,
@@ -472,8 +446,7 @@ export function resolveEpubAnchorRange(
         if (anchor.suffix && candSuffix.startsWith(anchor.suffix.slice(0, 12))) {
           score += 4;
         }
-        const distancePenalty =
-          Math.abs(found - anchor.start) / Math.max(1, fullText.length);
+        const distancePenalty = Math.abs(found - anchor.start) / Math.max(1, fullText.length);
         score -= distancePenalty;
       }
 
@@ -485,12 +458,7 @@ export function resolveEpubAnchorRange(
     }
 
     if (bestStart >= 0) {
-      return buildRangeFromOffsets(
-        doc,
-        segments,
-        bestStart,
-        bestStart + searchNeedle.length,
-      );
+      return buildRangeFromOffsets(doc, segments, bestStart, bestStart + searchNeedle.length);
     }
   }
 
@@ -504,12 +472,8 @@ function getCssHighlightRegistry(): {
   if (typeof CSS === 'undefined' || !('highlights' in CSS)) {
     return null;
   }
-  const ctor = (
-    globalThis as unknown as { Highlight?: HighlightConstructor }
-  ).Highlight;
-  const registry = (
-    CSS as unknown as { highlights?: CssHighlightRegistry }
-  ).highlights;
+  const ctor = (globalThis as unknown as { Highlight?: HighlightConstructor }).Highlight;
+  const registry = (CSS as unknown as { highlights?: CssHighlightRegistry }).highlights;
   if (!registry || typeof ctor !== 'function') {
     return null;
   }
@@ -550,10 +514,7 @@ function syncMergedEpubCssHighlights(): void {
     }
   }
   if (activeMerged.length > 0) {
-    api.registry.set(
-      EPUB_CSS_HIGHLIGHT_ACTIVE_NAME,
-      new api.Ctor(...activeMerged),
-    );
+    api.registry.set(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME, new api.Ctor(...activeMerged));
   } else {
     api.registry.delete(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME);
   }
@@ -570,10 +531,7 @@ function syncMergedActiveEpubCssHighlight(): void {
     }
   }
   if (activeMerged.length > 0) {
-    api.registry.set(
-      EPUB_CSS_HIGHLIGHT_ACTIVE_NAME,
-      new api.Ctor(...activeMerged),
-    );
+    api.registry.set(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME, new api.Ctor(...activeMerged));
   } else {
     api.registry.delete(EPUB_CSS_HIGHLIGHT_ACTIVE_NAME);
   }
@@ -583,10 +541,7 @@ function syncMergedActiveEpubCssHighlight(): void {
  * Updates only the active/flashed CSS highlight (`librory-hl-active`) from a
  * pre-resolved `Range`, without re-walking the chapter DOM or rewriting color sets.
  */
-export function setEpubActiveHighlight(
-  range: Range | null,
-  instanceId = 'default',
-): void {
+export function setEpubActiveHighlight(range: Range | null, instanceId = 'default'): void {
   const existing = epubHighlightBuckets.get(instanceId);
   if (existing) {
     if (existing.active === range) return;
@@ -670,12 +625,7 @@ export function paintEpubHighlights(
   if (chapterHighlights.length > 0) {
     const textIndex = getOrBuildEpubTextIndex(container, chapterVersion);
     for (const { entry, anchor } of chapterHighlights) {
-      const range = resolveEpubAnchorRange(
-        container,
-        anchor,
-        entry.quote_text,
-        textIndex,
-      );
+      const range = resolveEpubAnchorRange(container, anchor, entry.quote_text, textIndex);
       if (!range) continue;
 
       resolved.set(entry.id, range);

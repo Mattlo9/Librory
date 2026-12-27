@@ -9,13 +9,7 @@ import {
 } from '@/services/updaterService';
 
 export type UpdaterStatus =
-  | 'idle'
-  | 'checking'
-  | 'available'
-  | 'downloading'
-  | 'ready'
-  | 'up-to-date'
-  | 'error';
+  'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'up-to-date' | 'error';
 
 interface UpdaterState {
   status: UpdaterStatus;
@@ -53,12 +47,8 @@ const defaultUpdaterDeps: UpdaterRuntimeDeps = {
 
 let updaterDeps: UpdaterRuntimeDeps = defaultUpdaterDeps;
 
-export function __setUpdaterDepsForTest(
-  overrides: Partial<UpdaterRuntimeDeps> | null,
-): void {
-  const metaEnv = (
-    import.meta as { env?: { PROD?: boolean; MODE?: string } }
-  ).env;
+export function __setUpdaterDepsForTest(overrides: Partial<UpdaterRuntimeDeps> | null): void {
+  const metaEnv = (import.meta as { env?: { PROD?: boolean; MODE?: string } }).env;
   if (metaEnv?.PROD && metaEnv.MODE !== 'test') {
     return;
   }
@@ -189,10 +179,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
         set({ status: 'idle', errorMessage: null });
         return;
       }
-      const message = extractErrorMessage(
-        error,
-        'No se pudo comprobar si hay actualizaciones.',
-      );
+      const message = extractErrorMessage(error, 'No se pudo comprobar si hay actualizaciones.');
       set({
         status: 'error',
         errorMessage: message,
@@ -203,10 +190,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
   installUpdate: async () => {
     const currentStatus = get().status;
-    if (
-      !pendingUpdate ||
-      (currentStatus !== 'available' && currentStatus !== 'error')
-    ) {
+    if (!pendingUpdate || (currentStatus !== 'available' && currentStatus !== 'error')) {
       return;
     }
 
@@ -231,10 +215,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
         } else if (event.event === 'Progress') {
           downloadedBytes += event.data.chunkLength;
           if (totalBytes > 0) {
-            const pct = Math.min(
-              100,
-              Math.round((downloadedBytes / totalBytes) * 100),
-            );
+            const pct = Math.min(100, Math.round((downloadedBytes / totalBytes) * 100));
             if (pct !== lastPct) {
               lastPct = pct;
               set({ downloadProgress: pct });

@@ -5,9 +5,7 @@ export const COMPILED_HIGHLIGHTS_FOLDER = 'Lecturas';
 export const COMPILED_HIGHLIGHTS_TAG = 'subrayados';
 
 function getSortablePageNumber(pageNumber: number | null): number | null {
-  return typeof pageNumber === 'number' &&
-    Number.isFinite(pageNumber) &&
-    pageNumber > 0
+  return typeof pageNumber === 'number' && Number.isFinite(pageNumber) && pageNumber > 0
     ? pageNumber
     : null;
 }
@@ -16,9 +14,9 @@ function getSortablePageNumber(pageNumber: number | null): number | null {
  * Sorts highlights by ascending `page_number` (missing/non-positive pages last),
  * breaking ties chronologically by `created_at`.
  */
-export function sortHighlightsForNote<
-  T extends Pick<Highlight, 'page_number' | 'created_at'>,
->(highlights: readonly T[]): T[] {
+export function sortHighlightsForNote<T extends Pick<Highlight, 'page_number' | 'created_at'>>(
+  highlights: readonly T[],
+): T[] {
   return [...highlights].sort((a, b) => {
     const pageA = getSortablePageNumber(a.page_number);
     const pageB = getSortablePageNumber(b.page_number);
@@ -59,9 +57,7 @@ export function compileHighlightsNoteMarkdown(params: {
     lines.push('', `**Autor:** ${bookAuthor}`);
   }
 
-  const withNotesCount = sorted.filter(
-    (entry) => entry.note_markdown.trim().length > 0,
-  ).length;
+  const withNotesCount = sorted.filter((entry) => entry.note_markdown.trim().length > 0).length;
   const summaryParts = [
     `${sorted.length} ${sorted.length === 1 ? 'subrayado compilado' : 'subrayados compilados'}`,
   ];

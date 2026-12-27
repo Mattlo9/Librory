@@ -15,13 +15,8 @@ function isEmbedPdfEngineImporter(importer: string | undefined): boolean {
   return Boolean(importer && /[\\/]@embedpdf[\\/]engine[\\/]/.test(importer));
 }
 
-function isEmbedPdfPackageImporter(
-  importer: string | undefined,
-  pkg: string,
-): boolean {
-  return Boolean(
-    importer && new RegExp(`[\\\\/]@embedpdf[\\\\/]${pkg}[\\\\/]`).test(importer),
-  );
+function isEmbedPdfPackageImporter(importer: string | undefined, pkg: string): boolean {
+  return Boolean(importer && new RegExp(`[\\\\/]@embedpdf[\\\\/]${pkg}[\\\\/]`).test(importer));
 }
 
 function isBlockedQuickJsImport(source: string): boolean {
@@ -91,9 +86,7 @@ function embedPdfQuickJsStub(): Plugin {
 function embedPdfDeadFallbackStubs(): Plugin {
   const stubWorkerSource = tauriPlatform === 'windows';
   const stubWorkerFile =
-    tauriPlatform === 'darwin' ||
-    tauriPlatform === 'macos' ||
-    tauriPlatform === 'linux';
+    tauriPlatform === 'darwin' || tauriPlatform === 'macos' || tauriPlatform === 'linux';
 
   return {
     name: 'librory-embedpdf-dead-fallback-stubs',

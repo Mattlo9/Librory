@@ -1,9 +1,4 @@
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isTauriRuntime } from '@/ipc/client';
 import { sanitizeFtsQuery } from '@/lib/text';
 import { invalidateBookmarkMutation } from '@/query/invalidations';
@@ -32,8 +27,7 @@ export function useItemBookmarks(itemId: string | null) {
   const tauriActive = isTauriRuntime();
   return useQuery({
     queryKey: queryKeys.itemBookmarks(itemId ?? ''),
-    queryFn: () =>
-      itemId ? listBookmarksByItem(itemId) : Promise.resolve([]),
+    queryFn: () => (itemId ? listBookmarksByItem(itemId) : Promise.resolve([])),
     enabled: Boolean(tauriActive && itemId),
   });
 }
@@ -70,14 +64,8 @@ export function useCreateBookmark() {
 export function useUpdateBookmark() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      id,
-      patch,
-    }: {
-      id: string;
-      itemId: string;
-      patch: UpdateBookmarkInput;
-    }) => updateBookmark(id, patch),
+    mutationFn: ({ id, patch }: { id: string; itemId: string; patch: UpdateBookmarkInput }) =>
+      updateBookmark(id, patch),
     onSuccess: (_data, variables) => {
       void invalidateBookmarkMutation(queryClient, variables.itemId);
     },

@@ -15,9 +15,7 @@ export async function listBookmarksWithItems(): Promise<BookmarkWithItem[]> {
   return invokeCommand('db_list_bookmarks_with_items');
 }
 
-export async function createBookmark(
-  input: CreateBookmarkInput,
-): Promise<Bookmark> {
+export async function createBookmark(input: CreateBookmarkInput): Promise<Bookmark> {
   if (!Number.isInteger(input.page_number) || input.page_number <= 0) {
     throw new Error('El número de página o capítulo debe ser positivo.');
   }
@@ -68,9 +66,7 @@ export async function searchBookmarksFts(
   }
   const rawLimit = options.limit ?? 50;
   const safeLimit =
-    Number.isFinite(rawLimit) && rawLimit > 0
-      ? Math.min(200, Math.floor(rawLimit))
-      : 50;
+    Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 50;
   return invokeCommand('db_search_bookmarks_fts', {
     query,
     itemId: options.itemId && options.itemId !== 'all' ? options.itemId : null,

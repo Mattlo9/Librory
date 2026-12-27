@@ -23,11 +23,7 @@ import {
   type ShelfGroup,
 } from '@/features/library/lib/libraryGrouping';
 import { usePreferencesStore } from '@/store/preferencesStore';
-import type {
-  LibraryItemWithRelations,
-  NavigationSection,
-  ShelfWithCount,
-} from '@/types/domain';
+import type { LibraryItemWithRelations, NavigationSection, ShelfWithCount } from '@/types/domain';
 
 interface BookShelfGridProps {
   items: LibraryItemWithRelations[];
@@ -127,10 +123,7 @@ export const BookShelfGrid = memo(function BookShelfGrid({
 
   const columns = useMemo(() => {
     if (containerWidth <= 0) return 4;
-    return Math.max(
-      1,
-      Math.floor((containerWidth + GRID_GAP_X) / (coverSize + GRID_GAP_X)),
-    );
+    return Math.max(1, Math.floor((containerWidth + GRID_GAP_X) / (coverSize + GRID_GAP_X)));
   }, [containerWidth, coverSize]);
 
   const virtualEntries = useMemo<VirtualGridEntry[]>(() => {
@@ -164,14 +157,12 @@ export const BookShelfGrid = memo(function BookShelfGrid({
     () =>
       ({
         '--cover-w': `var(--cover-w-live, ${coverSize}px)`,
-        gridTemplateColumns:
-          'repeat(auto-fill, minmax(var(--cover-w), var(--cover-w)))',
+        gridTemplateColumns: 'repeat(auto-fill, minmax(var(--cover-w), var(--cover-w)))',
       }) as CSSProperties,
     [coverSize],
   );
 
-  const estimatedCardRowHeight =
-    Math.round(coverSize * 1.5 + 16) + ROW_TEXT_CHROME_PX;
+  const estimatedCardRowHeight = Math.round(coverSize * 1.5 + 16) + ROW_TEXT_CHROME_PX;
 
   const virtualizer = useVirtualizer({
     count: virtualEntries.length,
@@ -190,7 +181,6 @@ export const BookShelfGrid = memo(function BookShelfGrid({
     overscan: 2,
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-measure virtual rows when committed cover size or column count changes.
   useLayoutEffect(() => {
     virtualizer.measure();
   }, [columns, estimatedCardRowHeight, virtualizer]);
@@ -237,10 +227,7 @@ export const BookShelfGrid = memo(function BookShelfGrid({
                           className="flex flex-wrap items-center gap-1.5 rounded-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           {entry.group.segments.map((segment, index) => (
-                            <span
-                              key={`${segment}-${index}`}
-                              className="flex items-center gap-1.5"
-                            >
+                            <span key={`${segment}-${index}`} className="flex items-center gap-1.5">
                               {index > 0 ? (
                                 <ChevronRight className="size-3.5 text-muted-foreground/60" />
                               ) : null}
@@ -257,9 +244,7 @@ export const BookShelfGrid = memo(function BookShelfGrid({
                           ))}
                         </button>
                       ) : (
-                        <span className="text-muted-foreground">
-                          {entry.group.segments[0]}
-                        </span>
+                        <span className="text-muted-foreground">{entry.group.segments[0]}</span>
                       )}
                     </h2>
 

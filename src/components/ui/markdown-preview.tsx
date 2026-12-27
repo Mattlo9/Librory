@@ -23,11 +23,7 @@ interface InlineOptions {
   insideLink?: boolean;
 }
 
-function renderInline(
-  text: string,
-  options: InlineOptions,
-  depth = 0,
-): ReactNode[] {
+function renderInline(text: string, options: InlineOptions, depth = 0): ReactNode[] {
   if (!text || depth > 4) {
     return [text];
   }
@@ -61,11 +57,7 @@ function renderInline(
             key={key}
             type="button"
             onClick={() => options.onWikilinkClick?.(target)}
-            title={
-              exists
-                ? `Abrir nota "${target}"`
-                : `Crear nota "${target}"`
-            }
+            title={exists ? `Abrir nota "${target}"` : `Crear nota "${target}"`}
             className={cn(
               'inline cursor-pointer rounded px-0.5 font-medium underline underline-offset-2 transition-colors',
               exists
@@ -98,31 +90,19 @@ function renderInline(
           {token.slice(1, -1)}
         </code>,
       );
-    } else if (
-      token.startsWith('**') &&
-      token.endsWith('**') &&
-      token.length >= 4
-    ) {
+    } else if (token.startsWith('**') && token.endsWith('**') && token.length >= 4) {
       nodes.push(
         <strong key={key} className="font-semibold text-foreground">
           {renderInline(token.slice(2, -2), options, depth + 1)}
         </strong>,
       );
-    } else if (
-      token.startsWith('~~') &&
-      token.endsWith('~~') &&
-      token.length >= 4
-    ) {
+    } else if (token.startsWith('~~') && token.endsWith('~~') && token.length >= 4) {
       nodes.push(
         <del key={key} className="text-muted-foreground line-through">
           {renderInline(token.slice(2, -2), options, depth + 1)}
         </del>,
       );
-    } else if (
-      token.startsWith('*') &&
-      token.endsWith('*') &&
-      token.length >= 2
-    ) {
+    } else if (token.startsWith('*') && token.endsWith('*') && token.length >= 2) {
       nodes.push(
         <em key={key} className="font-serif italic text-foreground/90">
           {renderInline(token.slice(1, -1), options, depth + 1)}
@@ -135,9 +115,7 @@ function renderInline(
         const url = token.slice(sepIdx + 2, -1);
         if (isSafeHttpUrl(url)) {
           if (options.insideLink) {
-            nodes.push(
-              <span key={key}>{renderInline(label, options, depth + 1)}</span>,
-            );
+            nodes.push(<span key={key}>{renderInline(label, options, depth + 1)}</span>);
           } else {
             nodes.push(
               <a
@@ -159,11 +137,7 @@ function renderInline(
                 }}
                 className="text-accent-brand underline underline-offset-2 hover:text-accent-brand/80"
               >
-                {renderInline(
-                  label,
-                  { ...options, insideLink: true },
-                  depth + 1,
-                )}
+                {renderInline(label, { ...options, insideLink: true }, depth + 1)}
               </a>,
             );
           }
@@ -302,12 +276,7 @@ function buildListTree(
     if (entry.indent > minIndent) {
       const lastItem = items[items.length - 1];
       if (lastItem) {
-        const nested = buildListTree(
-          entries,
-          idx,
-          entry.ordered,
-          entry.indent,
-        );
+        const nested = buildListTree(entries, idx, entry.ordered, entry.indent);
         lastItem.children.push(nested.list);
         idx = nested.nextIdx;
         continue;
@@ -323,19 +292,12 @@ function buildListTree(
   };
 }
 
-function renderListNode(
-  node: ListNode,
-  key: string,
-  options: InlineOptions,
-): ReactNode {
+function renderListNode(node: ListNode, key: string, options: InlineOptions): ReactNode {
   const ListTag = node.ordered ? 'ol' : 'ul';
   return (
     <ListTag
       key={key}
-      className={cn(
-        node.ordered ? 'list-decimal' : 'list-disc',
-        'space-y-1 pl-5',
-      )}
+      className={cn(node.ordered ? 'list-decimal' : 'list-disc', 'space-y-1 pl-5')}
     >
       {node.items.map((item, idx) => (
         <li key={`${key}-${idx}`} className="space-y-1">
@@ -451,9 +413,7 @@ function parseMarkdownBlocks(content: string): MarkdownBlockData[] {
       const quoteLines: string[] = [];
       const start = i;
       while (i < lines.length && (lines[i] ?? '').trim().startsWith('>')) {
-        quoteLines.push(
-          (lines[i] ?? '').trim().replace(BLOCKQUOTE_PREFIX_REGEX, ''),
-        );
+        quoteLines.push((lines[i] ?? '').trim().replace(BLOCKQUOTE_PREFIX_REGEX, ''));
         i += 1;
       }
       blocks.push({
@@ -618,9 +578,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
         <h3
           className={cn(
             'font-semibold tracking-tight text-foreground',
-            variant === 'document'
-              ? 'border-b border-border/50 pb-1.5 pt-2 text-lg'
-              : 'text-sm',
+            variant === 'document' ? 'border-b border-border/50 pb-1.5 pt-2 text-lg' : 'text-sm',
           )}
         >
           {renderInline(text, inlineOpts)}
@@ -670,14 +628,10 @@ const MarkdownBlock = memo(function MarkdownBlock({
                         ? 'Tarea completada'
                         : 'Tarea pendiente'
                   }
-                  onChange={(e) =>
-                    onToggleChecklist?.(lineIndex, e.target.checked)
-                  }
+                  onChange={(e) => onToggleChecklist?.(lineIndex, e.target.checked)}
                   className="mt-1 size-3.5 shrink-0 cursor-pointer accent-accent-brand disabled:cursor-default"
                 />
-                <span
-                  className={cn(checked && 'text-muted-foreground line-through')}
-                >
+                <span className={cn(checked && 'text-muted-foreground line-through')}>
                   {renderInline(itemText, inlineOpts)}
                 </span>
               </li>
@@ -700,9 +654,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
     }
 
     case 'p':
-      return (
-        <p className="leading-relaxed">{renderInline(text, inlineOpts)}</p>
-      );
+      return <p className="leading-relaxed">{renderInline(text, inlineOpts)}</p>;
   }
 });
 

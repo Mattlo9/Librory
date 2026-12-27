@@ -36,7 +36,9 @@
   pointer-events: auto;
   cursor: pointer;
   mix-blend-mode: multiply;
-  transition: box-shadow 180ms ease, opacity 180ms ease;
+  transition:
+    box-shadow 180ms ease,
+    opacity 180ms ease;
 }
 
 .dark .librory-pdf-highlight {

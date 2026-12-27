@@ -36,6 +36,21 @@ function isCacheFresh(
   return Date.now() - state.dataUpdatedAt < STATS_STALE_WINDOW_MS;
 }
 
+function shouldBatchFetchStats(
+  queryClient: ReturnType<typeof useQueryClient>,
+  tauriActive: boolean,
+  enabled: boolean,
+  dateKey: string,
+): boolean {
+  if (!tauriActive || !enabled) return false;
+  const staleCount =
+    Number(!isCacheFresh(queryClient, queryKeys.readingStats)) +
+    Number(!isCacheFresh(queryClient, queryKeys.activityStats(DEFAULT_ACTIVITY_RANGE, dateKey))) +
+    Number(!isCacheFresh(queryClient, queryKeys.studyOverview(DEFAULT_STUDY_RANGE, dateKey))) +
+    Number(!isCacheFresh(queryClient, queryKeys.studyEvolution(DEFAULT_GRANULARITY, dateKey)));
+  return staleCount >= 2;
+}
+
 /**
  * Fetches all 4 default StatsView datasets in a single SQLite read transaction IPC
  * whenever 2+ default stats caches are missing or stale, seeding each individual cache
@@ -46,35 +61,12 @@ export function useStatsDashboard(enabled: boolean): { ready: boolean } {
   const queryClient = useQueryClient();
   const localDate = useLocalDateKey();
 
-  const shouldBatchFetch = (dateKey: string): boolean => {
-    if (!tauriActive || !enabled) return false;
-    const staleCount =
-      Number(!isCacheFresh(queryClient, queryKeys.readingStats)) +
-      Number(
-        !isCacheFresh(
-          queryClient,
-          queryKeys.activityStats(DEFAULT_ACTIVITY_RANGE, dateKey),
-        ),
-      ) +
-      Number(
-        !isCacheFresh(
-          queryClient,
-          queryKeys.studyOverview(DEFAULT_STUDY_RANGE, dateKey),
-        ),
-      ) +
-      Number(
-        !isCacheFresh(
-          queryClient,
-          queryKeys.studyEvolution(DEFAULT_GRANULARITY, dateKey),
-        ),
-      );
-    return staleCount >= 2;
-  };
-
-  const [ready, setReady] = useState<boolean>(() => !shouldBatchFetch(localDate));
+  const [ready, setReady] = useState<boolean>(
+    () => !shouldBatchFetchStats(queryClient, tauriActive, enabled, localDate),
+  );
 
   useEffect(() => {
-    if (!shouldBatchFetch(localDate)) {
+    if (!shouldBatchFetchStats(queryClient, tauriActive, enabled, localDate)) {
       setReady(true);
       return;
     }
@@ -92,10 +84,7 @@ export function useStatsDashboard(enabled: boolean): { ready: boolean } {
         if (cancelled) return;
         const activitySnapshot: ActivityStatsSnapshot = {
           range: dashboard.activity.range,
-          buckets: decorateActivityBuckets(
-            dashboard.activity.buckets,
-            dashboard.activity.range,
-          ),
+          buckets: decorateActivityBuckets(dashboard.activity.buckets, dashboard.activity.range),
           totals: dashboard.activity.totals,
         };
         queryClient.setQueryData(queryKeys.readingStats, dashboard.reading);
@@ -124,7 +113,6 @@ export function useStatsDashboard(enabled: boolean): { ready: boolean } {
     return () => {
       cancelled = true;
     };
-    // biome-ignore lint/correctness/useExhaustiveDependencies: Batch-fetch only on mount/date/enable transitions.
   }, [enabled, localDate, queryClient, tauriActive]);
 
   return { ready };

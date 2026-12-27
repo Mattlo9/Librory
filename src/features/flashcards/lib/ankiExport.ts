@@ -3,12 +3,7 @@ import { normalizeForSearch } from '@/lib/text';
 import { exportAnkiTsvFromDb } from '@/services/fileService';
 import type { AnkiExportReport, FlashcardWithItem } from '@/types/domain';
 
-const ANKI_HEADERS = [
-  '#separator:tab',
-  '#html:true',
-  '#notetype column:1',
-  '#tags column:4',
-];
+const ANKI_HEADERS = ['#separator:tab', '#html:true', '#notetype column:1', '#tags column:4'];
 
 const UNORDERED_LIST_RE = /^[-*]\s+(.+)$/;
 const ORDERED_LIST_RE = /^\d+\.\s+(.+)$/;
@@ -195,9 +190,7 @@ export function renderMarkdownToAnkiHtml(raw: string): string {
       }
     }
     codeBody = codeBody.replace(/^\n+|\n+$/g, '');
-    htmlParts.push(
-      `<pre><code>${escapeHtml(codeBody).replace(/\n/g, '<br>')}</code></pre>`,
-    );
+    htmlParts.push(`<pre><code>${escapeHtml(codeBody).replace(/\n/g, '<br>')}</code></pre>`);
     cursor = fenceEnd + 3;
   }
 
@@ -213,8 +206,7 @@ function sanitizeAnkiTagSegment(raw: string): string {
   let lastUnderscore = false;
   for (let i = 0; i < normalized.length; i += 1) {
     const code = normalized.charCodeAt(i);
-    const isAlphaNum =
-      (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
+    const isAlphaNum = (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
     if (isAlphaNum) {
       out += normalized[i];
       lastUnderscore = false;
@@ -275,19 +267,13 @@ export function buildAnkiTsv(cards: FlashcardWithItem[]): string {
       trimmedQuote !== card.front_markdown.trim() &&
       trimmedQuote !== trimmedBack
     ) {
-      backParts.push(
-        `<blockquote>${renderMarkdownToAnkiHtml(trimmedQuote)}</blockquote>`,
-      );
+      backParts.push(`<blockquote>${renderMarkdownToAnkiHtml(trimmedQuote)}</blockquote>`);
     }
 
     if (card.item_title || (card.page_number !== null && card.page_number > 0)) {
       const unitLabel = card.item_file_format === 'epub' ? 'cap.' : 'pág.';
-      const titlePart = card.item_title
-        ? escapeHtmlAndBreaks(card.item_title)
-        : '';
-      const authorPart = card.item_author
-        ? ` (${escapeHtmlAndBreaks(card.item_author)})`
-        : '';
+      const titlePart = card.item_title ? escapeHtmlAndBreaks(card.item_title) : '';
+      const authorPart = card.item_author ? ` (${escapeHtmlAndBreaks(card.item_author)})` : '';
       const pagePart =
         card.page_number !== null && card.page_number > 0
           ? `${titlePart ? ', ' : ''}${unitLabel} ${card.page_number}`

@@ -1,12 +1,4 @@
-import {
-  Check,
-  FolderPlus,
-  Globe,
-  Library,
-  Sparkles,
-  Terminal,
-  Upload,
-} from 'lucide-react';
+import { Check, FolderPlus, Globe, Library, Sparkles, Terminal, Upload } from 'lucide-react';
 import {
   lazy,
   Suspense,
@@ -57,15 +49,8 @@ import {
 } from '@/features/library/lib/libraryGrouping';
 import { Sidebar } from '@/features/shelves/components/Sidebar';
 import { useShelves, useTags } from '@/features/shelves/hooks/useShelvesAndTags';
-import {
-  CITATION_FORMAT_LABELS,
-  copyTextToClipboard,
-  formatCitation,
-} from '@/lib/citations';
-import {
-  getNavigationSectionKey,
-  useNavigationStore,
-} from '@/store/navigationStore';
+import { CITATION_FORMAT_LABELS, copyTextToClipboard, formatCitation } from '@/lib/citations';
+import { getNavigationSectionKey, useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useSelectionStore } from '@/store/selectionStore';
 import type {
@@ -233,12 +218,8 @@ function AppShellInner() {
   const activeTypeFilter = useNavigationStore((s) => s.activeTypeFilter);
   const setActiveTypeFilter = useNavigationStore((s) => s.setActiveTypeFilter);
   const activeStatusFilter = useNavigationStore((s) => s.activeStatusFilter);
-  const setActiveStatusFilter = useNavigationStore(
-    (s) => s.setActiveStatusFilter,
-  );
-  const setSaveArticleDialogOpen = useNavigationStore(
-    (s) => s.setSaveArticleDialogOpen,
-  );
+  const setActiveStatusFilter = useNavigationStore((s) => s.setActiveStatusFilter);
+  const setSaveArticleDialogOpen = useNavigationStore((s) => s.setSaveArticleDialogOpen);
   const setSelectedItemId = useNavigationStore((s) => s.setSelectedItemId);
   const readerTarget = useNavigationStore((s) => s.readerTarget);
   const openReader = useNavigationStore((s) => s.openReader);
@@ -265,8 +246,7 @@ function AppShellInner() {
     open: false,
     editingTag: null,
   });
-  const [itemPendingDelete, setItemPendingDelete] =
-    useState<LibraryItemWithRelations | null>(null);
+  const [itemPendingDelete, setItemPendingDelete] = useState<LibraryItemWithRelations | null>(null);
   const [citationToast, setCitationToast] = useState<string | null>(null);
   const citationToastTimerRef = useRef<number | null>(null);
 
@@ -330,20 +310,16 @@ function AppShellInner() {
   );
 
   const typeCounts = viewSnapshotQuery.data?.counts_by_type ?? EMPTY_TYPE_COUNTS;
-  const statusCounts =
-    viewSnapshotQuery.data?.counts_by_status ?? EMPTY_STATUS_COUNTS;
+  const statusCounts = viewSnapshotQuery.data?.counts_by_status ?? EMPTY_STATUS_COUNTS;
   const items = viewSnapshotQuery.data?.items ?? EMPTY_ITEMS;
   const isLibraryLoading =
-    viewSnapshotQuery.isLoading ||
-    (bootstrapQuery.isLoading && !viewSnapshotQuery.data);
+    viewSnapshotQuery.isLoading || (bootstrapQuery.isLoading && !viewSnapshotQuery.data);
 
   const isGroupedGrid =
-    viewMode === 'grid' &&
-    shouldGroupByShelf(activeSection, groupByShelf, shelves);
+    viewMode === 'grid' && shouldGroupByShelf(activeSection, groupByShelf, shelves);
 
   const shelfGroups = useMemo(
-    () =>
-      isGroupedGrid ? groupItemsByShelf(items, shelves, activeSection) : null,
+    () => (isGroupedGrid ? groupItemsByShelf(items, shelves, activeSection) : null),
     [isGroupedGrid, items, shelves, activeSection],
   );
 
@@ -369,10 +345,7 @@ function AppShellInner() {
     orderedItemIdsRef.current = orderedItemIds;
   }, [orderedItemIds]);
 
-  const selectedIdsSet = useMemo(
-    () => new Set(selectedItemIds),
-    [selectedItemIds],
-  );
+  const selectedIdsSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
   const selectedItems = useMemo(
     () => items.filter((item) => selectedIdsSet.has(item.id)),
     [items, selectedIdsSet],
@@ -395,8 +368,7 @@ function AppShellInner() {
         }
       },
       onOpenReader: openReader,
-      onOpenReaderInSplit: (itemId) =>
-        openReaderInSplit({ kind: 'book', itemId }),
+      onOpenReaderInSplit: (itemId) => openReaderInSplit({ kind: 'book', itemId }),
       onOpenExternally: (item) => {
         void openBookExternallyMutateAsync(item).catch((err) => {
           if (import.meta.env.DEV) {
@@ -558,8 +530,7 @@ function AppShellInner() {
   const isSecondaryView = isSecondarySection(activeSection);
   const sectionKey = getNavigationSectionKey(activeSection);
   const hasActiveFilters =
-    activeTypeFilter !== 'all' ||
-    (activeSection !== 'inbox' && activeStatusFilter !== 'all');
+    activeTypeFilter !== 'all' || (activeSection !== 'inbox' && activeStatusFilter !== 'all');
   const showEmptyLibraryActions = navCounts.all === 0 && !hasActiveFilters;
 
   return (
@@ -628,10 +599,7 @@ function AppShellInner() {
                   </Suspense>
                 ) : isReviewView ? (
                   <Suspense fallback={LIBRARY_LOADING_SKELETON}>
-                    <LazyReviewView
-                      onOpenItem={setSelectedItemId}
-                      onOpenInReader={openReader}
-                    />
+                    <LazyReviewView onOpenItem={setSelectedItemId} onOpenInReader={openReader} />
                   </Suspense>
                 ) : isSearchView ? (
                   <Suspense fallback={LIBRARY_LOADING_SKELETON}>
@@ -642,10 +610,7 @@ function AppShellInner() {
                   </Suspense>
                 ) : isNotesView ? (
                   <Suspense fallback={LIBRARY_LOADING_SKELETON}>
-                    <LazyNotesView
-                      onOpenItem={setSelectedItemId}
-                      onOpenReader={openReader}
-                    />
+                    <LazyNotesView onOpenItem={setSelectedItemId} onOpenReader={openReader} />
                   </Suspense>
                 ) : isStatsView ? (
                   <Suspense fallback={LIBRARY_LOADING_SKELETON}>
@@ -740,12 +705,7 @@ function AppShellInner() {
                               Limpiar filtros
                             </Button>
                           ) : (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={handleGoAll}
-                            >
+                            <Button type="button" variant="outline" size="sm" onClick={handleGoAll}>
                               Volver a All Books
                             </Button>
                           )

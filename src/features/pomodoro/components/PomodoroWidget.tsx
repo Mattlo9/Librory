@@ -1,11 +1,7 @@
 import { Pause, Timer } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatClock } from '@/features/pomodoro/lib/formatTime';
 import { cn } from '@/lib/utils';
@@ -55,16 +51,10 @@ export const PomodoroWidget = memo(function PomodoroWidget({
 
   const isFocus = phase === 'focus';
   const phaseLabel =
-    phase === 'focus'
-      ? 'Enfoque'
-      : phase === 'short_break'
-        ? 'Descanso corto'
-        : 'Descanso largo';
+    phase === 'focus' ? 'Enfoque' : phase === 'short_break' ? 'Descanso corto' : 'Descanso largo';
 
   const effectiveBook =
-    status === 'idle'
-      ? null
-      : usePomodoroSessionStore.getState().getEffectiveBook();
+    status === 'idle' ? null : usePomodoroSessionStore.getState().getEffectiveBook();
   const triggerTitle =
     status === 'idle'
       ? 'Abrir temporizador Pomodoro'
@@ -94,10 +84,7 @@ export const PomodoroWidget = memo(function PomodoroWidget({
           {status === 'running' ? (
             <span
               aria-hidden="true"
-              className={cn(
-                'size-2 rounded-full',
-                isFocus ? 'bg-emerald-500' : 'bg-sky-500',
-              )}
+              className={cn('size-2 rounded-full', isFocus ? 'bg-emerald-500' : 'bg-sky-500')}
             />
           ) : status === 'paused' ? (
             <Pause className="size-3" />

@@ -23,21 +23,10 @@ import {
   TextSearch,
   Trash2,
 } from 'lucide-react';
-import {
-  memo,
-  useCallback,
-  useMemo,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from 'react';
+import { memo, useCallback, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { SECTION_REGISTRY, type BuiltinSectionId } from '@/app/sections';
 import appIcon from '@/assets/app-icon.png';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   DropdownMenu,
@@ -63,22 +52,14 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import {
-  useDeleteShelf,
-  useDeleteTag,
-} from '@/features/shelves/hooks/useShelvesAndTags';
+import { useDeleteShelf, useDeleteTag } from '@/features/shelves/hooks/useShelvesAndTags';
 import { buildShelfTree, collectDescendantShelfIds } from '@/lib/shelfTree';
 import { cn } from '@/lib/utils';
 import { isSafeHexColor } from '@/lib/validation';
 import { isSameNavigationSection, useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useUpdaterStore } from '@/store/updaterStore';
-import type {
-  NavigationCounts,
-  ShelfTreeNode,
-  ShelfWithCount,
-  TagWithCount,
-} from '@/types/domain';
+import type { NavigationCounts, ShelfTreeNode, ShelfWithCount, TagWithCount } from '@/types/domain';
 
 interface SidebarProps {
   navCounts: NavigationCounts;
@@ -158,9 +139,7 @@ const PrimaryNavItem = memo(function PrimaryNavItem({
             : 'text-sidebar-foreground/80 hover:text-sidebar-accent-foreground',
         )}
       >
-        <span className={active ? 'text-accent-brand' : 'text-muted-foreground'}>
-          {icon}
-        </span>
+        <span className={active ? 'text-accent-brand' : 'text-muted-foreground'}>{icon}</span>
         <span>{label}</span>
       </SidebarMenuButton>
       {count !== undefined ? (
@@ -235,11 +214,7 @@ const ShelfTreeItem = memo(function ShelfTreeItem({
             onClick={() => toggleShelfExpanded(node.id)}
             className="mr-1 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
           >
-            {isExpanded ? (
-              <ChevronDown className="size-3" />
-            ) : (
-              <ChevronRight className="size-3" />
-            )}
+            {isExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
           </button>
         ) : (
           <Folder className="mr-1.5 size-3 shrink-0 text-muted-foreground/70" />
@@ -350,9 +325,7 @@ const TagNavItem = memo(function TagNavItem({
             aria-hidden="true"
             className="size-1.5 shrink-0 rounded-full"
             style={{
-              backgroundColor: isSafeHexColor(tag.color)
-                ? tag.color
-                : '#6366f1',
+              backgroundColor: isSafeHexColor(tag.color) ? tag.color : '#6366f1',
             }}
           />
         ) : null}
@@ -427,25 +400,15 @@ export const Sidebar = memo(function Sidebar({
     (tagId: string) => navigate({ kind: 'tag', tagId }),
     [navigate],
   );
-  const handleCreateRootShelf = useCallback(
-    () => onCreateShelf(null),
-    [onCreateShelf],
-  );
-  const handleOpenShelfMenu = useCallback(
-    (shelf: ShelfWithCount, rect: MenuAnchorRect) => {
-      setMenuTarget({ kind: 'shelf', shelf, rect });
-    },
-    [],
-  );
-  const handleOpenTagMenu = useCallback(
-    (tag: TagWithCount, rect: MenuAnchorRect) => {
-      setMenuTarget({ kind: 'tag', tag, rect });
-    },
-    [],
-  );
+  const handleCreateRootShelf = useCallback(() => onCreateShelf(null), [onCreateShelf]);
+  const handleOpenShelfMenu = useCallback((shelf: ShelfWithCount, rect: MenuAnchorRect) => {
+    setMenuTarget({ kind: 'shelf', shelf, rect });
+  }, []);
+  const handleOpenTagMenu = useCallback((tag: TagWithCount, rect: MenuAnchorRect) => {
+    setMenuTarget({ kind: 'tag', tag, rect });
+  }, []);
 
-  const activeMenuShelfId =
-    menuTarget?.kind === 'shelf' ? menuTarget.shelf.id : null;
+  const activeMenuShelfId = menuTarget?.kind === 'shelf' ? menuTarget.shelf.id : null;
   const activeMenuTagId = menuTarget?.kind === 'tag' ? menuTarget.tag.id : null;
 
   return (
@@ -508,11 +471,7 @@ export const Sidebar = memo(function Sidebar({
                       sectionId={entry.id}
                       icon={SECTION_ICONS[entry.id]}
                       label={entry.id === 'search' ? 'Buscar texto' : entry.label}
-                      count={
-                        entry.navCountKey
-                          ? navCounts[entry.navCountKey]
-                          : undefined
-                      }
+                      count={entry.navCountKey ? navCounts[entry.navCountKey] : undefined}
                       onSelect={navActions[entry.id]}
                       onPreload={onPreloadSection}
                     />
@@ -547,9 +506,7 @@ export const Sidebar = memo(function Sidebar({
                   <CollapsibleContent>
                     <SidebarGroupContent>
                       {tags.length === 0 ? (
-                        <p className="px-2 py-1 text-xs text-muted-foreground">
-                          Sin etiquetas
-                        </p>
+                        <p className="px-2 py-1 text-xs text-muted-foreground">Sin etiquetas</p>
                       ) : (
                         <SidebarMenu className="gap-0.5">
                           {tags.map((tag) => (
@@ -582,9 +539,7 @@ export const Sidebar = memo(function Sidebar({
 
                 <SidebarGroupContent>
                   {shelfTree.length === 0 ? (
-                    <p className="px-2 py-1 text-xs text-muted-foreground">
-                      Sin estanterías
-                    </p>
+                    <p className="px-2 py-1 text-xs text-muted-foreground">Sin estanterías</p>
                   ) : (
                     <SidebarMenu className="gap-0.5">
                       {shelfTree.map((node) => (
@@ -758,9 +713,7 @@ export const Sidebar = memo(function Sidebar({
         }}
         title="Eliminar etiqueta"
         description={
-          tagToDelete
-            ? `Se quitará la etiqueta "#${tagToDelete.name}" de todos los recursos.`
-            : ''
+          tagToDelete ? `Se quitará la etiqueta "#${tagToDelete.name}" de todos los recursos.` : ''
         }
         isPending={deleteTag.isPending}
         errorMessage={tagDeleteError}
@@ -803,10 +756,7 @@ const SidebarUpdateStatus = memo(function SidebarUpdateStatus() {
   return (
     <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
       <span className="flex items-center gap-1.5 truncate">
-        <span
-          aria-hidden="true"
-          className="size-1.5 shrink-0 rounded-full bg-emerald-400/80"
-        />
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-emerald-400/80" />
         <span>{currentVersion ? `v${currentVersion}` : 'Local-first'}</span>
       </span>
 
@@ -828,9 +778,7 @@ const SidebarUpdateStatus = memo(function SidebarUpdateStatus() {
           <span aria-hidden="true" className="inline-flex animate-spin">
             <Loader2 className="size-2.5" />
           </span>
-          <span>
-            {downloadProgress !== null ? `${downloadProgress}%` : 'Bajando'}
-          </span>
+          <span>{downloadProgress !== null ? `${downloadProgress}%` : 'Bajando'}</span>
         </button>
       ) : status === 'up-to-date' ? (
         <span className="inline-flex items-center gap-1 text-emerald-500">

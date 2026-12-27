@@ -1,9 +1,5 @@
 import { invokeCommand } from '@/ipc/client';
-import {
-  escapeYamlString,
-  sanitizeNoteFilename,
-  sanitizeNoteFolder,
-} from '@/lib/validation';
+import { escapeYamlString, sanitizeNoteFilename, sanitizeNoteFolder } from '@/lib/validation';
 import { exportObsidianVaultFromDb } from '@/services/fileService';
 import type { Highlight, NoteWithItem, VaultExportResult } from '@/types/domain';
 
@@ -70,9 +66,7 @@ export function formatHighlightAsMarkdown(highlight: Highlight): string {
 /**
  * Invokes the Rust-owned native save dialog and writes a single Obsidian-formatted `.md` note.
  */
-export async function exportSingleNoteToFile(
-  note: NoteWithItem,
-): Promise<string | null> {
+export async function exportSingleNoteToFile(note: NoteWithItem): Promise<string | null> {
   const content = buildObsidianMarkdown(note);
   return invokeCommand('export_markdown_file', {
     suggestedFilename: sanitizeNoteFilename(note.title),

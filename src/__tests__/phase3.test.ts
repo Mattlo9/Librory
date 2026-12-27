@@ -21,10 +21,7 @@ import {
   sanitizeChapterMarkupToHtml,
   splitHref,
 } from '@/services/epubSanitizer';
-import {
-  buildBookProtocolUrl,
-  buildEpubAssetUrl,
-} from '@/services/fileService';
+import { buildBookProtocolUrl, buildEpubAssetUrl } from '@/services/fileService';
 import type { Highlight } from '@/types/domain';
 
 describe('Phase 3 PDF & EPUB highlight anchors', () => {
@@ -49,7 +46,12 @@ describe('Phase 3 PDF & EPUB highlight anchors', () => {
 
     expect(parsePdfHighlightAnchor('not-json')).toBeNull();
     expect(parsePdfHighlightAnchor('{"v":1,"kind":"pdf","page":0,"rects":[]}')).toBeNull();
-    expect(serializePdfHighlightAnchor(0, [{ x: 0, y: 0, width: 10, height: 10 }], { width: 100, height: 100 })).toBeNull();
+    expect(
+      serializePdfHighlightAnchor(0, [{ x: 0, y: 0, width: 10, height: 10 }], {
+        width: 100,
+        height: 100,
+      }),
+    ).toBeNull();
   });
 
   test('parses v1 JSON EPUB anchors and legacy chapter:N markers', () => {
@@ -74,7 +76,9 @@ describe('Phase 3 PDF & EPUB highlight anchors', () => {
       chapter: 12,
     });
     expect(parseEpubHighlightAnchor('chapter:0')).toBeNull();
-    expect(parseEpubHighlightAnchor('{"v":1,"kind":"epub","chapter":1,"start":5,"end":3}')).toBeNull();
+    expect(
+      parseEpubHighlightAnchor('{"v":1,"kind":"epub","chapter":1,"start":5,"end":3}'),
+    ).toBeNull();
   });
 
   test('captures DOM selection offsets, resolves exact/shifted ranges, and populates CSS.highlights', () => {
@@ -90,7 +94,10 @@ describe('Phase 3 PDF & EPUB highlight anchors', () => {
     const prevCss = Object.getOwnPropertyDescriptor(g, 'CSS');
     const prevHighlight = Object.getOwnPropertyDescriptor(g, 'Highlight');
 
-    const registry = new Map<string, { ranges: unknown[]; clear: () => void; add: (r: unknown) => void }>();
+    const registry = new Map<
+      string,
+      { ranges: unknown[]; clear: () => void; add: (r: unknown) => void }
+    >();
     class MockHighlight {
       ranges: unknown[];
       constructor(...ranges: unknown[]) {
@@ -110,8 +117,10 @@ describe('Phase 3 PDF & EPUB highlight anchors', () => {
       g.Highlight = MockHighlight;
       g.CSS = {
         highlights: {
-          set: (name: string, bucket: { ranges: unknown[]; clear: () => void; add: (r: unknown) => void }) =>
-            registry.set(name, bucket),
+          set: (
+            name: string,
+            bucket: { ranges: unknown[]; clear: () => void; add: (r: unknown) => void },
+          ) => registry.set(name, bucket),
           delete: (name: string) => registry.delete(name),
         },
       };
@@ -128,10 +137,7 @@ describe('Phase 3 PDF & EPUB highlight anchors', () => {
       }
 
       const selectionRange = win.document.createRange();
-      selectionRange.setStart(
-        strongText as Parameters<typeof selectionRange.setStart>[0],
-        0,
-      );
+      selectionRange.setStart(strongText as Parameters<typeof selectionRange.setStart>[0], 0);
       selectionRange.setEnd(
         strongText as Parameters<typeof selectionRange.setEnd>[0],
         'local-first'.length,
@@ -281,14 +287,9 @@ describe('Phase 3 EPUB sanitizer & librory-book:// URL builders', () => {
       expect(buildBookProtocolUrl('sample/demo.pdf')).toBeNull();
       expect(buildBookProtocolUrl('../secret.pdf')).toBeNull();
 
-      const assetUrl = buildEpubAssetUrl(
-        'books/abc_123.epub',
-        'OEBPS/Images/fig 1.png',
-      );
+      const assetUrl = buildEpubAssetUrl('books/abc_123.epub', 'OEBPS/Images/fig 1.png');
       expect(isSafeBookProtocolUrl(assetUrl)).toBe(true);
-      expect(assetUrl).toBe(
-        'librory-book://localhost/epub/abc_123/asset/OEBPS/Images/fig%201.png',
-      );
+      expect(assetUrl).toBe('librory-book://localhost/epub/abc_123/asset/OEBPS/Images/fig%201.png');
 
       expect(buildEpubAssetUrl('books/abc_123.epub', '../secret.png')).toBeNull();
       expect(buildEpubAssetUrl('books/abc_123.epub', 'OEBPS/vector.svg')).toBeNull();

@@ -1,11 +1,4 @@
-import {
-  Check,
-  CircleDot,
-  FolderInput,
-  ImageDown,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { Check, CircleDot, FolderInput, ImageDown, Trash2, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -28,11 +21,7 @@ import {
 import { getShelfBreadcrumb } from '@/lib/shelfTree';
 import { ITEM_STATUS_LABELS } from '@/lib/text';
 import { isSafeStoredBookPath } from '@/lib/validation';
-import {
-  ITEM_STATUSES,
-  type LibraryItemWithRelations,
-  type ShelfWithCount,
-} from '@/types/domain';
+import { ITEM_STATUSES, type LibraryItemWithRelations, type ShelfWithCount } from '@/types/domain';
 
 interface BulkActionBarProps {
   selectedItems: LibraryItemWithRelations[];
@@ -72,10 +61,7 @@ export const BulkActionBar = memo(function BulkActionBar({
     };
   }, []);
 
-  const selectedIds = useMemo(
-    () => selectedItems.map((item) => item.id),
-    [selectedItems],
-  );
+  const selectedIds = useMemo(() => selectedItems.map((item) => item.id), [selectedItems]);
   const regeneratableItems = useMemo(
     () => selectedItems.filter((item) => isSafeStoredBookPath(item.file_path)),
     [selectedItems],
@@ -100,9 +86,7 @@ export const BulkActionBar = memo(function BulkActionBar({
     return shelfEntries.map(({ shelf, label }) => ({
       shelf,
       label,
-      allInShelf:
-        totalSelected > 0 &&
-        (countsByShelfId.get(shelf.id) ?? 0) === totalSelected,
+      allInShelf: totalSelected > 0 && (countsByShelfId.get(shelf.id) ?? 0) === totalSelected,
     }));
   }, [selectedItems, shelfEntries]);
 
@@ -152,8 +136,7 @@ export const BulkActionBar = memo(function BulkActionBar({
           variant="secondary"
           className="h-6 rounded-md px-2 font-mono text-[11px] font-medium tabular-nums"
         >
-          {selectedItems.length}{' '}
-          {selectedItems.length === 1 ? 'seleccionado' : 'seleccionados'}
+          {selectedItems.length} {selectedItems.length === 1 ? 'seleccionado' : 'seleccionados'}
         </Badge>
 
         {selectedItems.length < totalVisibleCount ? (
@@ -173,13 +156,7 @@ export const BulkActionBar = memo(function BulkActionBar({
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={isBusy}
-              className="gap-1.5"
-            >
+            <Button type="button" variant="outline" size="xs" disabled={isBusy} className="gap-1.5">
               <CircleDot className="size-3.5" />
               <span>Cambiar estado</span>
             </Button>
@@ -214,22 +191,12 @@ export const BulkActionBar = memo(function BulkActionBar({
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={isBusy}
-              className="gap-1.5"
-            >
+            <Button type="button" variant="outline" size="xs" disabled={isBusy} className="gap-1.5">
               <FolderInput className="size-3.5" />
               <span>Estantería</span>
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="center"
-            side="top"
-            className="max-h-72 w-60 overflow-y-auto"
-          >
+          <DropdownMenuContent align="center" side="top" className="max-h-72 w-60 overflow-y-auto">
             <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
               Mover o quitar de estantería
             </DropdownMenuLabel>
@@ -270,9 +237,7 @@ export const BulkActionBar = memo(function BulkActionBar({
                   }}
                 >
                   <span className="truncate">{label}</span>
-                  {allInShelf ? (
-                    <Check className="size-3.5 shrink-0 text-accent-brand" />
-                  ) : null}
+                  {allInShelf ? <Check className="size-3.5 shrink-0 text-accent-brand" /> : null}
                 </DropdownMenuItem>
               ))
             )}
@@ -339,9 +304,7 @@ export const BulkActionBar = memo(function BulkActionBar({
           selectedItems.length === 1 ? 'recurso' : 'recursos'
         }`}
         description={`Se eliminarán ${selectedItems.length} ${
-          selectedItems.length === 1
-            ? 'recurso seleccionado'
-            : 'recursos seleccionados'
+          selectedItems.length === 1 ? 'recurso seleccionado' : 'recursos seleccionados'
         } de la biblioteca local y del índice de búsqueda.`}
         isPending={bulkDelete.isPending}
         errorMessage={deleteError}

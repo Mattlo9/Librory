@@ -196,9 +196,7 @@ export const InspectorRelationsSection = memo(function InspectorRelationsSection
                     aria-hidden="true"
                     className="size-1.5 rounded-full"
                     style={{
-                      backgroundColor: isSafeHexColor(tag.color)
-                        ? tag.color
-                        : '#6366f1',
+                      backgroundColor: isSafeHexColor(tag.color) ? tag.color : '#6366f1',
                     }}
                   />
                 ) : null}
@@ -207,9 +205,7 @@ export const InspectorRelationsSection = memo(function InspectorRelationsSection
             );
           })}
           {tags.length === 0 ? (
-            <span className="text-xs text-muted-foreground">
-              Sin etiquetas creadas aún.
-            </span>
+            <span className="text-xs text-muted-foreground">Sin etiquetas creadas aún.</span>
           ) : null}
         </div>
       </div>

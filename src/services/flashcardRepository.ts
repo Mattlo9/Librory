@@ -21,8 +21,7 @@ export async function listDueFlashcards(
   itemId?: string | null,
   limit = 200,
 ): Promise<FlashcardWithItem[]> {
-  const safeLimit =
-    Number.isFinite(limit) && limit > 0 ? Math.min(1000, Math.floor(limit)) : 200;
+  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(1000, Math.floor(limit)) : 200;
   return invokeCommand('db_list_due_flashcards', {
     localDate,
     itemId: itemId ?? null,
@@ -34,13 +33,7 @@ export async function listFlashcardHighlightIds(): Promise<string[]> {
   return invokeCommand('db_list_flashcard_highlight_ids');
 }
 
-export type FlashcardFtsStatusFilter =
-  | 'all'
-  | 'due'
-  | 'new'
-  | 'learning'
-  | 'mature'
-  | 'suspended';
+export type FlashcardFtsStatusFilter = 'all' | 'due' | 'new' | 'learning' | 'mature' | 'suspended';
 
 export interface SearchFlashcardsFtsOptions {
   itemId?: string | null;
@@ -63,8 +56,7 @@ export async function searchFlashcardsFts(
   const safeLimit =
     Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 50;
   const status = opts.status && opts.status !== 'all' ? opts.status : null;
-  const localDate =
-    status === 'due' ? (opts.localDate ?? formatLocalDateKey(new Date())) : null;
+  const localDate = status === 'due' ? (opts.localDate ?? formatLocalDateKey(new Date())) : null;
 
   return invokeCommand('db_search_flashcards_fts', {
     query,
@@ -76,9 +68,7 @@ export async function searchFlashcardsFts(
   });
 }
 
-export async function createFlashcard(
-  input: CreateFlashcardInput,
-): Promise<FlashcardWithItem> {
+export async function createFlashcard(input: CreateFlashcardInput): Promise<FlashcardWithItem> {
   if (!input.front_markdown.trim()) {
     throw new Error('El anverso de la flashcard no puede estar vacío.');
   }
@@ -134,9 +124,7 @@ export async function deleteFlashcard(id: string): Promise<void> {
   await invokeCommand('db_delete_flashcard', { id });
 }
 
-export async function reviewFlashcard(
-  input: ReviewFlashcardInput,
-): Promise<ReviewFlashcardResult> {
+export async function reviewFlashcard(input: ReviewFlashcardInput): Promise<ReviewFlashcardResult> {
   return invokeCommand('db_review_flashcard', { input });
 }
 

@@ -20,9 +20,7 @@ export const ImportStatusBanner = memo(function ImportStatusBanner({
 }: ImportStatusBannerProps) {
   if (progress.active) {
     const pct =
-      progress.total > 0
-        ? Math.min(100, Math.round((progress.current / progress.total) * 100))
-        : 0;
+      progress.total > 0 ? Math.min(100, Math.round((progress.current / progress.total) * 100)) : 0;
 
     return (
       <div
@@ -31,10 +29,7 @@ export const ImportStatusBanner = memo(function ImportStatusBanner({
         className="pointer-events-auto w-[min(92vw,360px)] rounded-xl border border-border bg-card p-3.5 shadow-xl"
       >
         <div className="flex items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className="inline-flex shrink-0 animate-spin text-accent-brand"
-          >
+          <span aria-hidden="true" className="inline-flex shrink-0 animate-spin text-accent-brand">
             <Loader2 className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
@@ -47,9 +42,7 @@ export const ImportStatusBanner = memo(function ImportStatusBanner({
               </p>
             ) : null}
           </div>
-          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-            {pct}%
-          </span>
+          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{pct}%</span>
         </div>
         <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-secondary">
           <div

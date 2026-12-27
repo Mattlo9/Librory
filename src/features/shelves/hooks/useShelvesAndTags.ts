@@ -98,9 +98,7 @@ export function useShelves(enabled = true) {
     queryKey: queryKeys.shelves,
     queryFn: async () => {
       const shelves = await listShelvesWithCounts();
-      usePreferencesStore
-        .getState()
-        .pruneExpandedShelfIds(shelves.map((s) => s.id));
+      usePreferencesStore.getState().pruneExpandedShelfIds(shelves.map((s) => s.id));
       return shelves;
     },
     enabled: tauriActive && enabled,
@@ -129,8 +127,7 @@ export function useCreateShelf() {
 export function useUpdateShelf() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, patch }: { id: string; patch: UpdateShelfInput }) =>
-      updateShelf(id, patch),
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateShelfInput }) => updateShelf(id, patch),
     onSuccess: () => {
       void invalidateShelfMutation(queryClient);
     },
@@ -167,10 +164,7 @@ export function useToggleItemShelf() {
       itemId: string;
       shelfId: string;
       assigned: boolean;
-    }) =>
-      assigned
-        ? removeItemFromShelf(itemId, shelfId)
-        : assignItemToShelf(itemId, shelfId),
+    }) => (assigned ? removeItemFromShelf(itemId, shelfId) : assignItemToShelf(itemId, shelfId)),
     onMutate: async ({ itemId, shelfId, assigned }) => {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: queryKeys.itemDetail(itemId) }),
@@ -179,26 +173,18 @@ export function useToggleItemShelf() {
         queryClient.cancelQueries({ queryKey: queryKeys.shelves }),
       ]);
 
-      const previousDetail = queryClient.getQueryData<
-        LibraryItemWithRelations | null
-      >(queryKeys.itemDetail(itemId));
-      const previousLists = queryClient.getQueriesData<
-        LibraryItemWithRelations[]
-      >({ queryKey: queryKeys.itemsRoot });
-      const previousSnapshots = queryClient.getQueriesData<
-        LibraryViewSnapshotPayload
-      >({ queryKey: queryKeys.libraryViewSnapshotRoot });
-      const previousShelves = queryClient.getQueryData<ShelfWithCount[]>(
-        queryKeys.shelves,
+      const previousDetail = queryClient.getQueryData<LibraryItemWithRelations | null>(
+        queryKeys.itemDetail(itemId),
       );
+      const previousLists = queryClient.getQueriesData<LibraryItemWithRelations[]>({
+        queryKey: queryKeys.itemsRoot,
+      });
+      const previousSnapshots = queryClient.getQueriesData<LibraryViewSnapshotPayload>({
+        queryKey: queryKeys.libraryViewSnapshotRoot,
+      });
+      const previousShelves = queryClient.getQueryData<ShelfWithCount[]>(queryKeys.shelves);
 
-      patchItemRelationInCaches(
-        queryClient,
-        itemId,
-        'shelf_ids',
-        shelfId,
-        assigned,
-      );
+      patchItemRelationInCaches(queryClient, itemId, 'shelf_ids', shelfId, assigned);
 
       const delta = assigned ? -1 : 1;
       queryClient.setQueryData<ShelfWithCount[]>(queryKeys.shelves, (prev) => {
@@ -221,10 +207,7 @@ export function useToggleItemShelf() {
     onError: (_error, variables, context) => {
       if (!context) return;
       if (context.previousDetail !== undefined) {
-        queryClient.setQueryData(
-          queryKeys.itemDetail(variables.itemId),
-          context.previousDetail,
-        );
+        queryClient.setQueryData(queryKeys.itemDetail(variables.itemId), context.previousDetail);
       }
       for (const [key, data] of context.previousLists) {
         queryClient.setQueryData(key, data);
@@ -255,8 +238,7 @@ export function useCreateTag() {
 export function useUpdateTag() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, patch }: { id: string; patch: UpdateTagInput }) =>
-      updateTag(id, patch),
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateTagInput }) => updateTag(id, patch),
     onSuccess: () => {
       void invalidateTagMutation(queryClient);
     },
@@ -292,10 +274,7 @@ export function useToggleItemTag() {
       itemId: string;
       tagId: string;
       assigned: boolean;
-    }) =>
-      assigned
-        ? removeTagFromItem(itemId, tagId)
-        : assignTagToItem(itemId, tagId),
+    }) => (assigned ? removeTagFromItem(itemId, tagId) : assignTagToItem(itemId, tagId)),
     onMutate: async ({ itemId, tagId, assigned }) => {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: queryKeys.itemDetail(itemId) }),
@@ -304,26 +283,18 @@ export function useToggleItemTag() {
         queryClient.cancelQueries({ queryKey: queryKeys.tags }),
       ]);
 
-      const previousDetail = queryClient.getQueryData<
-        LibraryItemWithRelations | null
-      >(queryKeys.itemDetail(itemId));
-      const previousLists = queryClient.getQueriesData<
-        LibraryItemWithRelations[]
-      >({ queryKey: queryKeys.itemsRoot });
-      const previousSnapshots = queryClient.getQueriesData<
-        LibraryViewSnapshotPayload
-      >({ queryKey: queryKeys.libraryViewSnapshotRoot });
-      const previousTags = queryClient.getQueryData<TagWithCount[]>(
-        queryKeys.tags,
+      const previousDetail = queryClient.getQueryData<LibraryItemWithRelations | null>(
+        queryKeys.itemDetail(itemId),
       );
+      const previousLists = queryClient.getQueriesData<LibraryItemWithRelations[]>({
+        queryKey: queryKeys.itemsRoot,
+      });
+      const previousSnapshots = queryClient.getQueriesData<LibraryViewSnapshotPayload>({
+        queryKey: queryKeys.libraryViewSnapshotRoot,
+      });
+      const previousTags = queryClient.getQueryData<TagWithCount[]>(queryKeys.tags);
 
-      patchItemRelationInCaches(
-        queryClient,
-        itemId,
-        'tag_ids',
-        tagId,
-        assigned,
-      );
+      patchItemRelationInCaches(queryClient, itemId, 'tag_ids', tagId, assigned);
 
       const delta = assigned ? -1 : 1;
       queryClient.setQueryData<TagWithCount[]>(queryKeys.tags, (prev) => {
@@ -345,10 +316,7 @@ export function useToggleItemTag() {
     onError: (_error, variables, context) => {
       if (!context) return;
       if (context.previousDetail !== undefined) {
-        queryClient.setQueryData(
-          queryKeys.itemDetail(variables.itemId),
-          context.previousDetail,
-        );
+        queryClient.setQueryData(queryKeys.itemDetail(variables.itemId), context.previousDetail);
       }
       for (const [key, data] of context.previousLists) {
         queryClient.setQueryData(key, data);

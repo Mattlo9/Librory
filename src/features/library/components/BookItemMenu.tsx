@@ -47,14 +47,8 @@ export interface BookItemActions {
   onOpenExternally: (item: LibraryItemWithRelations) => void;
   onEditCover?: (item: LibraryItemWithRelations) => void;
   onChangeStatus: (item: LibraryItemWithRelations, status: ItemStatus) => void;
-  onChangeRating?: (
-    item: LibraryItemWithRelations,
-    rating: number | null,
-  ) => void;
-  onCopyCitation?: (
-    item: LibraryItemWithRelations,
-    format: CitationFormat,
-  ) => void;
+  onChangeRating?: (item: LibraryItemWithRelations, rating: number | null) => void;
+  onCopyCitation?: (item: LibraryItemWithRelations, format: CitationFormat) => void;
   onToggleFavorite: (item: LibraryItemWithRelations) => void;
   onRequestDelete: (item: LibraryItemWithRelations) => void;
   onToggleSelect?: (id: string, shiftKey: boolean) => void;
@@ -81,10 +75,7 @@ function BookMenuBody({
   return (
     <>
       {canReadLocally && actions.onOpenReader ? (
-        <DropdownMenuItem
-          className="text-xs"
-          onSelect={() => actions.onOpenReader?.(item.id)}
-        >
+        <DropdownMenuItem className="text-xs" onSelect={() => actions.onOpenReader?.(item.id)}>
           <BookOpen className="size-3.5" />
           <span>Leer en lector integrado</span>
         </DropdownMenuItem>
@@ -101,10 +92,7 @@ function BookMenuBody({
       ) : null}
 
       {hasLocalBookFile ? (
-        <DropdownMenuItem
-          className="text-xs"
-          onSelect={() => actions.onOpenExternally(item)}
-        >
+        <DropdownMenuItem className="text-xs" onSelect={() => actions.onOpenExternally(item)}>
           <ExternalLink className="size-3.5" />
           <span>Abrir en app externa</span>
         </DropdownMenuItem>
@@ -114,9 +102,7 @@ function BookMenuBody({
         <DropdownMenuItem
           className="text-xs"
           onSelect={() => {
-            useNavigationStore
-              .getState()
-              .requestOpenExternalUrl(item.source_url ?? '');
+            useNavigationStore.getState().requestOpenExternalUrl(item.source_url ?? '');
           }}
         >
           <Globe className="size-3.5" />
@@ -130,24 +116,17 @@ function BookMenuBody({
       </DropdownMenuItem>
 
       {actions.onEditCover ? (
-        <DropdownMenuItem
-          className="text-xs"
-          onSelect={() => actions.onEditCover?.(item)}
-        >
+        <DropdownMenuItem className="text-xs" onSelect={() => actions.onEditCover?.(item)}>
           <ImagePlus className="size-3.5" />
           <span>Cambiar portada…</span>
         </DropdownMenuItem>
       ) : null}
 
-      <DropdownMenuItem
-        className="text-xs"
-        onSelect={() => actions.onToggleFavorite(item)}
-      >
+      <DropdownMenuItem className="text-xs" onSelect={() => actions.onToggleFavorite(item)}>
         <Star
           className={cn(
             'size-3.5',
-            isFavorite &&
-              'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400',
+            isFavorite && 'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400',
           )}
         />
         <span>{isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}</span>
@@ -199,8 +178,7 @@ function BookMenuBody({
             <DropdownMenuRadioGroup
               value={item.rating !== null ? String(item.rating) : 'none'}
               onValueChange={(value) => {
-                const nextRating =
-                  value === 'none' ? null : Number.parseInt(value, 10);
+                const nextRating = value === 'none' ? null : Number.parseInt(value, 10);
                 if (nextRating !== item.rating) {
                   actions.onChangeRating?.(item, nextRating);
                 }
@@ -210,11 +188,7 @@ function BookMenuBody({
                 Sin calificar
               </DropdownMenuRadioItem>
               {[5, 4, 3, 2, 1].map((rating) => (
-                <DropdownMenuRadioItem
-                  key={rating}
-                  value={String(rating)}
-                  className="text-xs"
-                >
+                <DropdownMenuRadioItem key={rating} value={String(rating)} className="text-xs">
                   <span className="inline-flex items-center gap-1.5">
                     <Star className="size-3 fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400" />
                     <span>
@@ -421,11 +395,7 @@ export const BookDropdownMenu = memo(function BookDropdownMenu({
           <MoreHorizontal className="size-3.5" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="w-52"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <DropdownMenuContent align="end" className="w-52" onClick={(e) => e.stopPropagation()}>
         <BookMenuBody item={item} actions={actions} />
       </DropdownMenuContent>
     </DropdownMenu>

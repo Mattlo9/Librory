@@ -56,9 +56,7 @@ function getValueCache(storage: Storage): Map<string, unknown> {
   return cache;
 }
 
-function getPendingWrites(
-  storage: Storage,
-): Map<string, { serialized: string; value: unknown }> {
+function getPendingWrites(storage: Storage): Map<string, { serialized: string; value: unknown }> {
   let pending = pendingWritesByStorage.get(storage);
   if (!pending) {
     pending = new Map();
@@ -97,16 +95,17 @@ function flushStorage(storage: Storage): void {
   }
 }
 
+function flushAllRegistered(): void {
+  for (const flush of registeredFlushers) {
+    flush();
+  }
+}
+
 function bindLifecycleFlush(): void {
   if (lifecycleFlushBound || typeof window === 'undefined') return;
   if (typeof window.addEventListener !== 'function') return;
   lifecycleFlushBound = true;
-  const flushAll = () => {
-    for (const flush of registeredFlushers) {
-      flush();
-    }
-  };
-  window.addEventListener('pagehide', flushAll);
+  window.addEventListener('pagehide', flushAllRegistered);
 }
 
 /**
@@ -123,11 +122,8 @@ export function flushDedupLocalStorageWrites(): void {
  * deduplicates identical serialized writes per `(storageRef, key)` using a WeakMap,
  * and supports optional timer-based write coalescing with automatic pagehide flushing.
  */
-export function createDedupLocalStorage<T>(
-  options?: DedupLocalStorageOptions,
-): PersistStorage<T> {
-  const coalesceMs =
-    options?.coalesceMs && options.coalesceMs > 0 ? options.coalesceMs : 0;
+export function createDedupLocalStorage<T>(options?: DedupLocalStorageOptions): PersistStorage<T> {
+  const coalesceMs = options?.coalesceMs && options.coalesceMs > 0 ? options.coalesceMs : 0;
 
   if (coalesceMs > 0) {
     bindLifecycleFlush();

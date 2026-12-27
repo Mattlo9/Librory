@@ -1,9 +1,6 @@
 import { create } from 'zustand';
 import { formatLocalDateKey } from '@/lib/date';
-import {
-  POMODORO_PHASE_MAX_MINUTES,
-  usePreferencesStore,
-} from '@/store/preferencesStore';
+import { POMODORO_PHASE_MAX_MINUTES, usePreferencesStore } from '@/store/preferencesStore';
 import type { CreateStudySessionInput, PomodoroPhase } from '@/types/domain';
 
 export type PomodoroStatus = 'idle' | 'running' | 'paused';
@@ -73,11 +70,7 @@ export interface PomodoroSessionState {
   setLinkedBook: (book: PomodoroBookRef | null) => void;
   clearDeletedBooks: (deletedIds: readonly string[]) => void;
   syncBookTitle: (itemId: string, title: string) => void;
-  applyPreset: (
-    focusMinutes: number,
-    shortBreakMinutes: number,
-    longBreakMinutes: number,
-  ) => void;
+  applyPreset: (focusMinutes: number, shortBreakMinutes: number, longBreakMinutes: number) => void;
   setCustomPhaseDuration: (totalSeconds: number) => void;
   updateSettings: (patch: PomodoroSettingsPatch) => void;
   syncIdleDurationFromPrefs: () => void;
@@ -108,7 +101,10 @@ function getPhaseMinutes(
   }
 }
 
-function resolveEffectiveBook(readerBook: PomodoroBookRef | null, manualOverride: boolean): PomodoroBookRef | null {
+function resolveEffectiveBook(
+  readerBook: PomodoroBookRef | null,
+  manualOverride: boolean,
+): PomodoroBookRef | null {
   if (readerBook && !manualOverride) {
     return readerBook;
   }
@@ -122,11 +118,7 @@ function resolveEffectiveBook(readerBook: PomodoroBookRef | null, manualOverride
 function computeElapsedFocusSeconds(
   state: Pick<
     PomodoroSessionState,
-    | 'phase'
-    | 'status'
-    | 'plannedSeconds'
-    | 'accumulatedSeconds'
-    | 'segmentStartedMs'
+    'phase' | 'status' | 'plannedSeconds' | 'accumulatedSeconds' | 'segmentStartedMs'
   >,
   nowMs: number,
 ): number {
@@ -166,8 +158,7 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
     return resolveEffectiveBook(state.readerBook, state.manualBookOverrideInReader);
   },
 
-  getElapsedFocusSeconds: (nowMs = Date.now()) =>
-    computeElapsedFocusSeconds(get(), nowMs),
+  getElapsedFocusSeconds: (nowMs = Date.now()) => computeElapsedFocusSeconds(get(), nowMs),
 
   start: () => {
     const state = get();
@@ -193,10 +184,7 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
       Number.isFinite(state.plannedSeconds) && state.plannedSeconds >= 60
         ? Math.round(state.plannedSeconds)
         : fallbackSeconds;
-    const effectiveBook = resolveEffectiveBook(
-      state.readerBook,
-      state.manualBookOverrideInReader,
-    );
+    const effectiveBook = resolveEffectiveBook(state.readerBook, state.manualBookOverrideInReader);
     const nowDate = new Date(nowMs);
 
     set({
@@ -207,15 +195,11 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
       accumulatedSeconds: 0,
       segmentStartedMs: nowMs,
       lastTickMs: nowMs,
-      sessionStartedAtIso:
-        state.phase === 'focus' ? nowDate.toISOString() : null,
-      sessionLocalDate:
-        state.phase === 'focus' ? formatLocalDateKey(nowDate) : null,
+      sessionStartedAtIso: state.phase === 'focus' ? nowDate.toISOString() : null,
+      sessionLocalDate: state.phase === 'focus' ? formatLocalDateKey(nowDate) : null,
       sessionLocalHour: state.phase === 'focus' ? nowDate.getHours() : null,
-      sessionItemId:
-        state.phase === 'focus' ? (effectiveBook?.id ?? null) : null,
-      sessionItemTitle:
-        state.phase === 'focus' ? (effectiveBook?.title ?? null) : null,
+      sessionItemId: state.phase === 'focus' ? (effectiveBook?.id ?? null) : null,
+      sessionItemTitle: state.phase === 'focus' ? (effectiveBook?.title ?? null) : null,
       notice: null,
     });
   },
@@ -225,16 +209,10 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
     if (state.status !== 'running') return;
 
     const nowMs = Date.now();
-    const maxRemaining = Math.max(
-      1,
-      state.plannedSeconds - state.accumulatedSeconds,
-    );
+    const maxRemaining = Math.max(1, state.plannedSeconds - state.accumulatedSeconds);
     const nextRemaining =
       state.targetEndMs !== null
-        ? Math.min(
-            maxRemaining,
-            Math.max(1, Math.round((state.targetEndMs - nowMs) / 1000)),
-          )
+        ? Math.min(maxRemaining, Math.max(1, Math.round((state.targetEndMs - nowMs) / 1000)))
         : Math.min(maxRemaining, Math.max(1, state.remainingSeconds));
     const nextAccumulated = Math.min(
       state.plannedSeconds,
@@ -326,18 +304,14 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
     }
 
     const prefs = usePreferencesStore.getState();
-    const tickGapMs =
-      state.lastTickMs !== null ? Math.max(0, nowMs - state.lastTickMs) : 0;
+    const tickGapMs = state.lastTickMs !== null ? Math.max(0, nowMs - state.lastTickMs) : 0;
     const overdueMs = nowMs - state.targetEndMs;
 
     if (tickGapMs > POMODORO_SLEEP_GAP_MS || overdueMs > POMODORO_SLEEP_GAP_MS) {
       if (state.phase === 'focus') {
         const preSleepMs = state.lastTickMs ?? state.segmentStartedMs ?? nowMs;
         const preSleepElapsed = computeElapsedFocusSeconds(state, preSleepMs);
-        const safeAccumulated = Math.min(
-          Math.max(0, state.plannedSeconds - 1),
-          preSleepElapsed,
-        );
+        const safeAccumulated = Math.min(Math.max(0, state.plannedSeconds - 1), preSleepElapsed);
         const safeRemaining = Math.max(1, state.plannedSeconds - safeAccumulated);
 
         set({
@@ -392,10 +366,7 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
       const preSleepMs = state.lastTickMs ?? state.segmentStartedMs ?? nowMs;
       const safeRemaining = Math.max(
         1,
-        Math.min(
-          state.plannedSeconds,
-          Math.ceil((state.targetEndMs - preSleepMs) / 1000),
-        ),
+        Math.min(state.plannedSeconds, Math.ceil((state.targetEndMs - preSleepMs) / 1000)),
       );
       set({
         status: 'paused',
@@ -413,10 +384,7 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
       return null;
     }
 
-    const nextRemaining = Math.max(
-      0,
-      Math.ceil((state.targetEndMs - nowMs) / 1000),
-    );
+    const nextRemaining = Math.max(0, Math.ceil((state.targetEndMs - nowMs) / 1000));
 
     if (nextRemaining > 0) {
       if (nextRemaining !== state.remainingSeconds) {
@@ -450,9 +418,7 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
 
       const nextCycles = state.completedFocusCycles + 1;
       const nextPhase: PomodoroPhase =
-        nextCycles % prefs.cyclesBeforeLongBreak === 0
-          ? 'long_break'
-          : 'short_break';
+        nextCycles % prefs.cyclesBeforeLongBreak === 0 ? 'long_break' : 'short_break';
       const nextMinutes = getPhaseMinutes(nextPhase, prefs);
       const nextSeconds = nextMinutes * 60;
 
@@ -558,9 +524,7 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
       planned_seconds: state.plannedSeconds,
       duration_seconds: elapsed,
       completed: false,
-      started_at:
-        state.sessionStartedAtIso ??
-        new Date(nowMs - elapsed * 1000).toISOString(),
+      started_at: state.sessionStartedAtIso ?? new Date(nowMs - elapsed * 1000).toISOString(),
       ended_at: endedDate.toISOString(),
       local_date: state.sessionLocalDate ?? formatLocalDateKey(endedDate),
       local_hour: state.sessionLocalHour ?? endedDate.getHours(),
@@ -706,26 +670,15 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
     }
     const maxMinutes = POMODORO_PHASE_MAX_MINUTES[state.phase];
     const maxSeconds = maxMinutes * 60;
-    const safeSeconds = Math.min(
-      maxSeconds,
-      Math.max(60, Math.round(totalSeconds)),
-    );
-    const prefMinutes = clampMinutes(
-      Math.floor(safeSeconds / 60),
-      1,
-      maxMinutes,
-    );
+    const safeSeconds = Math.min(maxSeconds, Math.max(60, Math.round(totalSeconds)));
+    const prefMinutes = clampMinutes(Math.floor(safeSeconds / 60), 1, maxMinutes);
 
     if (state.phase === 'focus') {
       usePreferencesStore.getState().setPomodoroPreferences({ focusMinutes: prefMinutes });
     } else if (state.phase === 'short_break') {
-      usePreferencesStore
-        .getState()
-        .setPomodoroPreferences({ shortBreakMinutes: prefMinutes });
+      usePreferencesStore.getState().setPomodoroPreferences({ shortBreakMinutes: prefMinutes });
     } else {
-      usePreferencesStore
-        .getState()
-        .setPomodoroPreferences({ longBreakMinutes: prefMinutes });
+      usePreferencesStore.getState().setPomodoroPreferences({ longBreakMinutes: prefMinutes });
     }
 
     set({
@@ -746,10 +699,7 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
     }
     const prefs = usePreferencesStore.getState();
     const nextSeconds = getPhaseMinutes(state.phase, prefs) * 60;
-    if (
-      state.plannedSeconds !== nextSeconds ||
-      state.remainingSeconds !== nextSeconds
-    ) {
+    if (state.plannedSeconds !== nextSeconds || state.remainingSeconds !== nextSeconds) {
       set({
         plannedSeconds: nextSeconds,
         remainingSeconds: nextSeconds,

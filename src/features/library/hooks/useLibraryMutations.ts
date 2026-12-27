@@ -19,10 +19,7 @@ import {
   saveReadingProgress,
   updateItem,
 } from '@/services/bookRepository';
-import {
-  bulkAssignItemsToShelf,
-  bulkRemoveItemsFromShelf,
-} from '@/services/shelfRepository';
+import { bulkAssignItemsToShelf, bulkRemoveItemsFromShelf } from '@/services/shelfRepository';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePomodoroSessionStore } from '@/store/pomodoroSessionStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
@@ -47,10 +44,7 @@ interface LibraryItemCacheSnapshot {
   previousStatusCounts: Array<[readonly unknown[], Record<ItemStatus | 'all', number> | undefined]>;
 }
 
-function captureItemCacheSnapshot(
-  queryClient: QueryClient,
-  id: string,
-): LibraryItemCacheSnapshot {
+function captureItemCacheSnapshot(queryClient: QueryClient, id: string): LibraryItemCacheSnapshot {
   return {
     previousLists: queryClient.getQueriesData<LibraryItemWithRelations[]>({
       queryKey: queryKeys.itemsRoot,
@@ -111,10 +105,7 @@ function patchStatusCountsDelta(
   );
   queryClient.setQueriesData<LibraryViewSnapshotPayload>(
     { queryKey: queryKeys.libraryViewSnapshotRoot },
-    (prev) =>
-      prev
-        ? { ...prev, counts_by_status: updateMap(prev.counts_by_status) }
-        : prev,
+    (prev) => (prev ? { ...prev, counts_by_status: updateMap(prev.counts_by_status) } : prev),
   );
 }
 
@@ -145,17 +136,13 @@ function cleanupStoresAfterItemDeletion(
   if (navState.selectedItemId && deletedIds.includes(navState.selectedItemId)) {
     navState.setSelectedItemId(null);
   }
-  if (
-    navState.coverEditorItemId &&
-    deletedIds.includes(navState.coverEditorItemId)
-  ) {
+  if (navState.coverEditorItemId && deletedIds.includes(navState.coverEditorItemId)) {
     navState.setCoverEditorItemId(null);
   }
   if (navState.readerTarget) {
     const nextWorkspace = useReaderWorkspaceStore.getState();
     const activeTab =
-      nextWorkspace.tabs.find((t) => t.id === nextWorkspace.activeTabId) ??
-      nextWorkspace.tabs[0];
+      nextWorkspace.tabs.find((t) => t.id === nextWorkspace.activeTabId) ?? nextWorkspace.tabs[0];
     if (!activeTab) {
       navState.closeReader();
     } else if (deletedIds.includes(navState.readerTarget.itemId)) {
@@ -209,8 +196,7 @@ export function useCreateItem() {
 export function useUpdateItem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, patch }: { id: string; patch: UpdateItemInput }) =>
-      updateItem(id, patch),
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateItemInput }) => updateItem(id, patch),
     onMutate: async ({ id, patch }) => {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: queryKeys.itemsRoot }),
@@ -255,14 +241,11 @@ export function useUpdateItem() {
 
       const patch = variables.patch;
       if (patch.title !== undefined && updated) {
-        usePomodoroSessionStore
-          .getState()
-          .syncBookTitle(updated.id, updated.title);
+        usePomodoroSessionStore.getState().syncBookTitle(updated.id, updated.title);
       }
 
       const sortBy = usePreferencesStore.getState().sortBy;
-      const hasTitleOrAuthor =
-        patch.title !== undefined || patch.author !== undefined;
+      const hasTitleOrAuthor = patch.title !== undefined || patch.author !== undefined;
       const hasType = patch.type !== undefined;
       const hasStatus = patch.status !== undefined;
       const hasFavorite = patch.is_favorite !== undefined;
@@ -270,11 +253,9 @@ export function useUpdateItem() {
       const hasPublicationYear = patch.publication_year !== undefined;
       const hasFinishedAt = patch.finished_at !== undefined;
       const hasNotes = patch.notes !== undefined;
-      const hasPages =
-        patch.page_count !== undefined || patch.current_page !== undefined;
+      const hasPages = patch.page_count !== undefined || patch.current_page !== undefined;
       const hasLastOpened = patch.last_opened_at !== undefined;
-      const hasCover =
-        patch.cover_path !== undefined || patch.cover_preset !== undefined;
+      const hasCover = patch.cover_path !== undefined || patch.cover_preset !== undefined;
 
       const invalidations: Array<Promise<void>> = [];
 
@@ -314,9 +295,7 @@ export function useUpdateItem() {
         );
       }
       if (hasStatus || hasLastOpened) {
-        invalidations.push(
-          queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
-        );
+        invalidations.push(queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }));
       }
       if (hasTitleOrAuthor || hasNotes) {
         invalidations.push(
@@ -507,9 +486,7 @@ export function useBulkDeleteItems() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (ids: string[]) => {
-      const { bulkDeleteItemsAndFiles } = await import(
-        '@/services/importService'
-      );
+      const { bulkDeleteItemsAndFiles } = await import('@/services/importService');
       return bulkDeleteItemsAndFiles(ids);
     },
     onSuccess: (data, ids) => {
@@ -617,13 +594,7 @@ export function useRegenerateItemCover() {
 export function useSaveCustomItemCover() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      item,
-      webpBytes,
-    }: {
-      item: LibraryItem;
-      webpBytes: Uint8Array;
-    }) => {
+    mutationFn: async ({ item, webpBytes }: { item: LibraryItem; webpBytes: Uint8Array }) => {
       const { saveCustomItemCover } = await import('@/services/importService');
       return saveCustomItemCover(item, webpBytes);
     },
@@ -768,8 +739,7 @@ export function useSaveReadingProgress() {
         patchItemInCaches(queryClient, updated);
       }
 
-      const statusChanged =
-        !previous || !updated || previous.status !== updated.status;
+      const statusChanged = !previous || !updated || previous.status !== updated.status;
       const newlyOpened =
         !previous ||
         !updated ||

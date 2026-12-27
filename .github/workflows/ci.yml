@@ -101,25 +101,28 @@ jobs:
       - name: Frontend security audit (bun audit)
         run: bun audit
 
-      - name: Frontend lint (Biome)
+      - name: Frontend lint (Oxlint)
         run: bun run lint
 
-      - name: Frontend typecheck
-        run: bun run typecheck
+      - name: Frontend format check (Bun fmt)
+        run: bun run fmt:check
+
+      - name: Frontend typecheck (Bun check)
+        run: bun run check
 
       - name: Frontend unit tests
-        run: bun test
+        run: bun test --isolate
 
       - name: Verify IPC contract
-        run: node scripts/verify-ipc-contract.mjs
+        run: bun scripts/verify-ipc-contract.mjs
 
       - name: Verify production dist bundles (windows & unix)
         shell: bash
         run: |
           TAURI_ENV_PLATFORM=windows bun x vite build --outDir dist-w
-          node scripts/smoke-dist.mjs dist-w windows
+          bun scripts/smoke-dist.mjs dist-w windows
           TAURI_ENV_PLATFORM=darwin bun x vite build --outDir dist-u
-          node scripts/smoke-dist.mjs dist-u unix
+          bun scripts/smoke-dist.mjs dist-u unix
           rm -rf dist-w dist-u
 
   rust:

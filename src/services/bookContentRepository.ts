@@ -39,12 +39,8 @@ export async function searchBookContentFts(
   return invokeCommand('db_search_book_content_fts', {
     query: filter.query,
     itemId: filter.itemId ?? null,
-    fileFormat:
-      filter.fileFormat && filter.fileFormat !== 'all'
-        ? filter.fileFormat
-        : null,
-    itemType:
-      filter.itemType && filter.itemType !== 'all' ? filter.itemType : null,
+    fileFormat: filter.fileFormat && filter.fileFormat !== 'all' ? filter.fileFormat : null,
+    itemType: filter.itemType && filter.itemType !== 'all' ? filter.itemType : null,
     limit: filter.limit ?? 50,
     offset: filter.offset ?? 0,
   });
@@ -54,9 +50,7 @@ export async function getBookIndexSummary(): Promise<BookIndexSummary> {
   return invokeCommand('db_get_book_index_summary');
 }
 
-export async function getItemIndexStatus(
-  itemId: string,
-): Promise<BookIndexStatus | null> {
+export async function getItemIndexStatus(itemId: string): Promise<BookIndexStatus | null> {
   return invokeCommand('db_get_item_index_status', {
     itemId,
   });

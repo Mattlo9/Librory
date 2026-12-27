@@ -53,10 +53,7 @@ export async function getNoteById(id: string): Promise<NoteWithItem | null> {
   return invokeCommand('db_get_note_by_id', { id });
 }
 
-export async function listNoteBacklinks(
-  excludeId: string,
-  title: string,
-): Promise<NoteBacklink[]> {
+export async function listNoteBacklinks(excludeId: string, title: string): Promise<NoteBacklink[]> {
   if (!title.trim()) return [];
   return invokeCommand('db_list_note_backlinks', { excludeId, title });
 }
@@ -79,9 +76,7 @@ export async function searchNotesFts(
     typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
   const rawLimit = opts.limit ?? 50;
   const safeLimit =
-    Number.isFinite(rawLimit) && rawLimit > 0
-      ? Math.min(200, Math.floor(rawLimit))
-      : 50;
+    Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 50;
   const rawFolder = opts.folder;
   const folder =
     rawFolder === undefined || rawFolder === null || rawFolder === 'all'
@@ -90,10 +85,7 @@ export async function searchNotesFts(
         ? ''
         : rawFolder.trim();
   const unlinkedOnly = Boolean(opts.unlinkedOnly || opts.itemId === '__none__');
-  const itemId =
-    !unlinkedOnly && opts.itemId && opts.itemId !== 'all'
-      ? opts.itemId
-      : null;
+  const itemId = !unlinkedOnly && opts.itemId && opts.itemId !== 'all' ? opts.itemId : null;
 
   return invokeCommand('db_search_notes_fts', {
     query,
@@ -114,10 +106,7 @@ export async function createNote(input: CreateNoteInput): Promise<NoteWithItem> 
   });
 }
 
-export async function updateNote(
-  id: string,
-  patch: UpdateNoteInput,
-): Promise<NoteWithItem | null> {
+export async function updateNote(id: string, patch: UpdateNoteInput): Promise<NoteWithItem | null> {
   return invokeCommand('db_update_note', {
     id,
     patch: {

@@ -1,11 +1,7 @@
 import { Check, Copy, Quote } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   CITATION_FORMAT_LABELS,
   copyTextToClipboard,
@@ -41,10 +37,7 @@ export const CitationCopyPopover = memo(function CitationCopyPopover({
     };
   }, []);
 
-  const citationText = useMemo(
-    () => formatCitation(item, citationFormat),
-    [item, citationFormat],
-  );
+  const citationText = useMemo(() => formatCitation(item, citationFormat), [item, citationFormat]);
 
   const missingHints: string[] = [];
   if (!item.author.trim()) missingHints.push('autor');
@@ -82,14 +75,9 @@ export const CitationCopyPopover = memo(function CitationCopyPopover({
           Copiar cita
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="w-96 max-w-[calc(100vw-2rem)] space-y-3 p-3.5"
-      >
+      <PopoverContent align="start" className="w-96 max-w-[calc(100vw-2rem)] space-y-3 p-3.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-foreground">
-            Cita bibliográfica
-          </span>
+          <span className="text-xs font-semibold text-foreground">Cita bibliográfica</span>
           <div
             role="group"
             aria-label="Formato de cita"
@@ -146,12 +134,7 @@ export const CitationCopyPopover = memo(function CitationCopyPopover({
         ) : null}
 
         <div className="flex justify-end">
-          <Button
-            type="button"
-            size="xs"
-            onClick={() => void handleCopy()}
-            className="gap-1.5"
-          >
+          <Button type="button" size="xs" onClick={() => void handleCopy()} className="gap-1.5">
             {copied ? (
               <>
                 <Check className="size-3" />

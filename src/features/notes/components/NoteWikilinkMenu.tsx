@@ -47,9 +47,7 @@ export const NoteWikilinkMenu = memo(function NoteWikilinkMenu({
     >
       <div className="flex items-center justify-between px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
         <span>Enlazar con [[...]]</span>
-        <span className="font-mono font-normal normal-case">
-          ↑↓ · Enter · Esc
-        </span>
+        <span className="font-mono font-normal normal-case">↑↓ · Enter · Esc</span>
       </div>
 
       {suggestions.length === 0 ? (
@@ -90,9 +88,7 @@ export const NoteWikilinkMenu = memo(function NoteWikilinkMenu({
                   <NotebookPen className="size-3.5 shrink-0 text-accent-brand" />
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium">
-                    {suggestion.title}
-                  </p>
+                  <p className="truncate text-xs font-medium">{suggestion.title}</p>
                   {suggestion.subtitle ? (
                     <p className="truncate text-[10.5px] text-muted-foreground">
                       {suggestion.subtitle}

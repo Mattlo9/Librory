@@ -61,9 +61,7 @@ const BookmarkItemRow = memo(function BookmarkItemRow({
   const [saving, setSaving] = useState(false);
 
   const fallbackLabel =
-    unitLabel === 'cap.'
-      ? `Capítulo ${entry.page_number}`
-      : `Página ${entry.page_number}`;
+    unitLabel === 'cap.' ? `Capítulo ${entry.page_number}` : `Página ${entry.page_number}`;
   const displayTitle = entry.title.trim() || fallbackLabel;
 
   const startEdit = () => {
@@ -183,14 +181,10 @@ const BookmarkItemRow = memo(function BookmarkItemRow({
             <BookmarkIcon
               className={cn(
                 'size-3 shrink-0',
-                isCurrent
-                  ? 'fill-accent-brand text-accent-brand'
-                  : 'text-accent-brand/80',
+                isCurrent ? 'fill-accent-brand text-accent-brand' : 'text-accent-brand/80',
               )}
             />
-            <span className="truncate text-xs font-medium text-foreground">
-              {displayTitle}
-            </span>
+            <span className="truncate text-xs font-medium text-foreground">{displayTitle}</span>
           </div>
           {entry.note.trim() ? (
             <p className="mt-1 line-clamp-2 pl-[18px] text-[11px] leading-snug text-muted-foreground">
@@ -262,8 +256,8 @@ export const ReaderNavigationDrawer = memo(function ReaderNavigationDrawer({
   compact = false,
 }: ReaderNavigationDrawerProps) {
   const createBookmark = useCreateBookmark();
-  const updateBookmark = useUpdateBookmark();
-  const deleteBookmark = useDeleteBookmark();
+  const { mutateAsync: updateBookmarkAsync } = useUpdateBookmark();
+  const { mutateAsync: deleteBookmarkAsync } = useDeleteBookmark();
 
   const handleAddBookmarkHere = async () => {
     const locationCfi = getCurrentLocationCfi?.() ?? null;
@@ -273,28 +267,26 @@ export const ReaderNavigationDrawer = memo(function ReaderNavigationDrawer({
       location_cfi: locationCfi,
       title:
         defaultBookmarkTitle.trim() ||
-        (unitLabel === 'cap.'
-          ? `Capítulo ${currentPage}`
-          : `Página ${currentPage}`),
+        (unitLabel === 'cap.' ? `Capítulo ${currentPage}` : `Página ${currentPage}`),
     });
   };
 
   const handleSaveBookmark = useCallback(
     async (id: string, title: string, note: string) => {
-      await updateBookmark.mutateAsync({
+      await updateBookmarkAsync({
         id,
         itemId,
         patch: { title, note },
       });
     },
-    [itemId, updateBookmark.mutateAsync],
+    [itemId, updateBookmarkAsync],
   );
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
-      await deleteBookmark.mutateAsync({ id, itemId });
+      await deleteBookmarkAsync({ id, itemId });
     },
-    [deleteBookmark.mutateAsync, itemId],
+    [deleteBookmarkAsync, itemId],
   );
 
   return (
@@ -391,14 +383,10 @@ export const ReaderNavigationDrawer = memo(function ReaderNavigationDrawer({
             {bookmarks.length === 0 ? (
               <div className="px-4 py-8 text-center">
                 <BookmarkIcon className="mx-auto size-5 text-muted-foreground/50" />
-                <p className="mt-2 text-xs font-medium text-foreground">
-                  Sin marcadores aún
-                </p>
+                <p className="mt-2 text-xs font-medium text-foreground">Sin marcadores aún</p>
                 <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                  Pulsa <span className="font-mono font-medium">B</span> o el
-                  botón superior para guardar esta{' '}
-                  {unitLabel === 'cap.' ? 'sección' : 'página'} sin crear un
-                  subrayado.
+                  Pulsa <span className="font-mono font-medium">B</span> o el botón superior para
+                  guardar esta {unitLabel === 'cap.' ? 'sección' : 'página'} sin crear un subrayado.
                 </p>
               </div>
             ) : (

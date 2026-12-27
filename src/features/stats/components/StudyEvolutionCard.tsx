@@ -39,9 +39,8 @@ const CHART_MODE_OPTIONS: Array<{
 ];
 
 const DURATION_STEP_CANDIDATES = [
-  60, 120, 180, 300, 600, 900, 1800, 2700, 3600, 5400, 7200, 10800, 14400,
-  18000, 28800, 36000, 54000, 72000, 108000, 144000, 180000, 360000, 720000,
-  1800000, 3600000,
+  60, 120, 180, 300, 600, 900, 1800, 2700, 3600, 5400, 7200, 10800, 14400, 18000, 28800, 36000,
+  54000, 72000, 108000, 144000, 180000, 360000, 720000, 1800000, 3600000,
 ] as const;
 
 const SVG_WIDTH = 600;
@@ -97,17 +96,9 @@ function shouldShowEvolutionXLabel(
 ): boolean {
   if (granularity === 'year' || total <= 6) return true;
   if (granularity === 'day30') {
-    return (
-      index === 0 ||
-      index === total - 1 ||
-      (index % 5 === 0 && total - 1 - index >= 3)
-    );
+    return index === 0 || index === total - 1 || (index % 5 === 0 && total - 1 - index >= 3);
   }
-  return (
-    index === 0 ||
-    index === total - 1 ||
-    (index % 2 === 0 && total - 1 - index >= 2)
-  );
+  return index === 0 || index === total - 1 || (index % 2 === 0 && total - 1 - index >= 2);
 }
 
 function formatBucketDetail(bucket: StudyEvolutionBucket): string {
@@ -166,9 +157,7 @@ const PeriodSummaryCard = memo(function PeriodSummaryCard({
       <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-foreground">
         {formatDurationCompact(summary.currentSeconds)}
       </p>
-      <p className={cn('mt-0.5 font-mono text-[10.5px] tabular-nums', deltaTone)}>
-        {deltaText}
-      </p>
+      <p className={cn('mt-0.5 font-mono text-[10.5px] tabular-nums', deltaTone)}>{deltaText}</p>
     </div>
   );
 });
@@ -201,7 +190,6 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const gradientId = useId();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Clear hovered bucket index when chart granularity or mode changes.
   useEffect(() => {
     setHoveredIndex(null);
   }, [granularity, chartMode]);
@@ -214,8 +202,7 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
   const { yMaxSeconds, ticks } = useMemo(() => {
     let maxVal = 0;
     for (const bucket of buckets) {
-      const value =
-        chartMode === 'period' ? bucket.focusSeconds : bucket.cumulativeSeconds;
+      const value = chartMode === 'period' ? bucket.focusSeconds : bucket.cumulativeSeconds;
       if (value > maxVal) maxVal = value;
     }
     return computeNiceDurationAxis(maxVal);
@@ -233,10 +220,7 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
     const n = buckets.length;
     const coords = buckets.map((bucket, idx) => {
       const xPct = ((idx + 0.5) / n) * 100;
-      const yPct = Math.min(
-        100,
-        Math.max(0, (bucket.cumulativeSeconds / yMaxSeconds) * 100),
-      );
+      const yPct = Math.min(100, Math.max(0, (bucket.cumulativeSeconds / yMaxSeconds) * 100));
       return {
         xPct,
         yPct,
@@ -245,9 +229,7 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
       };
     });
 
-    const linePoints = coords
-      .map((p) => `${p.svgX.toFixed(2)},${p.svgY.toFixed(2)}`)
-      .join(' ');
+    const linePoints = coords.map((p) => `${p.svgX.toFixed(2)},${p.svgY.toFixed(2)}`).join(' ');
     const first = coords[0]!;
     const last = coords[coords.length - 1]!;
     const areaPath =
@@ -264,8 +246,7 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
     };
   }, [buckets, chartMode, yMaxSeconds]);
 
-  const hoveredDetail =
-    hoveredIndex !== null ? (bucketDetails[hoveredIndex] ?? null) : null;
+  const hoveredDetail = hoveredIndex !== null ? (bucketDetails[hoveredIndex] ?? null) : null;
 
   const averagePct =
     chartMode === 'period' && averageBucketSeconds > 0
@@ -314,9 +295,7 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
                   key={tick.seconds}
                   className={cn(
                     'w-full border-b',
-                    idx === ticks.length - 1
-                      ? 'border-border'
-                      : 'border-border/40',
+                    idx === ticks.length - 1 ? 'border-border' : 'border-border/40',
                   )}
                 />
               ))}
@@ -341,22 +320,16 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
                 <div
                   className={cn(
                     'relative z-10 flex h-full items-end px-1',
-                    granularity === 'day30'
-                      ? 'gap-1 sm:gap-1.5'
-                      : 'gap-2 sm:gap-3.5',
+                    granularity === 'day30' ? 'gap-1 sm:gap-1.5' : 'gap-2 sm:gap-3.5',
                   )}
                 >
                   {buckets.map((bucket, idx) => {
                     const heightPct =
                       bucket.focusSeconds > 0
-                        ? Math.max(
-                            2.5,
-                            (bucket.focusSeconds / yMaxSeconds) * 100,
-                          )
+                        ? Math.max(2.5, (bucket.focusSeconds / yMaxSeconds) * 100)
                         : 0;
                     const detail = bucketDetails[idx] ?? '';
-                    const dimmed =
-                      hoveredIndex !== null && hoveredIndex !== idx;
+                    const dimmed = hoveredIndex !== null && hoveredIndex !== idx;
 
                     return (
                       <button
@@ -401,24 +374,13 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
                 >
                   <defs>
                     <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                      <stop
-                        offset="0%"
-                        stopColor="rgb(16 185 129)"
-                        stopOpacity="0.32"
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor="rgb(16 185 129)"
-                        stopOpacity="0.02"
-                      />
+                      <stop offset="0%" stopColor="rgb(16 185 129)" stopOpacity="0.32" />
+                      <stop offset="100%" stopColor="rgb(16 185 129)" stopOpacity="0.02" />
                     </linearGradient>
                   </defs>
 
                   {cumulativeGeometry.areaPath ? (
-                    <path
-                      d={cumulativeGeometry.areaPath}
-                      fill={`url(#${gradientId})`}
-                    />
+                    <path d={cumulativeGeometry.areaPath} fill={`url(#${gradientId})`} />
                   ) : null}
 
                   {cumulativeGeometry.linePoints ? (
@@ -435,12 +397,8 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
                 </svg>
 
                 {/* Circular data dots & vertical hover guide */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 z-15"
-                >
-                  {hoveredIndex !== null &&
-                  cumulativeGeometry.coords[hoveredIndex] ? (
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-15">
+                  {hoveredIndex !== null && cumulativeGeometry.coords[hoveredIndex] ? (
                     <div
                       className="absolute inset-y-0 w-px bg-emerald-500/45"
                       style={{
@@ -453,10 +411,7 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
                     const isHovered = hoveredIndex === idx;
                     const isEndpoint = idx === buckets.length - 1;
                     const showDot =
-                      isHovered ||
-                      isEndpoint ||
-                      granularity === 'day14' ||
-                      granularity === 'year';
+                      isHovered || isEndpoint || granularity === 'day14' || granularity === 'year';
 
                     if (!showDot) return null;
 
@@ -513,16 +468,9 @@ const StudyEvolutionChart = memo(function StudyEvolutionChart({
             )}
           >
             {buckets.map((bucket, idx) => {
-              const show = shouldShowEvolutionXLabel(
-                idx,
-                buckets.length,
-                granularity,
-              );
+              const show = shouldShowEvolutionXLabel(idx, buckets.length, granularity);
               return (
-                <div
-                  key={bucket.key}
-                  className="relative flex h-4 min-w-0 flex-1 justify-center"
-                >
+                <div key={bucket.key} className="relative flex h-4 min-w-0 flex-1 justify-center">
                   {show ? (
                     <span className="whitespace-nowrap font-mono text-[10.5px] text-muted-foreground">
                       {bucket.label}
@@ -557,8 +505,7 @@ export const StudyEvolutionCard = memo(function StudyEvolutionCard({
   onOpenItem,
   enabled = true,
 }: StudyEvolutionCardProps) {
-  const [granularity, setGranularity] =
-    useState<StudyEvolutionGranularity>('day14');
+  const [granularity, setGranularity] = useState<StudyEvolutionGranularity>('day14');
   const [chartMode, setChartMode] = useState<EvolutionChartMode>('period');
 
   const evolutionQuery = useStudyEvolutionStats(granularity, enabled);
@@ -688,11 +635,7 @@ export const StudyEvolutionCard = memo(function StudyEvolutionCard({
 
       {/* 4 Summary cards: Hoy / Esta semana / Este mes / Total acumulado */}
       <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-        <PeriodSummaryCard
-          title="Hoy"
-          summary={summaries.today}
-          comparisonLabel="vs ayer"
-        />
+        <PeriodSummaryCard title="Hoy" summary={summaries.today} comparisonLabel="vs ayer" />
         <PeriodSummaryCard
           title="Esta semana"
           summary={summaries.thisWeek}
@@ -753,28 +696,18 @@ export const StudyEvolutionCard = memo(function StudyEvolutionCard({
         ) : (
           <div className="space-y-2">
             {bookBreakdown.map((entry, idx) => {
-              const widthPct = Math.max(
-                4,
-                Math.round((entry.focusSeconds / maxBookSeconds) * 100),
-              );
+              const widthPct = Math.max(4, Math.round((entry.focusSeconds / maxBookSeconds) * 100));
               const sessionsLabel =
                 entry.sessions === 1 ? '1 sesión' : `${entry.sessions} sesiones`;
 
               return (
-                <div
-                  key={entry.itemId ?? `free-${idx}-${entry.title}`}
-                  className="space-y-1"
-                >
+                <div key={entry.itemId ?? `free-${idx}-${entry.title}`} className="space-y-1">
                   <div className="flex items-center justify-between gap-3 text-xs">
                     {entry.itemId ? (
                       <button
                         type="button"
                         onClick={() => onOpenItem(entry.itemId!)}
-                        title={
-                          entry.author
-                            ? `${entry.title} — ${entry.author}`
-                            : entry.title
-                        }
+                        title={entry.author ? `${entry.title} — ${entry.author}` : entry.title}
                         className="min-w-0 truncate text-left font-medium text-foreground outline-none transition-colors hover:text-accent-brand focus-visible:underline"
                       >
                         {entry.title}

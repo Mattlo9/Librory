@@ -5,11 +5,7 @@ const MAX_FTS_QUERY_CHARS = 256;
 const MAX_FTS_TOKENS = 12;
 
 export function normalizeForSearch(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(DIACRITICS_REGEX, '')
-    .toLowerCase()
-    .trim();
+  return value.normalize('NFD').replace(DIACRITICS_REGEX, '').toLowerCase().trim();
 }
 
 export function sanitizeFtsQuery(rawQuery: string): string {

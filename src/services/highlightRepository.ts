@@ -16,9 +16,7 @@ export async function listHighlightsByItem(itemId: string): Promise<Highlight[]>
   return invokeCommand('db_list_highlights_by_item', { itemId });
 }
 
-export async function createHighlight(
-  input: CreateHighlightInput,
-): Promise<Highlight> {
+export async function createHighlight(input: CreateHighlightInput): Promise<Highlight> {
   if (!input.quote_text.trim()) {
     throw new Error('La cita del subrayado no puede estar vacía.');
   }

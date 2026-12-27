@@ -27,11 +27,9 @@ export const StarRatingInput = memo(function StarRatingInput({
 
   return (
     <div className="flex items-center gap-1.5">
-      <div
-        role="group"
+      <fieldset
         aria-label="Calificación de 1 a 5 estrellas"
-        onMouseLeave={() => setHovered(null)}
-        className="flex items-center gap-0.5"
+        className="m-0 flex items-center border-0 p-0"
       >
         {STARS.map((star) => {
           const isFilled = star <= displayValue;
@@ -51,28 +49,26 @@ export const StarRatingInput = memo(function StarRatingInput({
               onMouseEnter={() => {
                 if (!disabled) setHovered(star);
               }}
+              onMouseLeave={() => setHovered(null)}
               onFocus={() => {
                 if (!disabled) setHovered(star);
               }}
               onBlur={() => setHovered(null)}
               onClick={() => onChange(isSelected ? null : star)}
               className={cn(
-                'inline-flex items-center justify-center rounded p-0.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
+                'inline-flex items-center justify-center rounded px-[3px] py-0.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
                 isFilled
                   ? 'text-amber-500 dark:text-amber-400'
                   : 'text-muted-foreground/45 hover:text-amber-500/80 dark:hover:text-amber-400/80',
               )}
             >
               <Star
-                className={cn(
-                  size === 'sm' ? 'size-3.5' : 'size-4',
-                  isFilled && 'fill-current',
-                )}
+                className={cn(size === 'sm' ? 'size-3.5' : 'size-4', isFilled && 'fill-current')}
               />
             </button>
           );
         })}
-      </div>
+      </fieldset>
 
       {showLabel ? (
         <span className="font-mono text-[11px] tabular-nums text-muted-foreground">

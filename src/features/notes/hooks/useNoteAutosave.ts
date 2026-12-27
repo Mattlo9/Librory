@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  NoteAutosaveQueue,
-  type NoteAutosaveStatus,
-} from '@/features/notes/lib/noteAutosaveQueue';
+import { NoteAutosaveQueue, type NoteAutosaveStatus } from '@/features/notes/lib/noteAutosaveQueue';
 import type { UpdateNoteInput } from '@/types/domain';
 
 interface UseNoteAutosaveOptions {
@@ -43,8 +40,7 @@ export function useNoteAutosave({
   if (queueRef.current === null) {
     queueRef.current = new NoteAutosaveQueue({
       persist: (noteId, patch) => persistRef.current(noteId, patch),
-      onOptimisticPatch: (noteId, patch) =>
-        optimisticPatchRef.current(noteId, patch),
+      onOptimisticPatch: (noteId, patch) => optimisticPatchRef.current(noteId, patch),
       onStatusChange: (status) => setSaveStatus(status),
       onError: (noteId, error) => errorRef.current?.(noteId, error),
     });
@@ -92,8 +88,7 @@ export function useNoteAutosave({
   );
 
   const getNoteStatus = useCallback(
-    (noteId: string): NoteAutosaveStatus =>
-      queueRef.current?.getNoteStatus(noteId) ?? 'saved',
+    (noteId: string): NoteAutosaveStatus => queueRef.current?.getNoteStatus(noteId) ?? 'saved',
     [],
   );
 

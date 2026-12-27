@@ -12,11 +12,7 @@ interface ClozeTextProps {
  * Pure React Cloze renderer supporting `{{answer}}`, `{{c1::answer}}`, and `{{c1::answer::hint}}`
  * with zero HTML injection.
  */
-export const ClozeText = memo(function ClozeText({
-  text,
-  revealed,
-  className,
-}: ClozeTextProps) {
+export const ClozeText = memo(function ClozeText({ text, revealed, className }: ClozeTextProps) {
   const segments = useMemo(() => parseClozeSegments(text), [text]);
 
   return (

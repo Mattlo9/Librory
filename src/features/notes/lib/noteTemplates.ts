@@ -1,11 +1,7 @@
 import type { CreateNoteInput } from '@/types/domain';
 
 export type NoteTemplateId =
-  | 'blank'
-  | 'book-summary'
-  | 'academic-paper'
-  | 'cornell'
-  | 'technical-zettel';
+  'blank' | 'book-summary' | 'academic-paper' | 'cornell' | 'technical-zettel';
 
 export interface NoteTemplate {
   id: NoteTemplateId;
@@ -170,8 +166,7 @@ export function buildCreateNoteInputFromTemplate(
 ): CreateNoteInput {
   const template = getNoteTemplateById(templateId);
   const resolvedTitle = options?.title?.trim() || template.defaultTitle;
-  const resolvedFolder =
-    options?.folder !== undefined ? options.folder : template.defaultFolder;
+  const resolvedFolder = options?.folder !== undefined ? options.folder : template.defaultFolder;
 
   return {
     title: resolvedTitle,

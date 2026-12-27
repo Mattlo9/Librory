@@ -21,10 +21,7 @@ import {
   resetSharedPdfEngineForTests,
 } from '@/features/reader/lib/pdfEnginePool';
 import { READER_WORKSPACE_STORAGE_KEY } from '@/lib/storageKeys';
-import {
-  parseChapterDocument,
-  sanitizeChapterMarkupToHtml,
-} from '@/services/epubSanitizer';
+import { parseChapterDocument, sanitizeChapterMarkupToHtml } from '@/services/epubSanitizer';
 import {
   DEFAULT_SPLIT_RATIO,
   MAX_SPLIT_RATIO,
@@ -147,14 +144,7 @@ describe('EPUB O(N+H) highlight anchors & instant active highlight updates', () 
       }) as typeof doc.createTreeWalker;
 
       // First paint with 20 highlights walks DOM EXACTLY ONCE (O(N+H)).
-      const map1 = paintEpubHighlights(
-        container,
-        1,
-        highlights,
-        null,
-        'perf-test',
-        'v1',
-      );
+      const map1 = paintEpubHighlights(container, 1, highlights, null, 'perf-test', 'v1');
       expect(walkerCalls).toBe(1);
       expect(map1.size).toBe(20);
       for (let i = 0; i < 20; i += 1) {
@@ -162,14 +152,7 @@ describe('EPUB O(N+H) highlight anchors & instant active highlight updates', () 
       }
 
       // Second paint on the same chapterVersion hits WeakMap cache: 0 new walks.
-      const map2 = paintEpubHighlights(
-        container,
-        1,
-        highlights,
-        null,
-        'perf-test',
-        'v1',
-      );
+      const map2 = paintEpubHighlights(container, 1, highlights, null, 'perf-test', 'v1');
       expect(walkerCalls).toBe(1);
       expect(map2.size).toBe(20);
 
@@ -192,10 +175,9 @@ describe('EPUB O(N+H) highlight anchors & instant active highlight updates', () 
       expect(walkerCalls).toBe(1);
       expect(setCalls).toEqual([]);
       expect(deleteCalls).toEqual([EPUB_CSS_HIGHLIGHT_ACTIVE_NAME]);
-      expect(
-        (registryMap.get(getEpubCssHighlightName('amber'))?.ranges.length ?? 0) >
-          0,
-      ).toBe(true);
+      expect((registryMap.get(getEpubCssHighlightName('amber'))?.ranges.length ?? 0) > 0).toBe(
+        true,
+      );
 
       // Advancing chapterVersion triggers one fresh walk.
       paintEpubHighlights(container, 1, highlights, null, 'perf-test', 'v2');
@@ -223,13 +205,7 @@ describe('epubChapterCache bounded LRU', () => {
 
     const versions: number[] = [];
     for (let i = 0; i < 24; i += 1) {
-      const entry = setCachedEpubChapter(
-        'books/a.epub',
-        i,
-        makePayload(i),
-        `<p>${i}</p>`,
-        [],
-      );
+      const entry = setCachedEpubChapter('books/a.epub', i, makePayload(i), `<p>${i}</p>`, []);
       versions.push(entry.version);
     }
     expect(getEpubChapterCacheSize()).toBe(24);
@@ -415,7 +391,8 @@ describe('epubSanitizer shared DOMParser reuse & security parity', () => {
       const sanitized1 = sanitizeChapterMarkupToHtml(
         doc1,
         'OEBPS/ch1.xhtml',
-        (zipPath) => (zipPath.endsWith('.png') ? 'librory-book://localhost/epub/a/asset/img/cover.png' : null),
+        (zipPath) =>
+          zipPath.endsWith('.png') ? 'librory-book://localhost/epub/a/asset/img/cover.png' : null,
         win.document as unknown as Document,
       );
       const sanitized2 = sanitizeChapterMarkupToHtml(

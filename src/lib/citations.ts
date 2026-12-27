@@ -72,9 +72,7 @@ function parseAuthorList(rawAuthor: string): {
     cleaned = cleaned.replace(etAlRe, '').trim();
   }
 
-  const rawParts = cleaned
-    .split(';')
-    .flatMap((chunk) => chunk.split(/\s*(?:&|\band\b|\by\b)\s*/i));
+  const rawParts = cleaned.split(';').flatMap((chunk) => chunk.split(/\s*(?:&|\band\b|\by\b)\s*/i));
 
   const authors: ParsedAuthor[] = [];
   for (const part of rawParts) {
@@ -159,9 +157,7 @@ function formatApaAuthors(rawAuthor: string): string {
  */
 export function formatApaCitation(source: CitationSource): string {
   const title = normalizeWhitespace(source.title) || 'Sin título';
-  const yearToken = source.publication_year
-    ? `(${source.publication_year}).`
-    : '(s.f.).';
+  const yearToken = source.publication_year ? `(${source.publication_year}).` : '(s.f.).';
   const authors = formatApaAuthors(source.author);
   const url = getSafeUrl(source);
 
@@ -206,9 +202,7 @@ function formatMlaAuthors(rawAuthor: string): string {
 export function formatMlaCitation(source: CitationSource): string {
   const title = normalizeWhitespace(source.title) || 'Sin título';
   const isQuotedTitle = source.type === 'article' || source.type === 'paper';
-  const formattedTitle = isQuotedTitle
-    ? `"${ensureSentenceEnd(title)}"`
-    : ensureSentenceEnd(title);
+  const formattedTitle = isQuotedTitle ? `"${ensureSentenceEnd(title)}"` : ensureSentenceEnd(title);
 
   const authors = formatMlaAuthors(source.author);
   const url = getSafeUrl(source);
@@ -240,18 +234,14 @@ function toAsciiSlug(value: string): string {
 function buildBibtexKey(source: CitationSource): string {
   const { authors } = parseAuthorList(source.author);
   const surnameSlug = authors[0] ? toAsciiSlug(authors[0].last) : 'anon';
-  const yearSlug = source.publication_year
-    ? String(source.publication_year)
-    : 'nd';
+  const yearSlug = source.publication_year ? String(source.publication_year) : 'nd';
 
   const titleWords = normalizeWhitespace(source.title)
     .split(/\s+/)
     .map((word) => toAsciiSlug(word))
     .filter((word) => word.length > 0);
   const significantWord =
-    titleWords.find((w) => !BIBTEX_STOP_WORDS.has(w)) ??
-    titleWords[0] ??
-    'untitled';
+    titleWords.find((w) => !BIBTEX_STOP_WORDS.has(w)) ?? titleWords[0] ?? 'untitled';
 
   return `${surnameSlug || 'anon'}${yearSlug}${significantWord.slice(0, 20)}`;
 }
@@ -277,9 +267,7 @@ function escapeBibtexValue(value: string): string {
 function formatBibtexAuthor(rawAuthor: string): string {
   const { authors, hasEtAl } = parseAuthorList(rawAuthor);
   if (authors.length === 0) return '';
-  const formatted = authors.map((a) =>
-    a.first ? `${a.last}, ${a.first}` : a.last,
-  );
+  const formatted = authors.map((a) => (a.first ? `${a.last}, ${a.first}` : a.last));
   if (hasEtAl) {
     formatted.push('others');
   }
@@ -317,10 +305,7 @@ export function formatBibtexCitation(source: CitationSource): string {
   return `@${entryType}{${key},\n${fields.join(',\n')}\n}`;
 }
 
-export function formatCitation(
-  source: CitationSource,
-  format: CitationFormat,
-): string {
+export function formatCitation(source: CitationSource, format: CitationFormat): string {
   switch (format) {
     case 'apa':
       return formatApaCitation(source);

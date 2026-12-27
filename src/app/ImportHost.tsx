@@ -1,10 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
 import { ImportDropOverlay } from '@/features/library/components/ImportDropOverlay';
 import { ImportStatusBanner } from '@/features/library/components/ImportStatusBanner';
 import { useImportBooks } from '@/features/library/hooks/useImportBooks';
@@ -35,9 +29,7 @@ interface ImportHostProps {
  */
 export function ImportHost({ enabled, children }: ImportHostProps) {
   const readerTarget = useNavigationStore((s) => s.readerTarget);
-  const coverEditorOpen = useNavigationStore(
-    (s) => s.coverEditorItemId !== null,
-  );
+  const coverEditorOpen = useNavigationStore((s) => s.coverEditorItemId !== null);
   const activeSection = useNavigationStore((s) => s.activeSection);
   const navigate = useNavigationStore((s) => s.navigate);
 
@@ -61,10 +53,7 @@ export function ImportHost({ enabled, children }: ImportHostProps) {
   return (
     <ImportContext.Provider value={contextValue}>
       {children}
-      <ImportDropOverlay
-        visible={!readerTarget && isDraggingFiles}
-        fileCount={draggedCount}
-      />
+      <ImportDropOverlay visible={!readerTarget && isDraggingFiles} fileCount={draggedCount} />
       <div className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col-reverse items-end gap-2.5">
         <ImportStatusBanner
           progress={progress}

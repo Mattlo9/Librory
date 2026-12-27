@@ -35,10 +35,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import {
-  NOTE_TEMPLATES,
-  type NoteTemplateId,
-} from '@/features/notes/lib/noteTemplates';
+import { NOTE_TEMPLATES, type NoteTemplateId } from '@/features/notes/lib/noteTemplates';
 import { cn } from '@/lib/utils';
 import type { NoteMetaWithItem, PomodoroBookOption } from '@/types/domain';
 
@@ -59,10 +56,7 @@ export function formatNoteShortDate(iso: string): string {
 }
 
 export function buildNoteSnippet(content: string): string {
-  const head =
-    content.length > SNIPPET_HEAD_CHARS
-      ? content.slice(0, SNIPPET_HEAD_CHARS)
-      : content;
+  const head = content.length > SNIPPET_HEAD_CHARS ? content.slice(0, SNIPPET_HEAD_CHARS) : content;
   const clean = head
     .replace(CODE_BLOCK_RE, ' ')
     .replace(MARKDOWN_SYNTAX_RE, '')
@@ -103,22 +97,14 @@ const NoteSidebarRow = memo(function NoteSidebarRow({
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="truncate text-xs font-semibold text-foreground">
-          {displayTitle}
-        </p>
+        <p className="truncate text-xs font-semibold text-foreground">{displayTitle}</p>
         <div className="flex shrink-0 items-center gap-1">
-          {note.is_pinned === 1 ? (
-            <Pin className="size-3 text-accent-brand" />
-          ) : null}
-          <span className="font-mono text-[10px] text-muted-foreground">
-            {dateLabel}
-          </span>
+          {note.is_pinned === 1 ? <Pin className="size-3 text-accent-brand" /> : null}
+          <span className="font-mono text-[10px] text-muted-foreground">{dateLabel}</span>
         </div>
       </div>
 
-      <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">
-        {snippet}
-      </p>
+      <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">{snippet}</p>
 
       {displayFolder || note.item_title ? (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -204,9 +190,7 @@ export const NotesSidebar = memo(function NotesSidebar({
   onRequestDelete,
 }: NotesSidebarProps) {
   const listScrollRef = useRef<HTMLDivElement | null>(null);
-  const [contextMenuNoteId, setContextMenuNoteId] = useState<string | null>(
-    null,
-  );
+  const [contextMenuNoteId, setContextMenuNoteId] = useState<string | null>(null);
 
   const { dateLabelsById, snippetsById, notesById } = useMemo(() => {
     const dates = new Map<string, string>();
@@ -220,9 +204,7 @@ export const NotesSidebar = memo(function NotesSidebar({
     return { dateLabelsById: dates, snippetsById: snippets, notesById: byId };
   }, [notes]);
 
-  const contextMenuNote = contextMenuNoteId
-    ? (notesById.get(contextMenuNoteId) ?? null)
-    : null;
+  const contextMenuNote = contextMenuNoteId ? (notesById.get(contextMenuNoteId) ?? null) : null;
   const contextMenuLinkedBookId = contextMenuNote
     ? contextMenuNote.id === selectedNoteId && draftOverride !== null
       ? draftOverride.itemId
@@ -232,8 +214,7 @@ export const NotesSidebar = memo(function NotesSidebar({
   const handleListContextMenuCapture = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       const target = event.target;
-      const row =
-        target instanceof Element ? target.closest('[data-note-id]') : null;
+      const row = target instanceof Element ? target.closest('[data-note-id]') : null;
       const noteId = row?.getAttribute('data-note-id') ?? null;
       if (!noteId || !notesById.has(noteId)) {
         event.preventDefault();
@@ -260,9 +241,7 @@ export const NotesSidebar = memo(function NotesSidebar({
       <div className="space-y-2.5 border-b border-border p-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold tracking-tight text-foreground">
-              Notas
-            </span>
+            <span className="text-xs font-semibold tracking-tight text-foreground">Notas</span>
             <Badge
               variant="secondary"
               className="h-5 rounded-md px-1.5 font-mono text-[10.5px] font-normal tabular-nums text-muted-foreground"
@@ -320,9 +299,7 @@ export const NotesSidebar = memo(function NotesSidebar({
                     >
                       <FileText className="mt-0.5 size-3.5 shrink-0 text-accent-brand" />
                       <div className="min-w-0">
-                        <p className="text-xs font-medium text-foreground">
-                          {template.name}
-                        </p>
+                        <p className="text-xs font-medium text-foreground">{template.name}</p>
                         <p className="text-[10.5px] text-muted-foreground">
                           {template.description}
                         </p>
@@ -455,9 +432,7 @@ export const NotesSidebar = memo(function NotesSidebar({
                     ? draftOverride.snippet
                     : (snippetsById.get(note.id) ?? 'Nota vacía');
                   const dateLabel = dateLabelsById.get(note.id) ?? '';
-                  const displayFolder = useDraft
-                    ? draftOverride.folder
-                    : note.folder;
+                  const displayFolder = useDraft ? draftOverride.folder : note.folder;
 
                   return (
                     <div
@@ -470,8 +445,7 @@ export const NotesSidebar = memo(function NotesSidebar({
                         left: 0,
                         width: '100%',
                         transform: `translateY(${virtualRow.start}px)`,
-                        paddingBottom:
-                          virtualRow.index < notes.length - 1 ? '4px' : undefined,
+                        paddingBottom: virtualRow.index < notes.length - 1 ? '4px' : undefined,
                       }}
                     >
                       <NoteSidebarRow
@@ -492,49 +466,27 @@ export const NotesSidebar = memo(function NotesSidebar({
         </ContextMenuTrigger>
 
         {contextMenuNote ? (
-          <ContextMenuContent
-            className="w-56"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <ContextMenuItem
-              className="text-xs"
-              onSelect={() => onTogglePin(contextMenuNote)}
-            >
+          <ContextMenuContent className="w-56" onClick={(e) => e.stopPropagation()}>
+            <ContextMenuItem className="text-xs" onSelect={() => onTogglePin(contextMenuNote)}>
               <Pin className="size-3.5" />
-              <span>
-                {contextMenuNote.is_pinned === 1
-                  ? 'Desfijar nota'
-                  : 'Fijar nota'}
-              </span>
+              <span>{contextMenuNote.is_pinned === 1 ? 'Desfijar nota' : 'Fijar nota'}</span>
             </ContextMenuItem>
-            <ContextMenuItem
-              className="text-xs"
-              onSelect={() => onRename(contextMenuNote)}
-            >
+            <ContextMenuItem className="text-xs" onSelect={() => onRename(contextMenuNote)}>
               <Pencil className="size-3.5" />
               <span>Renombrar</span>
             </ContextMenuItem>
-            <ContextMenuItem
-              className="text-xs"
-              onSelect={() => onDuplicate(contextMenuNote)}
-            >
+            <ContextMenuItem className="text-xs" onSelect={() => onDuplicate(contextMenuNote)}>
               <CopyPlus className="size-3.5" />
               <span>Duplicar</span>
             </ContextMenuItem>
 
             <ContextMenuSeparator />
 
-            <ContextMenuItem
-              className="text-xs"
-              onSelect={() => onExportSingle(contextMenuNote)}
-            >
+            <ContextMenuItem className="text-xs" onSelect={() => onExportSingle(contextMenuNote)}>
               <FileDown className="size-3.5" />
               <span>Exportar nota (.md)</span>
             </ContextMenuItem>
-            <ContextMenuItem
-              className="text-xs"
-              onSelect={() => onCopyMarkdown(contextMenuNote)}
-            >
+            <ContextMenuItem className="text-xs" onSelect={() => onCopyMarkdown(contextMenuNote)}>
               <Copy className="size-3.5" />
               <span>Copiar Markdown (Obsidian)</span>
             </ContextMenuItem>

@@ -28,10 +28,7 @@ export default function ConfirmDialogContent({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        className="sm:max-w-[420px]"
-        showCloseButton={!isPending}
-      >
+      <DialogContent className="sm:max-w-[420px]" showCloseButton={!isPending}>
         <DialogHeader>
           <DialogTitle className="tracking-tight">{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

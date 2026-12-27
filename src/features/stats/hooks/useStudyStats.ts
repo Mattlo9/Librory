@@ -15,10 +15,7 @@ import type {
   StudyStatsRange,
 } from '@/types/domain';
 
-export function useStudyOverviewStats(
-  range: StudyStatsRange,
-  enabled: boolean,
-) {
+export function useStudyOverviewStats(range: StudyStatsRange, enabled: boolean) {
   const tauriActive = isTauriRuntime();
   const localDate = useLocalDateKey();
   return useQuery({
@@ -28,10 +25,7 @@ export function useStudyOverviewStats(
   });
 }
 
-export function useStudyEvolutionStats(
-  granularity: StudyEvolutionGranularity,
-  enabled: boolean,
-) {
+export function useStudyEvolutionStats(granularity: StudyEvolutionGranularity, enabled: boolean) {
   const tauriActive = isTauriRuntime();
   const localDate = useLocalDateKey();
   return useQuery({

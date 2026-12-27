@@ -412,14 +412,17 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function srgbChannelToLinear(channel: number): number {
+  const s = channel / 255;
+  return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
 export function isLightHexColor(hex: string): boolean {
   const [r, g, b] = parseHexRgb(hex);
-  const toLinear = (channel: number) => {
-    const s = channel / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
   const lum =
-    0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+    0.2126 * srgbChannelToLinear(r) +
+    0.7152 * srgbChannelToLinear(g) +
+    0.0722 * srgbChannelToLinear(b);
   return lum > 0.38;
 }
 
@@ -468,21 +471,9 @@ export function buildEffectiveCoverPalette(
         ? hexToRgba('#17171b', 0.17)
         : hexToRgba(accent, 0.28)
       : base.border;
-  const spine = hasBg
-    ? isLight
-      ? 'rgba(0, 0, 0, 0.09)'
-      : 'rgba(0, 0, 0, 0.34)'
-    : base.spine;
-  const cardBg = hasBg
-    ? isLight
-      ? '#17171b'
-      : '#f5f6fa'
-    : base.cardBg;
-  const cardInk = hasBg
-    ? isLight
-      ? '#f5f6fa'
-      : '#14151a'
-    : base.cardInk;
+  const spine = hasBg ? (isLight ? 'rgba(0, 0, 0, 0.09)' : 'rgba(0, 0, 0, 0.34)') : base.spine;
+  const cardBg = hasBg ? (isLight ? '#17171b' : '#f5f6fa') : base.cardBg;
+  const cardInk = hasBg ? (isLight ? '#f5f6fa' : '#14151a') : base.cardInk;
   const dotGrid = hasAccent
     ? hexToRgba(accent, isLight ? 0.22 : 0.24)
     : isLight
@@ -560,9 +551,7 @@ export function formatCoverPreset(
   return JSON.stringify(payload);
 }
 
-export function parseCoverPreset(
-  raw: string | null | undefined,
-): ParsedCoverPreset | null {
+export function parseCoverPreset(raw: string | null | undefined): ParsedCoverPreset | null {
   if (!raw || typeof raw !== 'string' || raw.length > 512) {
     return null;
   }
@@ -613,10 +602,7 @@ export function parseCoverPreset(
         out.align = parsed.align as CoverPresetAlign;
       }
       if (parsed.pattern !== undefined) {
-        if (
-          typeof parsed.pattern !== 'string' ||
-          !PATTERN_SET.has(parsed.pattern)
-        ) {
+        if (typeof parsed.pattern !== 'string' || !PATTERN_SET.has(parsed.pattern)) {
           return null;
         }
         out.pattern = parsed.pattern as CoverPresetPattern;
@@ -662,9 +648,7 @@ export function parseCoverPreset(
   };
 }
 
-export function resolveCoverPreset(
-  raw: string | null | undefined,
-): ResolvedCoverPreset | null {
+export function resolveCoverPreset(raw: string | null | undefined): ResolvedCoverPreset | null {
   if (!raw || typeof raw !== 'string') {
     return null;
   }
@@ -698,9 +682,7 @@ export function isValidCoverPreset(raw: string | null | undefined): boolean {
   return parseCoverPreset(raw) !== null;
 }
 
-export function getCoverPresetStyle(
-  id: CoverPresetStyle,
-): CoverPresetStyleRuntimeSpec {
+export function getCoverPresetStyle(id: CoverPresetStyle): CoverPresetStyleRuntimeSpec {
   const found = STYLE_MAP.get(id);
   if (found) return found;
   return (
@@ -713,9 +695,7 @@ export function getCoverPresetStyle(
   );
 }
 
-export function getCoverPresetPalette(
-  id: CoverPresetPalette,
-): CoverPresetPaletteSpec {
+export function getCoverPresetPalette(id: CoverPresetPalette): CoverPresetPaletteSpec {
   const found = PALETTE_MAP.get(id);
   if (found) return found;
   return COVER_PRESET_PALETTE_SPECS[0] ?? FALLBACK_PALETTE;

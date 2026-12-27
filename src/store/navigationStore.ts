@@ -4,10 +4,7 @@ import { useReaderWorkspaceStore } from '@/store/readerWorkspaceStore';
 import { useSelectionStore } from '@/store/selectionStore';
 import type { ItemStatus, ItemType, NavigationSection } from '@/types/domain';
 
-export function isSameNavigationSection(
-  a: NavigationSection,
-  b: NavigationSection,
-): boolean {
+export function isSameNavigationSection(a: NavigationSection, b: NavigationSection): boolean {
   if (typeof a === 'string' && typeof b === 'string') {
     return a === b;
   }
@@ -117,8 +114,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       history: boundedHistory,
       historyIndex: boundedHistory.length - 1,
       readerTarget: null,
-      activeStatusFilter:
-        section === 'inbox' ? 'all' : state.activeStatusFilter,
+      activeStatusFilter: section === 'inbox' ? 'all' : state.activeStatusFilter,
     }));
     useSelectionStore.getState().clearSelection();
   },
@@ -134,8 +130,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       activeSection: target,
       historyIndex: historyIndex - 1,
       readerTarget: null,
-      activeStatusFilter:
-        target === 'inbox' ? 'all' : state.activeStatusFilter,
+      activeStatusFilter: target === 'inbox' ? 'all' : state.activeStatusFilter,
     }));
     useSelectionStore.getState().clearSelection();
   },
@@ -149,8 +144,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       activeSection: target,
       historyIndex: historyIndex + 1,
       readerTarget: null,
-      activeStatusFilter:
-        target === 'inbox' ? 'all' : state.activeStatusFilter,
+      activeStatusFilter: target === 'inbox' ? 'all' : state.activeStatusFilter,
     }));
     useSelectionStore.getState().clearSelection();
   },
@@ -167,8 +161,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
 
-  setSaveArticleDialogOpen: (saveArticleDialogOpen) =>
-    set({ saveArticleDialogOpen }),
+  setSaveArticleDialogOpen: (saveArticleDialogOpen) => set({ saveArticleDialogOpen }),
 
   setSelectedItemId: (selectedItemId) =>
     set((state) => ({
@@ -206,8 +199,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       }
       const nextWorkspace = useReaderWorkspaceStore.getState();
       const activeTab =
-        nextWorkspace.tabs.find((t) => t.id === nextWorkspace.activeTabId) ??
-        nextWorkspace.tabs[0];
+        nextWorkspace.tabs.find((t) => t.id === nextWorkspace.activeTabId) ?? nextWorkspace.tabs[0];
       if (activeTab) {
         set({
           readerTarget: { itemId: activeTab.itemId },
@@ -233,8 +225,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     }
     afterEnsure.openSplitNote(target.noteId ?? null);
     const activeTab =
-      afterEnsure.tabs.find((t) => t.id === afterEnsure.activeTabId) ??
-      afterEnsure.tabs[0];
+      afterEnsure.tabs.find((t) => t.id === afterEnsure.activeTabId) ?? afterEnsure.tabs[0];
     if (activeTab) {
       set({
         readerTarget: { itemId: activeTab.itemId },
@@ -250,8 +241,7 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   resumeReader: () => {
     const workspace = useReaderWorkspaceStore.getState();
     const activeTab =
-      workspace.tabs.find((t) => t.id === workspace.activeTabId) ??
-      workspace.tabs[0];
+      workspace.tabs.find((t) => t.id === workspace.activeTabId) ?? workspace.tabs[0];
     if (!activeTab) return;
     set({
       readerTarget: { itemId: activeTab.itemId },
@@ -290,10 +280,8 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   openContentSearch: (query, itemId) => {
     set((state) => ({
-      contentSearchQuery:
-        query !== undefined ? query : state.contentSearchQuery,
-      contentSearchItemId:
-        itemId !== undefined ? itemId : state.contentSearchItemId,
+      contentSearchQuery: query !== undefined ? query : state.contentSearchQuery,
+      contentSearchItemId: itemId !== undefined ? itemId : state.contentSearchItemId,
       commandPaletteOpen: false,
       selectedItemId: null,
       coverEditorItemId: null,

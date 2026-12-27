@@ -117,10 +117,7 @@ const StudyHeatmapGrid = memo(function StudyHeatmapGrid({
             {weeks.map((week, colIndex) => {
               const label = monthLabels.get(colIndex);
               return (
-                <div
-                  key={week[0]?.day.date ?? colIndex}
-                  className="relative h-3.5"
-                >
+                <div key={week[0]?.day.date ?? colIndex} className="relative h-3.5">
                   {label ? (
                     <span className="absolute bottom-0 left-0 whitespace-nowrap text-[10px] leading-none text-muted-foreground">
                       {label}
@@ -168,10 +165,7 @@ const StudyHeatmapGrid = memo(function StudyHeatmapGrid({
             }}
           >
             {weeks.map((week, colIndex) => (
-              <div
-                key={week[0]?.day.date ?? colIndex}
-                className="grid grid-rows-7 gap-[3px]"
-              >
+              <div key={week[0]?.day.date ?? colIndex} className="grid grid-rows-7 gap-[3px]">
                 {Array.from({ length: 7 }, (_, rowIdx) => {
                   const cell = week[rowIdx];
                   if (!cell) {
@@ -187,9 +181,7 @@ const StudyHeatmapGrid = memo(function StudyHeatmapGrid({
                   const { day, detail } = cell;
                   const isToday = day.date === todayKey;
                   const isOutOfRange =
-                    range !== 'all' &&
-                    rangeStartDate !== null &&
-                    day.date < rangeStartDate;
+                    range !== 'all' && rangeStartDate !== null && day.date < rangeStartDate;
 
                   const flatIndex = colIndex * 7 + rowIdx;
 
@@ -221,14 +213,9 @@ const StudyHeatmapGrid = memo(function StudyHeatmapGrid({
 /**
  * 53-week Monday-first calendar heatmap showing daily focused study intensity in 5 green tiers.
  */
-export function StudyHeatmap({
-  days,
-  range,
-  rangeStartDate,
-}: StudyHeatmapProps) {
+export function StudyHeatmap({ days, range, rangeStartDate }: StudyHeatmapProps) {
   const [hoveredDetail, setHoveredDetail] = useState<string | null>(null);
-  const todayKey =
-    days[days.length - 1]?.date ?? formatLocalDateKey(new Date());
+  const todayKey = days[days.length - 1]?.date ?? formatLocalDateKey(new Date());
 
   const { weeks, monthLabels } = useMemo(() => {
     const columns: HeatmapCell[][] = [];

@@ -68,11 +68,7 @@ function computeNiceYAxis(maxTotal: number): {
   };
 }
 
-function shouldShowXLabel(
-  index: number,
-  totalBuckets: number,
-  range: ActivityRange,
-): boolean {
+function shouldShowXLabel(index: number, totalBuckets: number, range: ActivityRange): boolean {
   if (range !== '30d') return true;
   if (index === 0 || index === totalBuckets - 1) return true;
   return index % 5 === 0 && totalBuckets - 1 - index >= 3;
@@ -105,7 +101,6 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
 }) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Clear chart tooltip hover index when time range changes.
   useEffect(() => {
     setHoveredIndex(null);
   }, [range]);
@@ -114,10 +109,7 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
     let maxTotal = 0;
     const prepared = buckets.map((bucket) => {
       const total =
-        bucket.addedCount +
-        bucket.finishedCount +
-        bucket.highlightsCount +
-        bucket.notesCount;
+        bucket.addedCount + bucket.finishedCount + bucket.highlightsCount + bucket.notesCount;
       if (total > maxTotal) maxTotal = total;
       return {
         bucket,
@@ -134,9 +126,7 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
   }, [buckets]);
 
   const hoveredDetail =
-    hoveredIndex !== null
-      ? (preparedBuckets[hoveredIndex]?.detail ?? null)
-      : null;
+    hoveredIndex !== null ? (preparedBuckets[hoveredIndex]?.detail ?? null) : null;
 
   return (
     <>
@@ -180,9 +170,7 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
                   key={tick}
                   className={cn(
                     'w-full border-b',
-                    idx === ticks.length - 1
-                      ? 'border-border'
-                      : 'border-border/40',
+                    idx === ticks.length - 1 ? 'border-border' : 'border-border/40',
                   )}
                 />
               ))}
@@ -196,10 +184,7 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
               )}
             >
               {preparedBuckets.map(({ bucket, total, detail }, idx) => {
-                const totalScale =
-                  total > 0
-                    ? Math.min(1, Math.max(0.025, total / yMax))
-                    : 0;
+                const totalScale = total > 0 ? Math.min(1, Math.max(0.025, total / yMax)) : 0;
                 const dimmed = hoveredIndex !== null && hoveredIndex !== idx;
 
                 return (
@@ -255,10 +240,7 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
             {preparedBuckets.map(({ bucket }, idx) => {
               const show = shouldShowXLabel(idx, preparedBuckets.length, range);
               return (
-                <div
-                  key={bucket.key}
-                  className="relative flex h-4 min-w-0 flex-1 justify-center"
-                >
+                <div key={bucket.key} className="relative flex h-4 min-w-0 flex-1 justify-center">
                   {show ? (
                     <span className="whitespace-nowrap font-mono text-[10.5px] text-muted-foreground">
                       {bucket.label}
@@ -273,8 +255,7 @@ const ActivityStackedChart = memo(function ActivityStackedChart({
 
       {/* Hover detail line */}
       <p className="min-h-4 text-[11px] text-muted-foreground">
-        {hoveredDetail ??
-          'Pasa el cursor por una barra para ver el detalle del periodo.'}
+        {hoveredDetail ?? 'Pasa el cursor por una barra para ver el detalle del periodo.'}
       </p>
     </>
   );
@@ -325,9 +306,7 @@ export function ActivityChartCard({
       {/* Header + range pills */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">
-            Actividad
-          </h2>
+          <h2 className="text-sm font-semibold tracking-tight text-foreground">Actividad</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Recursos añadidos, terminados, subrayados y notas creadas.
           </p>
@@ -367,24 +346,15 @@ export function ActivityChartCard({
       <div className="divide-y divide-border/50 border-t border-border/60 pt-1">
         {SERIES_META.map((series) => {
           const count = seriesCounts[series.key];
-          const pct =
-            totals.total > 0
-              ? ((count / totals.total) * 100).toFixed(1)
-              : '0.0';
+          const pct = totals.total > 0 ? ((count / totals.total) * 100).toFixed(1) : '0.0';
           const unit = count === 1 ? series.unitSingular : series.unitPlural;
 
           return (
-            <div
-              key={series.key}
-              className="flex items-center justify-between gap-4 py-2 text-xs"
-            >
+            <div key={series.key} className="flex items-center justify-between gap-4 py-2 text-xs">
               <span className="flex items-center gap-2.5 text-foreground">
                 <span
                   aria-hidden="true"
-                  className={cn(
-                    'size-2.5 shrink-0 rounded-[3px]',
-                    series.barClass,
-                  )}
+                  className={cn('size-2.5 shrink-0 rounded-[3px]', series.barClass)}
                 />
                 <span className="font-medium">{series.label}</span>
               </span>

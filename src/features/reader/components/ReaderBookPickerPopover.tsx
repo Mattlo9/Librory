@@ -3,11 +3,7 @@ import { BookOpen, Copy, Search } from 'lucide-react';
 import { memo, type ReactNode, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { isTauriRuntime } from '@/ipc/client';
 import { isItemReadableLocally } from '@/lib/itemGuards';
@@ -26,11 +22,7 @@ interface ReaderBookPickerPopoverProps {
   } | null;
   heading?: string;
   align?: 'start' | 'center' | 'end';
-  onSelect: (item: {
-    id: string;
-    title: string;
-    file_format?: FileFormat;
-  }) => void;
+  onSelect: (item: { id: string; title: string; file_format?: FileFormat }) => void;
 }
 
 const EMPTY_ITEMS: LibraryItem[] = [];
@@ -68,9 +60,7 @@ export const ReaderBookPickerPopover = memo(function ReaderBookPickerPopover({
         return false;
       }
       if (!normalized) return true;
-      return normalizeForSearch(`${item.title} ${item.author}`).includes(
-        normalized,
-      );
+      return normalizeForSearch(`${item.title} ${item.author}`).includes(normalized);
     });
   }, [itemsQuery.data, query]);
 
@@ -149,16 +139,12 @@ export const ReaderBookPickerPopover = memo(function ReaderBookPickerPopover({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() =>
-                      handleSelect({ id: item.id, title: item.title })
-                    }
+                    onClick={() => handleSelect({ id: item.id, title: item.title })}
                     className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
                   >
                     <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium text-foreground">
-                        {item.title}
-                      </p>
+                      <p className="truncate font-medium text-foreground">{item.title}</p>
                       {item.author ? (
                         <p className="truncate font-serif text-[10.5px] italic text-muted-foreground">
                           {item.author}
@@ -167,10 +153,7 @@ export const ReaderBookPickerPopover = memo(function ReaderBookPickerPopover({
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {isOpen ? (
-                        <Badge
-                          variant="secondary"
-                          className="h-4 rounded px-1 text-[9.5px]"
-                        >
+                        <Badge variant="secondary" className="h-4 rounded px-1 text-[9.5px]">
                           Abierto
                         </Badge>
                       ) : null}

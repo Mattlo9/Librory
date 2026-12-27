@@ -27,25 +27,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {
-  memo,
-  useCallback,
-  useDeferredValue,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react';
-import {
-  isSecondarySection,
-  SECTION_REGISTRY,
-  type BuiltinSectionId,
-} from '@/app/sections';
-import {
-  Command,
-  CommandEmpty,
-  CommandInput,
-  CommandList,
-} from '@/components/ui/command';
+import { memo, useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react';
+import { isSecondarySection, SECTION_REGISTRY, type BuiltinSectionId } from '@/app/sections';
+import { Command, CommandEmpty, CommandInput, CommandList } from '@/components/ui/command';
 import {
   Dialog,
   DialogContent,
@@ -165,9 +149,7 @@ const NOTE_TEMPLATE_METAS = NOTE_TEMPLATES.map((template) => ({
   template,
   meta: makeActionMeta(
     `new-note-template-${template.id}`,
-    template.id === 'blank'
-      ? 'Nueva nota en blanco'
-      : `Nueva nota: ${template.name}`,
+    template.id === 'blank' ? 'Nueva nota en blanco' : `Nueva nota: ${template.name}`,
     `nota plantilla template pkm markdown ${template.name} ${template.description}`,
   ),
 }));
@@ -222,11 +204,7 @@ const STATIC_METAS = {
     'Tema: Modo claro',
     'tema claro light apariencia color',
   ),
-  themeDark: makeActionMeta(
-    'theme-dark',
-    'Tema: Modo oscuro',
-    'tema oscuro dark apariencia color',
-  ),
+  themeDark: makeActionMeta('theme-dark', 'Tema: Modo oscuro', 'tema oscuro dark apariencia color'),
   themeSystem: makeActionMeta(
     'theme-system',
     'Tema: Seguir sistema',
@@ -325,16 +303,12 @@ function CommandPaletteContent({
   const trimmedDebounced = debouncedQuery.trim();
 
   // Single consolidated IPC roundtrip instead of 4 parallel FTS commands.
-  const searchQuery = useCommandPaletteSearch(
-    debouncedQuery,
-    trimmedDebounced.length > 0,
-    {
-      itemsLimit: 25,
-      highlightsLimit: 8,
-      bookmarksLimit: 8,
-      contentLimit: trimmedDebounced.length >= MIN_CONTENT_FTS_CHARS ? 6 : 0,
-    },
-  );
+  const searchQuery = useCommandPaletteSearch(debouncedQuery, trimmedDebounced.length > 0, {
+    itemsLimit: 25,
+    highlightsLimit: 8,
+    bookmarksLimit: 8,
+    contentLimit: trimmedDebounced.length >= MIN_CONTENT_FTS_CHARS ? 6 : 0,
+  });
   const { mutateAsync: seedSampleAsync } = useSeedSampleLibrary();
   const { mutateAsync: clearSampleAsync } = useClearSampleLibrary();
   const { mutateAsync: createNoteAsync } = useCreateNote();
@@ -394,16 +368,11 @@ function CommandPaletteContent({
       setActiveStatusFilter(status);
     };
 
-    const navActions: PaletteQuickAction[] = NAV_ACTION_METAS.map(
-      ({ entry, meta }) => ({
-        ...meta,
-        icon: SECTION_ICONS[entry.id],
-        run:
-          entry.id === 'search'
-            ? () => openContentSearch()
-            : () => navigate(entry.id),
-      }),
-    );
+    const navActions: PaletteQuickAction[] = NAV_ACTION_METAS.map(({ entry, meta }) => ({
+      ...meta,
+      icon: SECTION_ICONS[entry.id],
+      run: entry.id === 'search' ? () => openContentSearch() : () => navigate(entry.id),
+    }));
 
     const actions: PaletteQuickAction[] = [];
 
@@ -471,16 +440,12 @@ function CommandPaletteContent({
         },
       })),
       {
-        ...(viewMode === 'grid'
-          ? STATIC_METAS.toggleViewToList
-          : STATIC_METAS.toggleViewToGrid),
+        ...(viewMode === 'grid' ? STATIC_METAS.toggleViewToList : STATIC_METAS.toggleViewToGrid),
         icon: ACTION_ICONS.toggleView,
         run: () => setViewMode(viewMode === 'grid' ? 'list' : 'grid'),
       },
       {
-        ...(selectionMode
-          ? STATIC_METAS.selectionExit
-          : STATIC_METAS.selectionEnter),
+        ...(selectionMode ? STATIC_METAS.selectionExit : STATIC_METAS.selectionEnter),
         icon: ACTION_ICONS.selectionMode,
         run: () => setSelectionMode(!selectionMode),
       },
@@ -611,9 +576,7 @@ function CommandPaletteContent({
 
   const quickActions = useMemo(() => {
     if (!normalizedQuery) return allQuickActions;
-    return allQuickActions.filter((action) =>
-      action.searchable.includes(normalizedQuery),
-    );
+    return allQuickActions.filter((action) => action.searchable.includes(normalizedQuery));
   }, [allQuickActions, normalizedQuery]);
 
   const runAndClose = useCallback(
@@ -628,10 +591,7 @@ function CommandPaletteContent({
     (shelfId: string) => navigate({ kind: 'shelf', shelfId }),
     [navigate],
   );
-  const selectTag = useCallback(
-    (tagId: string) => navigate({ kind: 'tag', tagId }),
-    [navigate],
-  );
+  const selectTag = useCallback((tagId: string) => navigate({ kind: 'tag', tagId }), [navigate]);
 
   const isDebouncingFts = trimmedQuery !== trimmedDebounced;
   const searchPayload = trimmedDebounced.length > 0 ? searchQuery.data : undefined;
@@ -722,9 +682,7 @@ function CommandPaletteContent({
   );
 }
 
-export const CommandPalette = memo(function CommandPalette(
-  props: CommandPaletteProps,
-) {
+export const CommandPalette = memo(function CommandPalette(props: CommandPaletteProps) {
   const open = useNavigationStore((s) => s.commandPaletteOpen);
   const setOpen = useNavigationStore((s) => s.setCommandPaletteOpen);
 

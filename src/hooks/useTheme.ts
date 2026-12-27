@@ -67,7 +67,6 @@ export function useThemeSync(): ResolvedTheme {
   const preference = usePreferencesStore((s) => s.theme);
   const resolved = useResolvedTheme();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-apply document theme attributes when OS system preference resolves differently.
   useEffect(() => {
     applyThemeToDocument(preference);
   }, [preference, resolved]);

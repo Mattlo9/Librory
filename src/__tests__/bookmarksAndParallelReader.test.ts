@@ -56,9 +56,7 @@ describe('readerWorkspaceStore', () => {
     store.cycleTab(1);
     expect(useReaderWorkspaceStore.getState().activeTabId).toBe(t1.id);
     store.openTab('book-1', { page: 19 });
-    expect(
-      useReaderWorkspaceStore.getState().tabs.find((t) => t.id === t1.id)?.page,
-    ).toBe(19);
+    expect(useReaderWorkspaceStore.getState().tabs.find((t) => t.id === t1.id)?.page).toBe(19);
     store.cycleTab(-1);
     expect(useReaderWorkspaceStore.getState().activeTabId).toBe(t3.id);
     expect(
@@ -132,9 +130,7 @@ describe('readerWorkspaceStore', () => {
     store.openSplitBook('book-b', { page: 15 });
     store.swapPanes();
     const afterSwap = useReaderWorkspaceStore.getState();
-    expect(afterSwap.tabs.find((t) => t.id === afterSwap.activeTabId)?.itemId).toBe(
-      'book-b',
-    );
+    expect(afterSwap.tabs.find((t) => t.id === afterSwap.activeTabId)?.itemId).toBe('book-b');
     expect(afterSwap.splitPane?.kind).toBe('book');
     if (afterSwap.splitPane?.kind === 'book') {
       expect(afterSwap.splitPane.itemId).toBe('book-a');
@@ -247,9 +243,7 @@ describe('navigationStore parallel reader integration', () => {
         page: 7,
         searchQuery: undefined,
       });
-      expect(useReaderWorkspaceStore.getState().tabs.map((t) => t.itemId)).toEqual([
-        'book-x',
-      ]);
+      expect(useReaderWorkspaceStore.getState().tabs.map((t) => t.itemId)).toEqual(['book-x']);
 
       // Closing reader hides it, clears transient jump page, and keeps open tabs alive
       nav.closeReader();
@@ -286,9 +280,7 @@ describe('EPUB bookmark scroll helpers and multi-instance CSS highlight isolatio
     expect(serializeEpubBookmarkScrollRatio(2.2)).toBe('scroll:1.0000');
 
     const parsedRatio = parseEpubBookmarkScrollRatio('scroll:0.5123');
-    expect(parsedRatio !== null && Math.abs(parsedRatio - 0.5123) < 0.0001).toBe(
-      true,
-    );
+    expect(parsedRatio !== null && Math.abs(parsedRatio - 0.5123) < 0.0001).toBe(true);
     expect(parseEpubBookmarkScrollRatio('scroll:1.4')).toBe(1);
     expect(parseEpubBookmarkScrollRatio('chapter:3')).toBeNull();
     expect(parseEpubBookmarkScrollRatio(null)).toBeNull();
@@ -401,33 +393,26 @@ describe('EPUB bookmark scroll helpers and multi-instance CSS highlight isolatio
   });
 });
 
+async function assertRejects(fn: () => Promise<unknown>): Promise<void> {
+  let threw = false;
+  try {
+    await fn();
+  } catch {
+    threw = true;
+  }
+  expect(threw).toBe(true);
+}
+
 describe('bookmark repository validation and migration 012 contract', () => {
   test('rejects invalid non-positive page numbers before IPC', async () => {
-    const assertRejects = async (fn: () => Promise<unknown>) => {
-      let threw = false;
-      try {
-        await fn();
-      } catch {
-        threw = true;
-      }
-      expect(threw).toBe(true);
-    };
-
-    await assertRejects(() =>
-      createBookmark({ item_id: 'book-1', page_number: 0, title: 'Bad' }),
-    );
-    await assertRejects(() =>
-      createBookmark({ item_id: 'book-1', page_number: -3, title: 'Bad' }),
-    );
+    await assertRejects(() => createBookmark({ item_id: 'book-1', page_number: 0, title: 'Bad' }));
+    await assertRejects(() => createBookmark({ item_id: 'book-1', page_number: -3, title: 'Bad' }));
     await assertRejects(() => updateBookmark('bm-1', { page_number: 1.5 }));
   });
 
   test('migration 012 defines bookmarks table, cascade FK, FTS5, and triggers', () => {
     const thisDir = path.dirname(fileURLToPath(import.meta.url));
-    const sqlPath = path.resolve(
-      thisDir,
-      '../../src-tauri/migrations/012_add_bookmarks.sql',
-    );
+    const sqlPath = path.resolve(thisDir, '../../src-tauri/migrations/012_add_bookmarks.sql');
     const sql = readFileSync(sqlPath, 'utf8');
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS bookmarks');
     expect(sql).toContain('REFERENCES items(id) ON DELETE CASCADE');

@@ -1,6 +1,6 @@
 # Librory
 
-**Librory** es una biblioteca personal de escritorio *local-first* para organizar, leer y estudiar libros, papers, artículos y material de estudio. Construida con **Tauri v2**, **React**, **TypeScript** y **SQLite**.
+**Librory** es una biblioteca personal de escritorio _local-first_ para organizar, leer y estudiar libros, papers, artículos y material de estudio. Construida con **Tauri v2**, **React**, **TypeScript** y **SQLite**.
 
 > Tus archivos, notas y estadísticas viven en tu propio equipo, sin cuentas obligatorias ni dependencia de la nube.
 
@@ -13,7 +13,7 @@
 - **Gestión de biblioteca**: Importa archivos **PDF** y **EPUB** arrastrando y soltando o desde el explorador, con extracción automática de portadas (y portadas tipográficas cuando no hay imagen).
 - **Lector integrado**: Lee tus **PDFs** y **EPUBs** directamente dentro de la aplicación mediante streaming local (`librory-book://`), con motor modular `@embedpdf/engine` + `@embedpdf/react` y parseo nativo en Rust.
 - **Organización flexible**: Clasifica tu material con **estanterías jerárquicas**, **etiquetas**, **favoritos**, vista en cuadrícula o lista, acciones en lote y paleta de comandos rápida.
-- **Subrayados, notas y flashcards**: Guarda *highlights* anclados por página o capítulo, redacta notas con vista previa en Markdown (con exportación a **Obsidian**) y repasa tarjetas de estudio **SM-2** exportables en TSV para **Anki**.
+- **Subrayados, notas y flashcards**: Guarda _highlights_ anclados por página o capítulo, redacta notas con vista previa en Markdown (con exportación a **Obsidian**) y repasa tarjetas de estudio **SM-2** exportables en TSV para **Anki**.
 - **Búsqueda full-text (FTS5)**: Busca dentro del contenido completo de libros PDF/EPUB (con compresión **Zstandard** en SQLite e índice FTS5 `contentless_delete=1`), notas, subrayados y flashcards con paginación incremental y filtros combinados.
 - **Enfoque y estadísticas**: Incluye temporizador **Pomodoro**, registro de sesiones de estudio, mapa de calor de actividad y métricas de lectura.
 - **Privado y local-first**: Base de datos local en **SQLite** (con respaldo en línea mediante `rusqlite::backup`) y archivos almacenados en el directorio de datos de la aplicación.
@@ -37,6 +37,7 @@ Sigue tu constancia diaria con el temporizador **Pomodoro**, el mapa de calor an
 Puedes descargar el instalador más reciente desde la sección de **[Releases](https://github.com/Mattlo9/Librory/releases)**. A partir de `v0.2.1`, Librory incluye un actualizador automático integrado para recibir nuevas versiones sin volver a descargar la aplicación manualmente.
 
 ### Aviso de seguridad del sistema operativo
+
 Mientras la aplicación no cuente con certificados comerciales de firma digital, tu sistema operativo puede mostrar una advertencia al instalarla por primera vez:
 
 - **Windows (SmartScreen)**: Haz clic en **Más información** → **Ejecutar de todas formas**.
@@ -47,6 +48,7 @@ Mientras la aplicación no cuente con certificados comerciales de firma digital,
 ## Compilar desde el código fuente
 
 ### Requisitos previos
+
 - [Bun](https://bun.sh/)
 - [Rust](https://www.rust-lang.org/tools/install) (toolchain estable)
 - [Dependencias del sistema de Tauri v2](https://v2.tauri.app/start/prerequisites/) (en Windows: WebView2 y Visual Studio C++ Build Tools)
@@ -54,17 +56,20 @@ Mientras la aplicación no cuente con certificados comerciales de firma digital,
 ### Pasos
 
 1. Clona el repositorio:
+
    ```bash
    git clone https://github.com/Mattlo9/Librory.git
    cd Librory
    ```
 
 2. Instala las dependencias:
+
    ```bash
    bun install
    ```
 
 3. Ejecuta la aplicación en modo desarrollo:
+
    ```bash
    bun run tauri dev
    ```
@@ -76,11 +81,13 @@ Mientras la aplicación no cuente con certificados comerciales de firma digital,
    Los instaladores generados aparecerán en `src-tauri/target/release/bundle/`.
 
 ### Otros comandos útiles
+
 ```bash
-bun run lint                         # Revisión estática con Biome
-bun run typecheck                    # Verificación de tipos con TypeScript
-bun test                             # Ejecutar pruebas unitarias
-node scripts/verify-ipc-contract.mjs # Verificar simetría IPC entre Rust y TS
+bun run lint                        # Revisión estática con Oxlint
+bun run fmt:check                   # Verificar formato con Bun (bun fmt)
+bun run check                       # Verificación de tipos con Bun (bun check)
+bun test                            # Ejecutar pruebas unitarias con Bun
+bun scripts/verify-ipc-contract.mjs # Verificar simetría IPC entre Rust y TS
 cargo test --locked --manifest-path src-tauri/Cargo.toml   # Pruebas del backend Rust
 ```
 
@@ -106,7 +113,7 @@ Librory/
 │   ├── services/      # Repositorios SQLite tipados, importación y procesamiento PDF/EPUB
 │   └── store/         # Estado global (UI, Pomodoro, indexación y updater)
 └── src-tauri/
-    ├── migrations/    # Migraciones de SQLite (001–010)
+    ├── migrations/    # Migraciones de SQLite (001–016)
     └── src/           # Comandos Rust, protocolo `librory-book://`, EPUB, SRS, respaldos y exportación
 ```
 

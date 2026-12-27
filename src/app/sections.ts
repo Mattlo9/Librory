@@ -82,8 +82,7 @@ export const SECTION_REGISTRY: readonly SectionDescriptor[] = [
     sidebarGroup: 'workspace',
     isSecondary: true,
     navCountKey: 'due_flashcards',
-    paletteKeywords:
-      'ir a navegar repaso flashcards tarjetas estudio srs repeticion digest diario',
+    paletteKeywords: 'ir a navegar repaso flashcards tarjetas estudio srs repeticion digest diario',
   },
   {
     id: 'search',
@@ -91,8 +90,7 @@ export const SECTION_REGISTRY: readonly SectionDescriptor[] = [
     shortcutKey: '9',
     sidebarGroup: 'workspace',
     isSecondary: true,
-    paletteKeywords:
-      'ir a navegar buscar contenido texto completo pdf epub fts5 pasajes',
+    paletteKeywords: 'ir a navegar buscar contenido texto completo pdf epub fts5 pasajes',
   },
   {
     id: 'settings',
@@ -118,10 +116,9 @@ export const SECTION_BY_ID: Record<BuiltinSectionId, SectionDescriptor> = {
   settings: SECTION_REGISTRY[9]!,
 };
 
-export const ALT_SHORTCUT_TO_SECTION: Record<string, BuiltinSectionId> =
-  Object.fromEntries(
-    SECTION_REGISTRY.map((entry) => [entry.shortcutKey, entry.id]),
-  );
+export const ALT_SHORTCUT_TO_SECTION: Record<string, BuiltinSectionId> = Object.fromEntries(
+  SECTION_REGISTRY.map((entry) => [entry.shortcutKey, entry.id]),
+);
 
 export function isSecondarySection(section: NavigationSection): boolean {
   return typeof section === 'string' && SECTION_BY_ID[section].isSecondary;

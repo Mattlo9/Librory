@@ -47,9 +47,7 @@ const YEAR_TOKEN_RE = /(?:^|\D)(\d{4})(?:\D|$)/;
 /**
  * Extracts a standalone 4-digit publication year (1000–2100) from a date string.
  */
-export function extractYearFromDateString(
-  raw: string | null | undefined,
-): number | null {
+export function extractYearFromDateString(raw: string | null | undefined): number | null {
   if (!raw) return null;
   const match = YEAR_TOKEN_RE.exec(raw.trim());
   if (!match) return null;
@@ -64,9 +62,7 @@ export function extractYearFromDateString(
  * Converts an ISO timestamp or YYYY-MM-DD key to a local calendar YYYY-MM-DD key.
  * Returns empty string when missing or invalid.
  */
-export function isoTimestampToLocalDateKey(
-  iso: string | null | undefined,
-): string {
+export function isoTimestampToLocalDateKey(iso: string | null | undefined): string {
   if (!iso) return '';
   const trimmed = iso.trim();
   if (!trimmed) return '';
@@ -105,9 +101,7 @@ export function formatHumanDateTime(iso: string | null | undefined): string {
   if (!iso) return '';
   const trimmed = iso.trim();
   if (!trimmed) return '';
-  const date = ISO_DATE_KEY_RE.test(trimmed)
-    ? parseLocalDateKey(trimmed)
-    : new Date(trimmed);
+  const date = ISO_DATE_KEY_RE.test(trimmed) ? parseLocalDateKey(trimmed) : new Date(trimmed);
   if (!date || Number.isNaN(date.getTime())) return '';
   return HUMAN_DATE_TIME_FORMATTER.format(date);
 }

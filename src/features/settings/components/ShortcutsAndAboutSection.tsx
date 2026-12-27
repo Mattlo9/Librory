@@ -45,9 +45,7 @@ export function ShortcutsAndAboutSection() {
           >
             Atajos de teclado
           </h2>
-          <p className="text-xs text-muted-foreground">
-            Navegación rápida en el escritorio.
-          </p>
+          <p className="text-xs text-muted-foreground">Navegación rápida en el escritorio.</p>
         </div>
 
         <ul className="space-y-2 text-xs">

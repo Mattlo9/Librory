@@ -19,10 +19,7 @@ import {
   ReaderSidePanel,
   type ReaderSidePanelTab,
 } from '@/features/reader/components/ReaderSidePanel';
-import {
-  HIGHLIGHT_COLOR_LABELS,
-  HIGHLIGHT_DOT_CLASS,
-} from '@/lib/highlights';
+import { HIGHLIGHT_COLOR_LABELS, HIGHLIGHT_DOT_CLASS } from '@/lib/highlights';
 import { cn } from '@/lib/utils';
 import {
   HIGHLIGHT_COLORS,
@@ -50,10 +47,7 @@ interface ReaderShellProps {
   notesCount: number;
   draft: ReaderHighlightDraft | null;
   onDraftChange: (draft: ReaderHighlightDraft | null) => void;
-  onHighlightCreated?: (
-    color: HighlightColor,
-    fromSelection: boolean,
-  ) => void | Promise<void>;
+  onHighlightCreated?: (color: HighlightColor, fromSelection: boolean) => void | Promise<void>;
   onJumpToPage: (page: number) => void;
   onJumpToHighlight?: (entry: Highlight) => void;
   pendingNoteQuote: ReaderNoteQuoteInsert | null;
@@ -63,10 +57,7 @@ interface ReaderShellProps {
     prompt: ReaderSelectionPromptState,
     color: HighlightColor,
   ) => void | Promise<void>;
-  onHighlightWithNote: (
-    prompt: ReaderSelectionPromptState,
-    color: HighlightColor,
-  ) => void;
+  onHighlightWithNote: (prompt: ReaderSelectionPromptState, color: HighlightColor) => void;
   onSendSelectionToNote: (prompt: ReaderSelectionPromptState) => void;
   onDismissSelection: () => void;
   quickToast: string | null;
@@ -128,9 +119,7 @@ export function ReaderShell({
   children,
 }: ReaderShellProps) {
   const progressPercent =
-    totalPages > 0
-      ? Math.min(100, Math.round((currentPage / totalPages) * 100))
-      : 0;
+    totalPages > 0 ? Math.min(100, Math.round((currentPage / totalPages) * 100)) : 0;
   const isFinished = item.status === 'finished';
 
   return (
@@ -174,10 +163,7 @@ export function ReaderShell({
                   ? `Capítulo ${currentPage} de ${totalPages} (${progressPercent}%)`
                   : `Página ${currentPage} de ${totalPages} (${progressPercent}%)`
               }
-              className={cn(
-                'hidden items-center gap-2',
-                compact ? '2xl:flex' : 'md:flex',
-              )}
+              className={cn('hidden items-center gap-2', compact ? '2xl:flex' : 'md:flex')}
             >
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                 {unitLabel} {currentPage} / {totalPages}
@@ -283,9 +269,7 @@ export function ReaderShell({
             size="xs"
             aria-pressed={sidePanelTab === 'notes'}
             title="Notas del libro (N)"
-            onClick={() =>
-              onSidePanelTabChange(sidePanelTab === 'notes' ? null : 'notes')
-            }
+            onClick={() => onSidePanelTabChange(sidePanelTab === 'notes' ? null : 'notes')}
             className="gap-1.5"
           >
             <NotebookPen className="size-3.5 text-accent-brand" />
@@ -305,16 +289,12 @@ export function ReaderShell({
             aria-pressed={sidePanelTab === 'highlights'}
             title="Subrayados (H)"
             onClick={() =>
-              onSidePanelTabChange(
-                sidePanelTab === 'highlights' ? null : 'highlights',
-              )
+              onSidePanelTabChange(sidePanelTab === 'highlights' ? null : 'highlights')
             }
             className="gap-1.5"
           >
             <Highlighter className="size-3.5 text-accent-brand" />
-            {!compact ? (
-              <span className="hidden sm:inline">Subrayados</span>
-            ) : null}
+            {!compact ? <span className="hidden sm:inline">Subrayados</span> : null}
             <Badge
               variant="secondary"
               className="h-4 rounded px-1 font-mono text-[10px] tabular-nums"
@@ -356,10 +336,7 @@ export function ReaderShell({
                 >
                   <span
                     aria-hidden="true"
-                    className={cn(
-                      'size-3 rounded-full',
-                      HIGHLIGHT_DOT_CLASS[color],
-                    )}
+                    className={cn('size-3 rounded-full', HIGHLIGHT_DOT_CLASS[color])}
                   />
                 </button>
               ))}

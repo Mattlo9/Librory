@@ -25,11 +25,7 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
   const prevCompletedAtRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (
-      lastCompletedAt &&
-      lastCompletedAt !== prevCompletedAtRef.current &&
-      !noticeDismissed
-    ) {
+    if (lastCompletedAt && lastCompletedAt !== prevCompletedAtRef.current && !noticeDismissed) {
       prevCompletedAtRef.current = lastCompletedAt;
       setShowCompleted(true);
       const timer = window.setTimeout(() => {
@@ -49,9 +45,7 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
 
   if (hasActiveQueue) {
     const unitPct =
-      totalUnits > 0
-        ? Math.min(100, Math.round((currentUnit / totalUnits) * 100))
-        : 0;
+      totalUnits > 0 ? Math.min(100, Math.round((currentUnit / totalUnits) * 100)) : 0;
     const batchPosition = Math.min(totalInBatch, completedInBatch + (isRunning ? 1 : 0));
 
     return (
@@ -61,10 +55,7 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
         className="pointer-events-auto w-[min(92vw,360px)] rounded-xl border border-border bg-card p-3.5 shadow-xl"
       >
         <div className="flex items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className="inline-flex shrink-0 text-accent-brand"
-          >
+          <span aria-hidden="true" className="inline-flex shrink-0 text-accent-brand">
             {isPaused || pausedForReader ? (
               <Pause className="size-4" />
             ) : (
@@ -96,9 +87,7 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
                   size="icon-xs"
                   aria-label="Reanudar indexación"
                   onClick={() => {
-                    void import('@/services/bookIndexingService').then((m) =>
-                      m.resumeIndexing(),
-                    );
+                    void import('@/services/bookIndexingService').then((m) => m.resumeIndexing());
                   }}
                 >
                   <Play className="size-3.5" />
@@ -110,9 +99,7 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
                   size="icon-xs"
                   aria-label="Pausar indexación"
                   onClick={() => {
-                    void import('@/services/bookIndexingService').then((m) =>
-                      m.pauseIndexing(),
-                    );
+                    void import('@/services/bookIndexingService').then((m) => m.pauseIndexing());
                   }}
                 >
                   <Pause className="size-3.5" />
@@ -125,9 +112,7 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
               size="icon-xs"
               aria-label="Detener indexación"
               onClick={() => {
-                void import('@/services/bookIndexingService').then((m) =>
-                  m.cancelIndexing(),
-                );
+                void import('@/services/bookIndexingService').then((m) => m.cancelIndexing());
               }}
             >
               <X className="size-3.5" />
@@ -167,9 +152,7 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
         )}
         <div className="min-w-0 flex-1 space-y-0.5">
           <p className="font-sans text-xs font-medium text-foreground">
-            {lastError
-              ? 'Indexación completada con avisos'
-              : 'Índice full-text actualizado'}
+            {lastError ? 'Indexación completada con avisos' : 'Índice full-text actualizado'}
           </p>
           <p className="line-clamp-2 text-[11px] text-muted-foreground">
             {lastError

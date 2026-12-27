@@ -8,17 +8,11 @@ interface ArtworkProps {
 /**
  * Interlocking dual-tone geometric circular arcs (inspired by Agile Strategy Guide).
  */
-export const OrbitArtwork = memo(function OrbitArtwork({
-  palette,
-}: ArtworkProps) {
+export const OrbitArtwork = memo(function OrbitArtwork({ palette }: ArtworkProps) {
   const primary = palette.isLight ? '#182b49' : palette.ink;
   const secondary = palette.accent;
   return (
-    <svg
-      viewBox="0 0 160 120"
-      aria-hidden="true"
-      className="h-full w-full overflow-visible"
-    >
+    <svg viewBox="0 0 160 120" aria-hidden="true" className="h-full w-full overflow-visible">
       {/* Outer left accent arc */}
       <path
         d="M 80 12 A 48 48 0 0 0 32 60 A 48 48 0 0 0 80 108 L 80 86 A 26 26 0 0 1 54 60 A 26 26 0 0 1 80 34 Z"
@@ -30,20 +24,11 @@ export const OrbitArtwork = memo(function OrbitArtwork({
         fill={primary}
       />
       {/* Interlocking top-left ink bridge */}
-      <path
-        d="M 80 12 A 48 48 0 0 0 38 36 L 57 47 A 26 26 0 0 1 80 34 Z"
-        fill={primary}
-      />
+      <path d="M 80 12 A 48 48 0 0 0 38 36 L 57 47 A 26 26 0 0 1 80 34 Z" fill={primary} />
       {/* Interlocking bottom-right accent bridge */}
-      <path
-        d="M 122 84 A 48 48 0 0 1 80 108 L 80 86 A 26 26 0 0 0 103 73 Z"
-        fill={secondary}
-      />
+      <path d="M 122 84 A 48 48 0 0 1 80 108 L 80 86 A 26 26 0 0 0 103 73 Z" fill={secondary} />
       {/* Dynamic center split cutouts */}
-      <path
-        d="M 62 54 L 84 54 L 84 44 L 101 60 L 84 76 L 84 66 L 62 66 Z"
-        fill={palette.bg}
-      />
+      <path d="M 62 54 L 84 54 L 84 44 L 101 60 L 84 76 L 84 66 L 62 66 Z" fill={palette.bg} />
       <circle cx="80" cy="60" r="10" fill={primary} />
       <circle cx="80" cy="60" r="4.5" fill={palette.bg} />
     </svg>
@@ -53,9 +38,7 @@ export const OrbitArtwork = memo(function OrbitArtwork({
 /**
  * Framed mid-century abstract geometric collage (inspired by The Artist's Struggle for Integrity).
  */
-export const CollageArtwork = memo(function CollageArtwork({
-  palette,
-}: ArtworkProps) {
+export const CollageArtwork = memo(function CollageArtwork({ palette }: ArtworkProps) {
   const plateBg = palette.isLight ? '#181414' : '#0f0e13';
   const warmAccent = palette.accent;
   const goldTone = palette.isLight ? '#e8a838' : '#f0b849';
@@ -80,14 +63,7 @@ export const CollageArtwork = memo(function CollageArtwork({
       {/* Warm secondary wedge */}
       <path d="M 96 70 Q 134 56 160 80 L 160 112 L 108 112 Z" fill={warmAccent} opacity="0.88" />
       {/* Crisp vertical monolith with emblem dot */}
-      <rect
-        x="67"
-        y="24"
-        width="26"
-        height="64"
-        rx="2"
-        fill={pillarBg}
-      />
+      <rect x="67" y="24" width="26" height="64" rx="2" fill={pillarBg} />
       <circle cx="80" cy="58" r="7.5" fill={dotTone} />
       <rect x="74" y="32" width="12" height="2" rx="1" fill={plateBg} opacity="0.35" />
     </svg>
@@ -97,17 +73,11 @@ export const CollageArtwork = memo(function CollageArtwork({
 /**
  * Centered celestial compass star inside dotted constellation (inspired by Effectual Entrepreneurship).
  */
-export const CompassArtwork = memo(function CompassArtwork({
-  palette,
-}: ArtworkProps) {
+export const CompassArtwork = memo(function CompassArtwork({ palette }: ArtworkProps) {
   const starColor = palette.accent;
   const lineColor = palette.muted;
   return (
-    <svg
-      viewBox="0 0 160 126"
-      aria-hidden="true"
-      className="h-full w-full"
-    >
+    <svg viewBox="0 0 160 126" aria-hidden="true" className="h-full w-full">
       {/* Faint constellation octagon */}
       <polygon
         points="80,12 117,27 132,63 117,99 80,114 43,99 28,63 43,27"
@@ -151,31 +121,13 @@ export const CompassArtwork = memo(function CompassArtwork({
         [28, 63],
         [43, 27],
       ].map(([cx, cy]) => (
-        <circle
-          key={`${cx}-${cy}`}
-          cx={cx}
-          cy={cy}
-          r="2"
-          fill={starColor}
-          opacity="0.75"
-        />
+        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="2" fill={starColor} opacity="0.75" />
       ))}
       {/* Main 4-point compass star */}
-      <polygon
-        points="80,26 88,55 117,63 88,71 80,100 72,71 43,63 72,55"
-        fill={starColor}
-      />
+      <polygon points="80,26 88,55 117,63 88,71 80,100 72,71 43,63 72,55" fill={starColor} />
       {/* Inner faceted highlight */}
-      <polygon
-        points="80,26 88,55 80,63"
-        fill={palette.ink}
-        opacity="0.28"
-      />
-      <polygon
-        points="80,100 72,71 80,63"
-        fill={palette.bg}
-        opacity="0.28"
-      />
+      <polygon points="80,26 88,55 80,63" fill={palette.ink} opacity="0.28" />
+      <polygon points="80,100 72,71 80,63" fill={palette.bg} opacity="0.28" />
       <circle cx="80" cy="63" r="4.2" fill={palette.bg} />
       <circle cx="80" cy="63" r="2" fill={starColor} />
     </svg>
@@ -185,9 +137,7 @@ export const CompassArtwork = memo(function CompassArtwork({
 /**
  * Ascending minimalist architectural staircase + rising sun (inspired by Strategic Independent).
  */
-export const HorizonArtwork = memo(function HorizonArtwork({
-  palette,
-}: ArtworkProps) {
+export const HorizonArtwork = memo(function HorizonArtwork({ palette }: ArtworkProps) {
   const sun = palette.accent;
   const stepLight = palette.isLight ? '#ffffff' : '#ede6d1';
   const stepMid = palette.isLight ? palette.surface : '#cfc5a7';
@@ -210,11 +160,7 @@ export const HorizonArtwork = memo(function HorizonArtwork({
         fill={stepLight}
       />
       {/* Side depth shadow planes */}
-      <polygon
-        points="130,38 142,46 142,82 130,82"
-        fill={stepMid}
-        opacity="0.88"
-      />
+      <polygon points="130,38 142,46 142,82 130,82" fill={stepMid} opacity="0.88" />
       <rect x="44" y="68" width="4" height="14" fill={stepMid} opacity="0.55" />
       <rect x="74" y="54" width="4" height="28" fill={stepMid} opacity="0.55" />
       <rect x="104" y="38" width="4" height="44" fill={stepMid} opacity="0.55" />
@@ -228,9 +174,7 @@ export const HorizonArtwork = memo(function HorizonArtwork({
 /**
  * Crossing theatrical spotlight beams + glowing narrative curve (inspired by Storyteller Tactics).
  */
-export const ArcBeamsArtwork = memo(function ArcBeamsArtwork({
-  palette,
-}: ArtworkProps) {
+export const ArcBeamsArtwork = memo(function ArcBeamsArtwork({ palette }: ArtworkProps) {
   const accent = palette.accent;
   return (
     <svg
@@ -240,17 +184,9 @@ export const ArcBeamsArtwork = memo(function ArcBeamsArtwork({
       className="h-full w-full"
     >
       {/* Left warm spotlight beam */}
-      <polygon
-        points="18,0 64,0 132,120 52,120"
-        fill={accent}
-        opacity="0.55"
-      />
+      <polygon points="18,0 64,0 132,120 52,120" fill={accent} opacity="0.55" />
       {/* Right cool prism beam */}
-      <polygon
-        points="132,0 176,0 96,120 42,120"
-        fill="#a78bfa"
-        opacity="0.3"
-      />
+      <polygon points="132,0 176,0 96,120 42,120" fill="#a78bfa" opacity="0.3" />
       {/* Narrative story arc spline */}
       <path
         d="M 14 96 C 48 92, 62 34, 96 34 C 126 34, 136 74, 166 72"
@@ -279,9 +215,7 @@ export const ArcBeamsArtwork = memo(function ArcBeamsArtwork({
 /**
  * Modernist Bauhaus 2x2 geometric modular tile block (inspired by Brand Tactics).
  */
-export const BauhausArtwork = memo(function BauhausArtwork({
-  palette,
-}: ArtworkProps) {
+export const BauhausArtwork = memo(function BauhausArtwork({ palette }: ArtworkProps) {
   const red = palette.accent;
   const dark = palette.isLight ? '#151518' : '#0c0d11';
   const gold = '#f5b82e';
@@ -289,11 +223,7 @@ export const BauhausArtwork = memo(function BauhausArtwork({
   const cream = '#f6f3eb';
 
   return (
-    <svg
-      viewBox="0 0 160 112"
-      aria-hidden="true"
-      className="h-full w-full"
-    >
+    <svg viewBox="0 0 160 112" aria-hidden="true" className="h-full w-full">
       {/* Top-left tile: accent square + target circle */}
       <rect x="0" y="0" width="76" height="52" rx="1.5" fill={red} />
       <circle cx="38" cy="26" r="17" fill={cream} />
@@ -304,7 +234,17 @@ export const BauhausArtwork = memo(function BauhausArtwork({
       <polygon points="121,8 148,45 94,45" fill={gold} />
 
       {/* Bottom-left tile: cobalt quarter-circle */}
-      <rect x="0" y="58" width="52" height="54" rx="1.5" fill={cream} stroke={dark} strokeWidth="0.6" strokeOpacity="0.15" />
+      <rect
+        x="0"
+        y="58"
+        width="52"
+        height="54"
+        rx="1.5"
+        fill={cream}
+        stroke={dark}
+        strokeWidth="0.6"
+        strokeOpacity="0.15"
+      />
       <path d="M 0 112 L 0 58 L 52 58 A 54 54 0 0 0 0 112 Z" fill={blue} />
 
       {/* Bottom-right tile: dark block + geometric bars & dot */}
@@ -320,9 +260,7 @@ export const BauhausArtwork = memo(function BauhausArtwork({
 /**
  * Clean decentralized mesh node graph (inspired by Local-First Software).
  */
-export const NetworkArtwork = memo(function NetworkArtwork({
-  palette,
-}: ArtworkProps) {
+export const NetworkArtwork = memo(function NetworkArtwork({ palette }: ArtworkProps) {
   const edge = palette.muted;
   const nodes: Array<{ cx: number; cy: number; color: string }> = [
     { cx: 80, cy: 18, color: palette.accent },
@@ -335,11 +273,7 @@ export const NetworkArtwork = memo(function NetworkArtwork({
   const center = { cx: 80, cy: 60 };
 
   return (
-    <svg
-      viewBox="0 0 160 116"
-      aria-hidden="true"
-      className="h-full w-full"
-    >
+    <svg viewBox="0 0 160 116" aria-hidden="true" className="h-full w-full">
       {/* Subtle outer orbit */}
       <circle
         cx={center.cx}

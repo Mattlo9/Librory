@@ -1,9 +1,6 @@
 import { useState } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  formatDurationCompact,
-  formatPeakHour,
-} from '@/features/pomodoro/lib/formatTime';
+import { formatDurationCompact, formatPeakHour } from '@/features/pomodoro/lib/formatTime';
 import { StudyHeatmap } from '@/features/stats/components/StudyHeatmap';
 import { useStudyOverviewStats } from '@/features/stats/hooks/useStudyStats';
 import { cn } from '@/lib/utils';
@@ -25,10 +22,7 @@ const RANGE_OPTIONS: Array<{ value: StudyStatsRange; label: string }> = [
 /**
  * Overview card displaying Pomodoro focus KPIs (2x3) and a 53-week green study heatmap.
  */
-export function StudyOverviewCard({
-  onOpenItem,
-  enabled = true,
-}: StudyOverviewCardProps) {
+export function StudyOverviewCard({ onOpenItem, enabled = true }: StudyOverviewCardProps) {
   const [range, setRange] = useState<StudyStatsRange>('all');
   const studyQuery = useStudyOverviewStats(range, enabled);
 
@@ -56,9 +50,7 @@ export function StudyOverviewCard({
   if (!study) return null;
 
   const avgPerActiveDaySeconds =
-    study.activeDays > 0
-      ? Math.round(study.totalFocusSeconds / study.activeDays)
-      : 0;
+    study.activeDays > 0 ? Math.round(study.totalFocusSeconds / study.activeDays) : 0;
 
   const summaryLine =
     study.totalSessions > 0
@@ -151,9 +143,7 @@ export function StudyOverviewCard({
         </div>
 
         <div className="min-w-0 rounded-lg border border-border/50 bg-secondary/50 px-3.5 py-2.5">
-          <p className="text-[11px] text-muted-foreground">
-            Libro más estudiado
-          </p>
+          <p className="text-[11px] text-muted-foreground">Libro más estudiado</p>
           {study.topBook ? (
             <button
               type="button"
@@ -172,16 +162,10 @@ export function StudyOverviewCard({
       </div>
 
       {/* Annual green calendar heatmap */}
-      <StudyHeatmap
-        days={study.heatmapDays}
-        range={range}
-        rangeStartDate={study.rangeStartDate}
-      />
+      <StudyHeatmap days={study.heatmapDays} range={range} rangeStartDate={study.rangeStartDate} />
 
       {/* Footer summary */}
-      <p className="border-t border-border/50 pt-3 text-xs text-muted-foreground">
-        {summaryLine}
-      </p>
+      <p className="border-t border-border/50 pt-3 text-xs text-muted-foreground">{summaryLine}</p>
     </section>
   );
 }

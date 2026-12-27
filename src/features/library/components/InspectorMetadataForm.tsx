@@ -4,15 +4,8 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  useDeleteItem,
-  useUpdateItem,
-} from '@/features/library/hooks/useLibraryMutations';
-import {
-  formatHumanDateTime,
-  isoTimestampToLocalDateKey,
-  localDateKeyToIsoNoon,
-} from '@/lib/date';
+import { useDeleteItem, useUpdateItem } from '@/features/library/hooks/useLibraryMutations';
+import { formatHumanDateTime, isoTimestampToLocalDateKey, localDateKeyToIsoNoon } from '@/lib/date';
 import { ITEM_STATUS_LABELS, ITEM_TYPE_SINGULAR } from '@/lib/text';
 import {
   ITEM_STATUSES,
@@ -38,8 +31,7 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
   const updateItem = useUpdateItem();
   const deleteItem = useDeleteItem();
 
-  const initialYearText =
-    item.publication_year !== null ? String(item.publication_year) : '';
+  const initialYearText = item.publication_year !== null ? String(item.publication_year) : '';
   const initialStartedKey = isoTimestampToLocalDateKey(item.started_at);
   const initialFinishedKey = isoTimestampToLocalDateKey(item.finished_at);
 
@@ -87,8 +79,7 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
 
   // Reconcile incoming external updates only for fields the user has not dirtied locally.
   useEffect(() => {
-    const nextYearText =
-      item.publication_year !== null ? String(item.publication_year) : '';
+    const nextYearText = item.publication_year !== null ? String(item.publication_year) : '';
     const nextStartedKey = isoTimestampToLocalDateKey(item.started_at);
     const nextFinishedKey = isoTimestampToLocalDateKey(item.finished_at);
     const prev = lastSyncedRef.current;
@@ -117,14 +108,10 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
     }
 
     if (item.title !== prev.title) {
-      setTitle((current) =>
-        current.trim() === prev.title.trim() ? item.title : current,
-      );
+      setTitle((current) => (current.trim() === prev.title.trim() ? item.title : current));
     }
     if (item.author !== prev.author) {
-      setAuthor((current) =>
-        current.trim() === prev.author.trim() ? item.author : current,
-      );
+      setAuthor((current) => (current.trim() === prev.author.trim() ? item.author : current));
     }
     if (nextYearText !== prev.publicationYear) {
       setPublicationYear((current) =>
@@ -138,19 +125,13 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
       setStatus((current) => (current === prev.status ? item.status : current));
     }
     if (nextStartedKey !== prev.startedDate) {
-      setStartedDate((current) =>
-        current === prev.startedDate ? nextStartedKey : current,
-      );
+      setStartedDate((current) => (current === prev.startedDate ? nextStartedKey : current));
     }
     if (nextFinishedKey !== prev.finishedDate) {
-      setFinishedDate((current) =>
-        current === prev.finishedDate ? nextFinishedKey : current,
-      );
+      setFinishedDate((current) => (current === prev.finishedDate ? nextFinishedKey : current));
     }
     if (item.notes !== prev.notes) {
-      setNotes((current) =>
-        isHydratingNotes || current === prev.notes ? item.notes : current,
-      );
+      setNotes((current) => (isHydratingNotes || current === prev.notes ? item.notes : current));
     }
 
     lastSyncedRef.current = {
@@ -450,9 +431,7 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
             disabled={isHydratingNotes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder={
-              isHydratingNotes
-                ? 'Cargando notas...'
-                : 'Resumen breve, ideas clave o contexto...'
+              isHydratingNotes ? 'Cargando notas...' : 'Resumen breve, ideas clave o contexto...'
             }
             className="resize-none text-sm"
           />

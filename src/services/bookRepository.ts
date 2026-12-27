@@ -2,11 +2,7 @@ import { invokeCommand } from '@/ipc/client';
 import { isValidCoverPreset } from '@/lib/coverPresets';
 import { formatLocalDateKey } from '@/lib/date';
 import { sanitizeFtsQuery } from '@/lib/text';
-import {
-  isSafeHttpUrl,
-  isSafeItemFilePath,
-  isSafeStoredCoverPath,
-} from '@/lib/validation';
+import { isSafeHttpUrl, isSafeItemFilePath, isSafeStoredCoverPath } from '@/lib/validation';
 import type {
   CommandPaletteSearchPayload,
   CreateItemInput,
@@ -23,11 +19,13 @@ import type {
   UpdateItemInput,
 } from '@/types/domain';
 
-export async function bootstrapLibrary(options: {
-  filter?: ItemFilter;
-  localDate?: string;
-  includeNotes?: boolean;
-} = {}): Promise<LibraryBootstrapPayload> {
+export async function bootstrapLibrary(
+  options: {
+    filter?: ItemFilter;
+    localDate?: string;
+    includeNotes?: boolean;
+  } = {},
+): Promise<LibraryBootstrapPayload> {
   return invokeCommand('db_bootstrap_library', {
     filter: options.filter,
     localDate: options.localDate ?? formatLocalDateKey(new Date()),
@@ -35,14 +33,22 @@ export async function bootstrapLibrary(options: {
   });
 }
 
-export async function getLibraryViewSnapshot(options: {
-  filter?: ItemFilter;
-  includeNotes?: boolean;
-} = {}): Promise<LibraryViewSnapshotPayload> {
+export async function getLibraryViewSnapshot(
+  options: {
+    filter?: ItemFilter;
+    includeNotes?: boolean;
+  } = {},
+): Promise<LibraryViewSnapshotPayload> {
   return invokeCommand('db_get_library_view_snapshot', {
     filter: options.filter,
     includeNotes: options.includeNotes ?? false,
   });
+}
+
+function clampSearchLimit(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0
+    ? Math.min(200, Math.floor(value))
+    : fallback;
 }
 
 export async function commandPaletteSearch(options: {
@@ -60,17 +66,13 @@ export async function commandPaletteSearch(options: {
       book_content: { hits: [], totalHits: 0, matchedBooks: 0 },
     };
   }
-  const safeLimit = (value: number | undefined, fallback: number): number =>
-    value !== undefined && Number.isFinite(value) && value >= 0
-      ? Math.min(200, Math.floor(value))
-      : fallback;
 
   return invokeCommand('db_command_palette_search', {
     query: options.query,
-    itemsLimit: safeLimit(options.itemsLimit, 25),
-    highlightsLimit: safeLimit(options.highlightsLimit, 8),
-    bookmarksLimit: safeLimit(options.bookmarksLimit, 8),
-    contentLimit: safeLimit(options.contentLimit, 6),
+    itemsLimit: clampSearchLimit(options.itemsLimit, 25),
+    highlightsLimit: clampSearchLimit(options.highlightsLimit, 8),
+    bookmarksLimit: clampSearchLimit(options.bookmarksLimit, 8),
+    contentLimit: clampSearchLimit(options.contentLimit, 6),
   });
 }
 
@@ -90,9 +92,7 @@ export async function getItemWithRelationsById(
   return invokeCommand('db_get_item_with_relations_by_id', { id });
 }
 
-export async function findItemsBySourceUrl(
-  sourceUrl: string,
-): Promise<LibraryItem[]> {
+export async function findItemsBySourceUrl(sourceUrl: string): Promise<LibraryItem[]> {
   if (!isSafeHttpUrl(sourceUrl)) {
     return [];
   }
@@ -133,10 +133,7 @@ export async function createItem(input: CreateItemInput): Promise<LibraryItem> {
   return invokeCommand('db_create_item', { input });
 }
 
-export async function updateItem(
-  id: string,
-  patch: UpdateItemInput,
-): Promise<LibraryItem | null> {
+export async function updateItem(id: string, patch: UpdateItemInput): Promise<LibraryItem | null> {
   if (patch.cover_path && !isSafeStoredCoverPath(patch.cover_path)) {
     throw new Error('Ruta de portada no permitida.');
   }
@@ -165,10 +162,7 @@ export async function updateItem(
   return invokeCommand('db_update_item', { id, patch });
 }
 
-export async function bulkUpdateItemsStatus(
-  ids: string[],
-  status: ItemStatus,
-): Promise<void> {
+export async function bulkUpdateItemsStatus(ids: string[], status: ItemStatus): Promise<void> {
   const uniqueIds = Array.from(new Set(ids));
   if (uniqueIds.length === 0) return;
   await invokeCommand('db_bulk_update_items_status', {
@@ -197,10 +191,7 @@ export async function saveReadingProgress(
   return invokeCommand('db_save_reading_progress', { input });
 }
 
-export async function searchItemsFts(
-  query: string,
-  limit = 40,
-): Promise<FtsSearchResult[]> {
+export async function searchItemsFts(query: string, limit = 40): Promise<FtsSearchResult[]> {
   if (!sanitizeFtsQuery(query)) {
     return [];
   }
