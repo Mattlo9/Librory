@@ -15,6 +15,7 @@
     "fmt": "bun fmt --no-script",
     "fmt:check": "bun fmt --no-script --check",
     "test": "bun test",
+    "test:isolate": "bun test --isolate",
     "test:check": "bun test --check",
     "tauri": "tauri"
   },
