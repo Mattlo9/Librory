@@ -77,6 +77,9 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
     };
   }, []);
 
+  const isFormSavingRef = useRef(false);
+  const skipNextPropSyncRef = useRef(false);
+
   // Reconcile incoming external updates only for fields the user has not dirtied locally.
   useEffect(() => {
     const nextYearText = item.publication_year !== null ? String(item.publication_year) : '';
@@ -85,6 +88,8 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
     const prev = lastSyncedRef.current;
 
     if (prev.id !== item.id) {
+      isFormSavingRef.current = false;
+      skipNextPropSyncRef.current = false;
       setTitle(item.title);
       setAuthor(item.author);
       setPublicationYear(nextYearText);
@@ -104,6 +109,15 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
         finishedDate: nextFinishedKey,
         notes: item.notes,
       };
+      return;
+    }
+
+    // Do not let this form's own optimistic update or error rollback clobber user edits.
+    if (isFormSavingRef.current) {
+      return;
+    }
+    if (skipNextPropSyncRef.current) {
+      skipNextPropSyncRef.current = false;
       return;
     }
 
@@ -217,6 +231,7 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
     }
 
     setSaveError(null);
+    isFormSavingRef.current = true;
     try {
       await updateItem.mutateAsync({
         id: item.id,
@@ -231,6 +246,17 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
           ...(hasNotesChanges ? { notes } : {}),
         },
       });
+      lastSyncedRef.current = {
+        id: item.id,
+        title: trimmedTitle,
+        author: author.trim(),
+        publicationYear: parsedYear !== null ? String(parsedYear) : '',
+        type,
+        status,
+        startedDate,
+        finishedDate,
+        notes: hasNotesChanges ? notes : lastSyncedRef.current.notes,
+      };
       setSavedNotice(true);
       if (savedTimerRef.current !== null) {
         window.clearTimeout(savedTimerRef.current);
@@ -240,7 +266,10 @@ export const InspectorMetadataForm = memo(function InspectorMetadataForm({
         savedTimerRef.current = null;
       }, 1800);
     } catch (err) {
+      skipNextPropSyncRef.current = true;
       setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      isFormSavingRef.current = false;
     }
   }
 

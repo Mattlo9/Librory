@@ -62,8 +62,12 @@ function reviewSessionReducer(
       const inQueueIds = new Set<string>();
       const nextQueue: FlashcardWithItem[] = [];
 
+      const canPruneMissing = action.dueCards.length < 200;
       for (const existing of state.queue) {
         const refreshed = dueById.get(existing.id);
+        if (!refreshed && canPruneMissing) {
+          continue;
+        }
         nextQueue.push(refreshed ?? existing);
         inQueueIds.add(existing.id);
       }

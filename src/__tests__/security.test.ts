@@ -29,7 +29,7 @@ import {
   sanitizeNoteFilename,
   sanitizeNoteFolder,
 } from '@/lib/validation';
-import { sanitizeChapterMarkupToHtml } from '@/services/epubSanitizer';
+import { parseChapterDocument, sanitizeChapterMarkupToHtml } from '@/services/epubSanitizer';
 import { buildEpubAssetUrl } from '@/services/fileService';
 import type { FlashcardWithItem, NoteWithItem, ShelfWithCount } from '@/types/domain';
 import {
@@ -625,9 +625,59 @@ describe('Audit Hardening Regression Suite (SEC-05..SEC-30)', () => {
     expect(stripComments('const url = "https://example.org/a"; // trailing\n')).toContain(
       'https://example.org/a',
     );
+    expect(stripComments('const re = /\\/*/; const x = __TAURI_INTERNALS__;')).toContain(
+      '__TAURI_INTERNALS__',
+    );
     expect(findRawIpcBypasses()).toEqual([]);
     expect(verifyCapabilitiesConfig()).toEqual([]);
     expect(verifyTauriSecurityConfig()).toEqual([]);
+
+    const tmpIpc = mkdtempSync(join(tmpdir(), 'librory-ipc-multi-'));
+    try {
+      mkdirSync(join(tmpIpc, 'src'), { recursive: true });
+      writeFileSync(
+        join(tmpIpc, 'src', 'bad1.ts'),
+        "import type { Foo } from './foo';\nimport { invoke } from '@tauri-apps/api/core';\nexport const a = invoke;\n",
+      );
+      writeFileSync(
+        join(tmpIpc, 'src', 'bad2.ts'),
+        "import { foo } from './foo';\nimport { invoke } from '@tauri-apps/api/core';\nexport const b = [foo, invoke];\n",
+      );
+      writeFileSync(
+        join(tmpIpc, 'src', 'ok.ts'),
+        "import * as foo from './foo';\nimport { convertFileSrc } from '@tauri-apps/api/core';\nexport const c = [foo, convertFileSrc];\n",
+      );
+      const bypasses = findRawIpcBypasses(tmpIpc);
+      expect(bypasses.some((v) => v.includes('bad1.ts'))).toBe(true);
+      expect(bypasses.some((v) => v.includes('bad2.ts'))).toBe(true);
+      expect(bypasses.some((v) => v.includes('ok.ts'))).toBe(false);
+    } finally {
+      rmSync(tmpIpc, { recursive: true, force: true });
+    }
+
+    // Standalone SVG spine document must sanitize scripts while preserving raster <image> as <img>.
+    const svgWin = new Window();
+    try {
+      const svgMarkup =
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><script>alert(1)</script><image xlink:href="cover.png"/></svg>';
+      const svgDoc = parseChapterDocument(
+        svgMarkup,
+        new svgWin.DOMParser() as unknown as DOMParser,
+      );
+      const sanitizedSvg = sanitizeChapterMarkupToHtml(
+        svgDoc,
+        'OEBPS/cover.svg',
+        (zipPath) => `librory-book://localhost/epub/item/asset/${zipPath}`,
+        svgWin.document as unknown as Document,
+      );
+      expect(sanitizedSvg).not.toContain('<script');
+      expect(sanitizedSvg).not.toContain('alert(1)');
+      expect(sanitizedSvg).toContain(
+        '<img src="librory-book://localhost/epub/item/asset/OEBPS/cover.png"',
+      );
+    } finally {
+      svgWin.close();
+    }
 
     const tmp = mkdtempSync(join(tmpdir(), 'librory-smoke-sec-'));
     try {

@@ -51,7 +51,7 @@ export function useSearchHighlightsFts(
     queryKey: queryKeys.searchHighlightsFts(normalized, color, itemId, limit),
     queryFn: () => searchHighlightsFts(query, { color, itemId, limit }),
     enabled: tauriActive && enabled && normalized.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: normalized.length > 0 ? keepPreviousData : undefined,
     gcTime: FTS_GC_TIME,
   });
 }

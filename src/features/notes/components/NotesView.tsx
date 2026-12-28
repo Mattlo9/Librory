@@ -98,6 +98,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
   const [draft, setDraft] = useState<NoteDraft | null>(null);
   const [tagInput, setTagInput] = useState('');
   const [notePendingDelete, setNotePendingDelete] = useState<NoteMetaWithItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const noteDetailQuery = useNoteDetail(selectedNoteId);
@@ -222,6 +223,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     discardAndWait,
     getPendingPatch,
     getNoteStatus,
+    getGlobalStatus,
   } = useNoteAutosave({
     persist: (noteId, patch) => updateMutateAsyncRef.current({ id: noteId, patch }),
     onOptimisticPatch: applyOptimisticCachePatch,
@@ -237,11 +239,12 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
       const f = note.folder.trim();
       if (f) folderSet.add(f);
     }
-    return Array.from(folderSet).sort(FOLDER_COLLATOR.compare);
+    return Array.from(folderSet).toSorted(FOLDER_COLLATOR.compare);
   }, [allNotes]);
 
   const titleLookup = useMemo(() => {
     const map = new Map<string, NoteMetaWithItem>();
+    const bookMap = new Map<string, PomodoroBookOption>();
     const titles = new Set<string>();
     for (const note of allNotes) {
       const key = note.title.trim().toLowerCase();
@@ -252,8 +255,17 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         }
       }
     }
-    return { map, titles };
-  }, [allNotes]);
+    for (const book of bookOptions) {
+      const key = book.title.trim().toLowerCase();
+      if (key) {
+        titles.add(key);
+        if (!bookMap.has(key)) {
+          bookMap.set(key, book);
+        }
+      }
+    }
+    return { map, bookMap, titles };
+  }, [allNotes, bookOptions]);
 
   const sourcePool = useMemo(() => {
     if (isSearching) {
@@ -286,6 +298,10 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
 
   useEffect(() => {
     if (!pendingNoteId) return;
+    if (pendingNoteId === selectedNoteIdRef.current) {
+      clearPendingNoteId();
+      return;
+    }
     void flushPendingSave();
     draftRef.current = null;
     setDraft(null);
@@ -346,8 +362,16 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
     draftRef.current = nextDraft;
     setDraft(nextDraft);
     setTagInput('');
-    setSaveStatus(getNoteStatus(selectedNote.id));
-  }, [selectedNote, selectedNoteId, getPendingPatch, getNoteStatus, setSaveStatus]);
+    const nextStatus = getNoteStatus(selectedNote.id);
+    setSaveStatus(getGlobalStatus() === 'error' ? 'error' : nextStatus);
+  }, [
+    selectedNote,
+    selectedNoteId,
+    getPendingPatch,
+    getNoteStatus,
+    getGlobalStatus,
+    setSaveStatus,
+  ]);
 
   const draftContent = draft?.content ?? '';
   const deferredPreviewContent = useDeferredValue(draftContent);
@@ -460,15 +484,21 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
 
   const handleWikilinkClickImpl = useCallback(
     async (target: string) => {
-      const match = titleLookup.map.get(target.trim().toLowerCase());
+      const normalized = target.trim().toLowerCase();
+      const match = titleLookup.map.get(normalized);
       if (match) {
         selectNote(match.id);
+        return;
+      }
+      const bookMatch = titleLookup.bookMap.get(normalized);
+      if (bookMatch) {
+        onOpenItem(bookMatch.id);
         return;
       }
       await handleCreateNote(target);
       showFeedback(`Nota creada: [[${target}]]`);
     },
-    [titleLookup.map, selectNote, handleCreateNote, showFeedback],
+    [titleLookup.map, titleLookup.bookMap, selectNote, onOpenItem, handleCreateNote, showFeedback],
   );
 
   const handleWikilinkClickRef = useRef(handleWikilinkClickImpl);
@@ -965,6 +995,7 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
         onOpenChange={(open) => {
           if (!open && !deleteNoteMutation.isPending) {
             setNotePendingDelete(null);
+            setDeleteError(null);
           }
         }}
         title="Eliminar nota"
@@ -973,16 +1004,26 @@ export function NotesView({ onOpenItem, onOpenReader }: NotesViewProps) {
             ? `Se eliminará permanentemente la nota "${notePendingDelete.title}".`
             : ''
         }
+        errorMessage={deleteError}
         isPending={deleteNoteMutation.isPending}
         onConfirm={async () => {
           if (!notePendingDelete) return;
           const deleteId = notePendingDelete.id;
-          await discardAndWait(deleteId);
-          await deleteNoteMutation.mutateAsync(deleteId);
-          setNotePendingDelete(null);
-          if (selectedNoteId === deleteId) {
-            draftRef.current = null;
-            setSelectedNoteId(null);
+          const savedPatch = getPendingPatch(deleteId);
+          setDeleteError(null);
+          try {
+            await discardAndWait(deleteId);
+            await deleteNoteMutation.mutateAsync(deleteId);
+            setNotePendingDelete(null);
+            if (selectedNoteId === deleteId) {
+              draftRef.current = null;
+              setSelectedNoteId(null);
+            }
+          } catch (err) {
+            if (savedPatch) {
+              scheduleSave(deleteId, savedPatch);
+            }
+            setDeleteError(err instanceof Error ? err.message : 'No se pudo eliminar la nota.');
           }
         }}
       />

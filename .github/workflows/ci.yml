@@ -86,6 +86,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
 
       - name: Cache Bun dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -164,7 +166,7 @@ jobs:
           STATUS=0
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked --message-format=json -- -D warnings > /tmp/clippy.jsonl || STATUS=$?
           jq -r 'select(.reason == "compiler-message" and (.message.level == "error" or .message.level == "warning")) | .message.rendered' /tmp/clippy.jsonl
-          jq -r 'select(.reason == "compiler-message" and .message.level == "error") | (.message.spans | map(select(.is_primary)) | first) as $s | if $s then "::error file=\($s.file_name),line=\($s.line_start)::\(.message.message)" else "::error::\(.message.message)" end' /tmp/clippy.jsonl
+          jq -r 'select(.reason == "compiler-message" and .message.level == "error") | (.message.spans | map(select(.is_primary)) | first) as $s | if $s then "::error file=\(if ($s.file_name | startswith("src-tauri/")) then $s.file_name else "src-tauri/\($s.file_name)" end),line=\($s.line_start)::\(.message.message)" else "::error::\(.message.message)" end' /tmp/clippy.jsonl
           exit "$STATUS"
 
       - name: Rust tests

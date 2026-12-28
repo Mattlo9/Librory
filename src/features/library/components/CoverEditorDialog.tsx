@@ -182,9 +182,11 @@ function clampZoom(value: number): number {
 function CoverEditorBody({
   item,
   onClose,
+  onSavingChange,
 }: {
   item: LibraryItemWithRelations;
   onClose: () => void;
+  onSavingChange: (saving: boolean) => void;
 }) {
   const saveCustomCover = useSaveCustomItemCover();
   const applyPreset = useApplyItemCoverPreset();
@@ -250,6 +252,15 @@ function CoverEditorBody({
 
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    onSavingChange(isSaving);
+    return () => onSavingChange(false);
+  }, [isSaving, onSavingChange]);
+
+  const initialLoadItemIdRef = useRef<string | null>(null);
+  const existingCoverAssetUrlRef = useRef<string | null>(existingCoverAssetUrl);
+  existingCoverAssetUrlRef.current = existingCoverAssetUrl;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewFrameRef = useRef<HTMLDivElement | null>(null);
@@ -422,7 +433,13 @@ function CoverEditorBody({
   }, [releaseCanvasCaches]);
 
   const loadImageBytes = useCallback(
-    async (bytes: Uint8Array, { markDirty }: { markDirty: boolean }): Promise<boolean> => {
+    async (
+      bytes: Uint8Array,
+      {
+        markDirty,
+        switchToImageTab = markDirty,
+      }: { markDirty: boolean; switchToImageTab?: boolean },
+    ): Promise<boolean> => {
       if (bytes.byteLength === 0) return false;
       if (bytes.byteLength > MAX_UPLOAD_BYTES) {
         setError('La imagen supera el tamaño máximo permitido (15 MB).');
@@ -453,7 +470,9 @@ function CoverEditorBody({
         setFitMode(smartFit === 'contain-blur' ? 'contain' : 'fill');
         setBackdropMode('blur');
         setZoom(1);
-        setActiveTab('image');
+        if (switchToImageTab) {
+          setActiveTab('image');
+        }
         if (markDirty) {
           setImageDirty(true);
         }
@@ -472,16 +491,20 @@ function CoverEditorBody({
     [replaceBitmap],
   );
 
-  // Load current stored cover via assetUrl first, falling back to binary IPC.
+  // Load current stored cover at most once per item.id so async URL/nonce changes never clobber user edits.
   useEffect(() => {
     if (!item.cover_path || !isTauriRuntime()) return;
+    if (initialLoadItemIdRef.current === item.id) return;
+    initialLoadItemIdRef.current = item.id;
     let cancelled = false;
+    const startToken = loadTokenRef.current;
     setImageLoading(true);
 
     const loadExistingCover = async (): Promise<Uint8Array | null> => {
-      if (existingCoverAssetUrl) {
+      const assetUrl = existingCoverAssetUrlRef.current;
+      if (assetUrl) {
         try {
-          const response = await fetch(existingCoverAssetUrl);
+          const response = await fetch(assetUrl);
           if (response.ok) {
             const buffer = await response.arrayBuffer();
             if (buffer.byteLength > 0) {
@@ -497,21 +520,21 @@ function CoverEditorBody({
 
     void loadExistingCover()
       .then((bytes) => {
-        if (cancelled || !bytes) {
-          if (!cancelled) setImageLoading(false);
+        if (cancelled || loadTokenRef.current !== startToken || !bytes) {
+          if (!cancelled && loadTokenRef.current === startToken) setImageLoading(false);
           return;
         }
-        return loadImageBytes(bytes, { markDirty: false });
+        return loadImageBytes(bytes, { markDirty: false, switchToImageTab: false });
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && loadTokenRef.current === startToken) {
           setImageLoading(false);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [existingCoverAssetUrl, item.cover_path, loadImageBytes]);
+  }, [item.cover_path, item.id, loadImageBytes]);
 
   // Render live 2:3 preview canvas whenever image or framing controls change.
   useEffect(() => {
@@ -1703,6 +1726,7 @@ export const CoverEditorDialog = memo(function CoverEditorDialog({
 }: CoverEditorDialogProps) {
   const detailQuery = useItemDetail(itemId);
   const item = itemId ? detailQuery.data : null;
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (itemId && !detailQuery.isLoading && detailQuery.data === null) {
@@ -1714,11 +1738,11 @@ export const CoverEditorDialog = memo(function CoverEditorDialog({
     <Dialog
       open={Boolean(itemId)}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !isSaving) onClose();
       }}
     >
       {item ? (
-        <CoverEditorBody key={item.id} item={item} onClose={onClose} />
+        <CoverEditorBody key={item.id} item={item} onClose={onClose} onSavingChange={setIsSaving} />
       ) : itemId ? (
         <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>

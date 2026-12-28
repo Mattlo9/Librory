@@ -503,6 +503,22 @@ describe('Deduplicating lazy localStorage adapter (DATA-01)', () => {
       const writesBeforeNoop = mockC.getSetCalls();
       usePreferencesStore.getState().setCoverSize(180);
       expect(mockC.getSetCalls()).toBe(writesBeforeNoop);
+
+      // Coalesced write A -> B -> A must cancel pending overwrite B so flush persists A.
+      const mockD = createCountingStorage();
+      g.localStorage = mockD.storage;
+      g.window = { localStorage: mockD.storage };
+      const { createDedupLocalStorage: createDedup, flushDedupLocalStorageWrites: flushDedup } =
+        await import('@/store/persistStorage');
+      const coalesced = createDedup<{ count: number }>({ coalesceMs: 50 });
+      const valA = { state: { count: 1 }, version: 1 };
+      const valB = { state: { count: 2 }, version: 1 };
+      coalesced.setItem('coal-key', valA);
+      flushDedup();
+      coalesced.setItem('coal-key', valB);
+      coalesced.setItem('coal-key', valA);
+      flushDedup();
+      expect(JSON.parse(mockD.backing.get('coal-key') ?? '{}')).toEqual(valA);
     } finally {
       if (prevLocalStorage === undefined) delete g.localStorage;
       else g.localStorage = prevLocalStorage;

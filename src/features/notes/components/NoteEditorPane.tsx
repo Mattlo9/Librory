@@ -772,7 +772,17 @@ export const NoteEditorPane = memo(function NoteEditorPane({
                   syncSelection(e.currentTarget);
                 }}
                 placeholder="Escribe tus notas en Markdown... Usa [[Nombre de nota]] para enlazar notas o - [ ] para checklists."
+                role="combobox"
+                aria-autocomplete="list"
                 aria-label="Contenido Markdown de la nota"
+                aria-haspopup="listbox"
+                aria-expanded={isWikilinkMenuOpen}
+                aria-controls={isWikilinkMenuOpen ? menuId : undefined}
+                aria-activedescendant={
+                  isWikilinkMenuOpen && wikilinkSuggestions.length > 0
+                    ? `${menuId}-option-${clampedActiveIndex}`
+                    : undefined
+                }
                 className="scrollbar-subtle h-full w-full resize-none bg-background px-6 py-5 font-mono text-[13px] leading-relaxed text-foreground placeholder:text-muted-foreground/50 outline-none"
               />
               {isWikilinkMenuOpen && activeWikilinkQuery ? (

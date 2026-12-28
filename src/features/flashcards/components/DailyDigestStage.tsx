@@ -189,9 +189,12 @@ export const DailyDigestStage = memo(function DailyDigestStage({
     }));
   }, [updateDigestState]);
 
+  const quickAddSubmittingRef = useRef(false);
+
   const handleQuickAddFlashcard = useCallback(
     async (entry: HighlightWithItem) => {
-      if (createFlashcard.isPending) return;
+      if (quickAddSubmittingRef.current || createFlashcard.isPending) return;
+      quickAddSubmittingRef.current = true;
       setQuickAddError(null);
       try {
         await createFlashcard.mutateAsync({
@@ -208,6 +211,8 @@ export const DailyDigestStage = memo(function DailyDigestStage({
         markReviewedAndAdvance(entry.id);
       } catch (err) {
         setQuickAddError(err instanceof Error ? err.message : String(err));
+      } finally {
+        quickAddSubmittingRef.current = false;
       }
     },
     [createFlashcard, localDate, markReviewedAndAdvance],

@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const MIN_CALENDAR_YEAR: i64 = 1970;
 pub const MAX_CALENDAR_YEAR: i64 = 2200;
 const DAYS_1900_MIN: i64 = -25_567; // 1900-01-01
-const DAYS_2300_MAX: i64 = 120_895; // 2300-12-31
+const DAYS_2300_MAX: i64 = 120_894; // 2300-12-31
 
 pub fn is_leap_year(year: i64) -> bool {
     (year.rem_euclid(4) == 0 && year.rem_euclid(100) != 0) || year.rem_euclid(400) == 0
@@ -194,6 +194,9 @@ mod tests {
         assert!(add_days_to_iso_date("2026-12-14", i64::MAX).is_err());
         assert!(days_to_iso_date(i64::MAX).is_err());
         assert!(days_to_iso_date(i64::MIN).is_err());
+        assert_eq!(days_to_iso_date(120_894).unwrap(), "2300-12-31");
+        assert!(days_to_iso_date(120_895).is_err());
+        assert!(ymd_to_days(2301, 1, 1).is_err());
     }
 
     #[test]

@@ -207,7 +207,10 @@ pub fn search_flashcards_fts(
     };
     let preview_today = match resolved_local_date.as_deref() {
         Some(d) => d.to_string(),
-        None => resolve_today_local(conn, filters.local_date.filter(|s| !s.trim().is_empty()))?,
+        None => resolve_today_local(
+            conn,
+            filters.local_date.map(str::trim).filter(|s| !s.is_empty()),
+        )?,
     };
     let preview_today_days = time::parse_iso_date_to_days(&preview_today).unwrap_or(0);
     let safe_limit = clamp_limit(limit, 50, 200);
@@ -838,12 +841,13 @@ pub fn get_flashcard_stats(
             .prepare_cached(
                 "SELECT DISTINCT local_date
                  FROM flashcard_reviews
+                 WHERE local_date <= ?1
                  ORDER BY local_date DESC
                  LIMIT 1000",
             )
             .map_err(|err| AppError::from_sqlite("Error preparando racha de repaso", err))?;
         let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
+            .query_map(params![local_date], |r| r.get::<_, String>(0))
             .map_err(|err| AppError::from_sqlite("Error consultando racha de repaso", err))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|err| AppError::from_sqlite("Error leyendo racha de repaso", err))?

@@ -86,7 +86,13 @@ impl ReaderPool {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.available.push(conn);
+        if guard.total_open > 0 {
+            guard.available.push(conn);
+        } else {
+            drop(guard);
+            drop(conn);
+            return;
+        }
         self.condvar.notify_all();
     }
 
@@ -223,6 +229,10 @@ impl DbPool {
         })
     }
 
+    pub(crate) fn db_path(&self) -> Option<&Path> {
+        self.db_path.as_deref()
+    }
+
     /// Creates an in-memory `DbPool` where reads cleanly reuse the single writer connection.
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, AppError> {
@@ -357,9 +367,30 @@ impl DbPool {
         let mut writer_guard = self.lock_writer_recovered();
         self.readers.pause_and_drain(Duration::from_secs(5))?;
 
-        // Flush WAL and release the writer OS file handle completely before renaming on Windows.
+        // Flush WAL completely and verify no frames remain uncheckpointed before deleting sidecars.
         if let Some(conn) = writer_guard.as_ref() {
-            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            let checkpoint_res = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            });
+            match checkpoint_res {
+                Ok((0, log, checkpointed)) if log < 0 || checkpointed >= log => {}
+                _ => {
+                    if self
+                        .readers
+                        .reopen_and_resume(db_path, self.read_pool_size)
+                        .is_err()
+                    {
+                        self.readers.resume_empty();
+                    }
+                    return Err(AppError::database(
+                        "No se pudo vaciar el registro WAL antes de restaurar; cierra otros procesos que usen la base de datos e inténtalo de nuevo.",
+                    ));
+                }
+            }
         }
         let _ = writer_guard.take();
 
@@ -543,8 +574,15 @@ impl DbPool {
     /// Releases pooled WAL readers and executes incremental vacuum, `PRAGMA optimize`,
     /// and `PRAGMA wal_checkpoint(TRUNCATE)` cleanly on shutdown.
     pub fn shutdown_maintenance(&self) {
-        self.readers.drain();
+        // Lock ordering: always `writer` -> `readers`.
         let writer_guard = self.lock_writer_recovered();
+        if self
+            .readers
+            .pause_and_drain(Duration::from_secs(2))
+            .is_err()
+        {
+            self.readers.drain();
+        }
         if let Some(writer) = writer_guard.as_ref() {
             let _ = writer.execute_batch(
                 "PRAGMA incremental_vacuum(64);

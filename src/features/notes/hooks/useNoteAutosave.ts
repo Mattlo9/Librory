@@ -78,8 +78,14 @@ export function useNoteAutosave({
     async (noteId: string) => {
       clearDebounce();
       await queueRef.current?.discardAndWait(noteId);
+      if (queueRef.current?.hasPendingWork()) {
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          void queueRef.current?.flushAll();
+        }, debounceMs);
+      }
     },
-    [clearDebounce],
+    [clearDebounce, debounceMs],
   );
 
   const getPendingPatch = useCallback(
@@ -89,6 +95,11 @@ export function useNoteAutosave({
 
   const getNoteStatus = useCallback(
     (noteId: string): NoteAutosaveStatus => queueRef.current?.getNoteStatus(noteId) ?? 'saved',
+    [],
+  );
+
+  const getGlobalStatus = useCallback(
+    (): NoteAutosaveStatus => queueRef.current?.computeGlobalStatus() ?? 'saved',
     [],
   );
 
@@ -106,11 +117,13 @@ export function useNoteAutosave({
 
     window.addEventListener('beforeunload', triggerImmediateFlush);
     window.addEventListener('pagehide', triggerImmediateFlush);
+    window.addEventListener('blur', triggerImmediateFlush);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.removeEventListener('beforeunload', triggerImmediateFlush);
       window.removeEventListener('pagehide', triggerImmediateFlush);
+      window.removeEventListener('blur', triggerImmediateFlush);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       clearDebounce();
       void queueRef.current?.flushAll();
@@ -125,5 +138,6 @@ export function useNoteAutosave({
     discardAndWait,
     getPendingPatch,
     getNoteStatus,
+    getGlobalStatus,
   };
 }

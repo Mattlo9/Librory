@@ -1,10 +1,8 @@
 import { LayoutGrid, List, Monitor, Moon, Sun } from 'lucide-react';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { SORT_OPTION_LABELS } from '@/lib/text';
+import { SORT_OPTION_LABELS, SORT_OPTIONS } from '@/lib/text';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import type { SortOption, ThemePreference, ViewMode } from '@/types/domain';
-
-const SORT_OPTIONS: SortOption[] = ['created_desc', 'title_asc', 'author_asc'];
 
 export function AppearanceSettingsSection() {
   const theme = usePreferencesStore((s) => s.theme);

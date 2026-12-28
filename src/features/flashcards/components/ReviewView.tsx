@@ -16,7 +16,8 @@ import {
   useFlashcardStats,
 } from '@/features/flashcards/hooks/useFlashcards';
 import { exportFlashcardsToAnkiTsv } from '@/features/flashcards/lib/ankiExport';
-import { formatLocalDateKey } from '@/lib/date';
+import { usePomodoroBookOptions } from '@/features/stats/hooks/useStudyStats';
+import { useLocalDateKey } from '@/hooks/useLocalDateKey';
 import { cn } from '@/lib/utils';
 import type { FlashcardWithItem } from '@/types/domain';
 
@@ -31,7 +32,7 @@ const TITLE_COLLATOR = new Intl.Collator('es', { sensitivity: 'base' });
 const EMPTY_FLASHCARDS: FlashcardWithItem[] = [];
 
 export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
-  const localDate = formatLocalDateKey(new Date());
+  const localDate = useLocalDateKey();
   const [activeTab, setActiveTab] = useState<ReviewTab>('session');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
@@ -69,6 +70,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
   const statsQuery = useFlashcardStats(localDate, true);
   const allCardsQuery = useFlashcardsList(activeTab === 'deck');
   const dueCardsQuery = useDueFlashcards(localDate, selectedItemId, true);
+  const allBooksQuery = usePomodoroBookOptions(true);
 
   const stats = statsQuery.data;
   const allCards = allCardsQuery.data ?? EMPTY_FLASHCARDS;
@@ -76,26 +78,39 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
   const hasLoadedAllCards = allCardsQuery.data !== undefined;
 
   const bookOptions = useMemo(() => {
-    const source = hasLoadedAllCards ? allCards : dueCards;
     const byId = new Map<string, string>();
-    for (const c of source) {
+    for (const book of allBooksQuery.data ?? []) {
+      if (book.id && book.title && !byId.has(book.id)) {
+        byId.set(book.id, book.title);
+      }
+    }
+    const cardSource = hasLoadedAllCards ? allCards : dueCards;
+    for (const c of cardSource) {
       if (c.item_id && c.item_title && !byId.has(c.item_id)) {
         byId.set(c.item_id, c.item_title);
       }
     }
     return Array.from(byId.entries())
       .map(([id, title]) => ({ id, title }))
-      .sort((a, b) => TITLE_COLLATOR.compare(a.title, b.title));
-  }, [hasLoadedAllCards, allCards, dueCards]);
+      .toSorted((a, b) => TITLE_COLLATOR.compare(a.title, b.title));
+  }, [allBooksQuery.data, hasLoadedAllCards, allCards, dueCards]);
 
   const activeCardCountForAnki = useMemo(() => {
     if (!hasLoadedAllCards) {
+      if (selectedItemId) return dueCards.filter((c) => c.is_suspended === 0).length || -1;
       return Math.max(0, (stats?.totalCards ?? 0) - (stats?.suspendedCards ?? 0));
     }
     const active = allCards.filter((c) => c.is_suspended === 0);
     if (!selectedItemId) return active.length;
     return active.filter((c) => c.item_id === selectedItemId).length;
-  }, [hasLoadedAllCards, allCards, selectedItemId, stats?.totalCards, stats?.suspendedCards]);
+  }, [
+    hasLoadedAllCards,
+    allCards,
+    dueCards,
+    selectedItemId,
+    stats?.totalCards,
+    stats?.suspendedCards,
+  ]);
 
   const handleOpenCreateNew = useCallback(() => {
     setEditingCard(null);
@@ -244,7 +259,7 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {bookOptions.length > 0 ? (
+          {bookOptions.length > 0 || selectedItemId !== null ? (
             <select
               aria-label="Filtrar repaso por libro"
               value={selectedItemId ?? 'all'}
@@ -252,6 +267,9 @@ export function ReviewView({ onOpenItem, onOpenInReader }: ReviewViewProps) {
               className="h-8 max-w-[200px] rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:border-ring"
             >
               <option value="all">Todos los libros</option>
+              {selectedItemId && !bookOptions.some((b) => b.id === selectedItemId) ? (
+                <option value={selectedItemId}>Libro seleccionado</option>
+              ) : null}
               {bookOptions.map((book) => (
                 <option key={book.id} value={book.id}>
                   {book.title}

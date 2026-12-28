@@ -225,11 +225,12 @@ export const BookCard = memo(function BookCard({
         </div>
       </div>
 
-      <div
+      <button
+        type="button"
         onClick={handleOpenDetails}
         onDoubleClick={selectionActive || !canDoubleClickRead ? undefined : handleDoubleClick}
         title={hoverHint}
-        className="cursor-pointer space-y-0.5 pt-1"
+        className="block w-full cursor-pointer space-y-0.5 pt-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded-sm"
       >
         <p className="line-clamp-2 font-sans text-[13px] font-medium leading-snug tracking-tight text-foreground transition-colors group-hover:text-accent-brand group-focus-within:text-accent-brand">
           {item.title}
@@ -251,7 +252,7 @@ export const BookCard = memo(function BookCard({
             ) : null}
           </div>
         ) : null}
-      </div>
+      </button>
     </div>
   );
 });

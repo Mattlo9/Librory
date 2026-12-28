@@ -25,7 +25,7 @@ export function useBookContentSearch(filter: BookContentSearchFilter, enabled = 
     ),
     queryFn: () => searchBookContentFts(filter),
     enabled: tauriActive && enabled && normalizedQuery.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: normalizedQuery.length > 0 ? keepPreviousData : undefined,
     gcTime: FTS_GC_TIME,
   });
 }
@@ -61,7 +61,7 @@ export function useInfiniteBookContentSearch(
       return loaded < lastPage.totalHits ? loaded : undefined;
     },
     enabled: tauriActive && enabled && normalizedQuery.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: normalizedQuery.length > 0 ? keepPreviousData : undefined,
     gcTime: FTS_GC_TIME,
   });
 }

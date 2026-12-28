@@ -196,6 +196,14 @@ describe('wikilinkAutocomplete helpers', () => {
     const applied = applyWikilinkSuggestion(source, trigger!, 'Arquitectura [v2]\nFinal');
     expect(applied.content).toBe('Comparar con [[Arquitectura v2 Final]] ahora mismo');
     expect(applied.cursorPosition).toBe('Comparar con [[Arquitectura v2 Final]]'.length);
+
+    // Editing inside an existing `[[...]]` pair must consume the trailing `]]` instead of creating `]]]]`.
+    const inside = 'Ver [[Sist]] aquí';
+    const insideTrigger = detectActiveWikilinkQuery(inside, 10);
+    expect(insideTrigger).not.toBeNull();
+    const insideApplied = applyWikilinkSuggestion(inside, insideTrigger!, 'Sistemas');
+    expect(insideApplied.content).toBe('Ver [[Sistemas]] aquí');
+    expect(insideApplied.cursorPosition).toBe('Ver [[Sistemas]]'.length);
   });
 });
 

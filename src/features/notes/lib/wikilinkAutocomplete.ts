@@ -217,7 +217,9 @@ export function applyWikilinkSuggestion(
     .replace(/\s+/g, ' ')
     .trim();
   const inserted = `[[${safeTitle}]]`;
-  const nextContent = content.slice(0, trigger.start) + inserted + content.slice(trigger.end);
+  const trailingClose = content.startsWith(']]', trigger.end) ? 2 : 0;
+  const nextContent =
+    content.slice(0, trigger.start) + inserted + content.slice(trigger.end + trailingClose);
   return {
     content: nextContent,
     cursorPosition: trigger.start + inserted.length,

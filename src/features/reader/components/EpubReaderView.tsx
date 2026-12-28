@@ -90,6 +90,7 @@ interface EpubReaderViewProps {
   jumpNonce?: number;
   paneRole?: 'primary' | 'secondary';
   isFocused?: boolean;
+  isVisible?: boolean;
   embedded?: boolean;
   compact?: boolean;
   syncReadingProgress?: boolean;
@@ -392,6 +393,7 @@ export function EpubReaderView({
   jumpNonce,
   paneRole = 'primary',
   isFocused = true,
+  isVisible = true,
   embedded = false,
   compact = false,
   syncReadingProgress = true,
@@ -457,8 +459,11 @@ export function EpubReaderView({
   const pendingHighlightJumpRef = useRef<string | null>(null);
   const pendingBookmarkScrollRatioRef = useRef<number | null>(null);
   const pendingInitialScrollRef = useRef<boolean>(true);
-  const initialRestoreDoneRef = useRef<boolean>(false);
+  const [initialRestoreDone, setInitialRestoreDone] = useState(false);
   const lastInitialPageKeyRef = useRef<string>(`${initialPage ?? ''}:${jumpNonce ?? 0}`);
+  const lastScrollTopRef = useRef<number>(0);
+  const lastScrollRatioRef = useRef<number>(0);
+  const prevIsVisibleRef = useRef<boolean>(isVisible);
   const scrollTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const activeHighlightTimerRef = useRef<number | null>(null);
@@ -474,7 +479,7 @@ export function EpubReaderView({
   const { isSavingProgress, flushPendingProgress, toggleFinished } = useReaderProgress({
     item,
     enabled: isReadableEpub && syncReadingProgress,
-    ready: Boolean(manifest && initialRestoreDoneRef.current),
+    ready: Boolean(manifest && initialRestoreDone),
     currentPage: currentChapterNumber,
     pageCount: manifest?.chapterCount ?? 0,
   });
@@ -559,7 +564,7 @@ export function EpubReaderView({
     }
 
     let cancelled = false;
-    initialRestoreDoneRef.current = false;
+    setInitialRestoreDone(false);
     setLoadingManifest(true);
     setBookError(null);
 
@@ -583,19 +588,19 @@ export function EpubReaderView({
 
   // Restore initial chapter once manifest + library record arrive.
   useEffect(() => {
-    if (!manifest || !item || initialRestoreDoneRef.current) return;
+    if (!manifest || !item || initialRestoreDone) return;
     const targetPage = initialPage ?? (item.current_page > 0 ? item.current_page : 1);
     const clampedIndex = clampChapterIndex(targetPage - 1, manifest.chapterCount);
     setChapterIndex(clampedIndex);
     lastInitialPageKeyRef.current = `${initialPage ?? ''}:${jumpNonce ?? 0}`;
-    initialRestoreDoneRef.current = true;
+    setInitialRestoreDone(true);
     pendingInitialScrollRef.current = syncReadingProgress && initialPage === undefined;
-  }, [manifest, item, initialPage, jumpNonce, syncReadingProgress]);
+  }, [manifest, item, initialPage, initialRestoreDone, jumpNonce, syncReadingProgress]);
 
   useEffect(() => {
     const key = `${initialPage ?? ''}:${jumpNonce ?? 0}`;
     if (
-      !initialRestoreDoneRef.current ||
+      !initialRestoreDone ||
       !manifest ||
       initialPage === undefined ||
       key === lastInitialPageKeyRef.current
@@ -612,7 +617,7 @@ export function EpubReaderView({
     }
     pendingScrollRef.current = null;
     setChapterIndex(clampChapterIndex(initialPage - 1, manifest.chapterCount));
-  }, [manifest, initialPage, jumpNonce]);
+  }, [initialRestoreDone, manifest, initialPage, jumpNonce]);
 
   const fetchAndSanitizeChapter = useCallback(
     async (filePath: string, targetIndex: number): Promise<RenderedChapterEntry> => {
@@ -646,7 +651,7 @@ export function EpubReaderView({
   // Stream the active chapter from module-level LRU cache, deferring ±1 prefetch to idle time.
   useEffect(() => {
     const filePath = item?.file_path;
-    if (!manifest || !filePath || !initialRestoreDoneRef.current) {
+    if (!manifest || !filePath || !initialRestoreDone) {
       return;
     }
 
@@ -706,11 +711,40 @@ export function EpubReaderView({
       cancelled = true;
       cancelPrefetch?.();
     };
-  }, [chapterIndex, fetchAndSanitizeChapter, item?.file_path, manifest]);
+  }, [chapterIndex, fetchAndSanitizeChapter, initialRestoreDone, item?.file_path, manifest]);
 
   useEffect(() => {
     setActiveSearchQuery(initialSearchQuery?.trim() ?? '');
-  }, [initialSearchQuery]);
+  }, [initialSearchQuery, jumpNonce]);
+
+  // Restore scrollTop after Chromium tears down the layout box of hidden keep-alive tabs (`display: none`).
+  useLayoutEffect(() => {
+    const wasVisible = prevIsVisibleRef.current;
+    prevIsVisibleRef.current = isVisible;
+    if (!isVisible || wasVisible) return;
+
+    const restore = () => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+      if (maxScroll <= 0) return;
+      const target =
+        lastScrollRatioRef.current > 0
+          ? Math.round(maxScroll * lastScrollRatioRef.current)
+          : Math.min(maxScroll, lastScrollTopRef.current);
+      if (target > 0) {
+        container.scrollTop = target;
+      }
+    };
+
+    const container = scrollContainerRef.current;
+    if (container && container.scrollHeight > container.clientHeight) {
+      restore();
+      return;
+    }
+    const raf = window.requestAnimationFrame(restore);
+    return () => window.cancelAnimationFrame(raf);
+  }, [isVisible]);
 
   const flashHighlight = useCallback((highlightId: string) => {
     setActiveHighlightId(highlightId);
@@ -761,12 +795,21 @@ export function EpubReaderView({
     const isNewChapter = lastScrolledChapterRef.current !== chapterContent;
     lastScrolledChapterRef.current = chapterContent;
 
+    applySearchBlockHighlight(activeMatchBlockRef.current, false);
+    activeMatchBlockRef.current = null;
+    matchBlocksRef.current = [];
+    setSearchMatchTotal(0);
+    setSearchMatchIndex(0);
+
     const bookmarkRatio = pendingBookmarkScrollRatioRef.current;
     if (bookmarkRatio !== null) {
       pendingBookmarkScrollRatioRef.current = null;
       pendingInitialScrollRef.current = false;
       const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
-      container.scrollTop = Math.round(maxScroll * bookmarkRatio);
+      const nextTop = Math.round(maxScroll * bookmarkRatio);
+      container.scrollTop = nextTop;
+      lastScrollTopRef.current = nextTop;
+      lastScrollRatioRef.current = bookmarkRatio;
       return;
     }
 
@@ -780,12 +823,6 @@ export function EpubReaderView({
         return;
       }
     }
-
-    applySearchBlockHighlight(activeMatchBlockRef.current, false);
-    activeMatchBlockRef.current = null;
-    matchBlocksRef.current = [];
-    setSearchMatchTotal(0);
-    setSearchMatchIndex(0);
 
     const anchorId = pendingAnchorRef.current;
     if (anchorId) {
@@ -1190,16 +1227,20 @@ export function EpubReaderView({
   }
 
   function handleReaderScroll() {
-    if (!syncReadingProgress || !manifest) return;
+    if (!isVisible || !manifest) return;
     if (scrollRafRef.current !== null) return;
 
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
       const container = scrollContainerRef.current;
-      if (!container) return;
+      if (!container || !isVisible) return;
       const maxScroll = container.scrollHeight - container.clientHeight;
-      const ratio = maxScroll > 0 ? container.scrollTop / maxScroll : 0;
+      if (maxScroll <= 0) return;
+      const ratio = container.scrollTop / maxScroll;
+      lastScrollTopRef.current = container.scrollTop;
+      lastScrollRatioRef.current = ratio;
 
+      if (!syncReadingProgress) return;
       pendingScrollRef.current = { itemId, chapterIndex, ratio };
 
       if (scrollTimerRef.current !== null) {
@@ -1413,7 +1454,7 @@ export function EpubReaderView({
             Tamaño de texto
           </DropdownMenuLabel>
           <div
-            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             className="flex items-center justify-between px-2 py-1.5"
           >
             <Button

@@ -1,6 +1,8 @@
-use crate::services::epub::read_epub_raster_asset_from_books_dir;
+use crate::services::epub::{
+    read_epub_raster_asset_from_books_dir, try_get_cached_epub_raster_asset_from_books_dir,
+};
 use crate::services::storage::{
-    file_mtime_nanos, normalize_path_cache_key, try_acquire_book_read_permit,
+    acquire_protocol_read_permit, file_mtime_nanos, normalize_path_cache_key,
     validate_stored_book_for_open, MAX_BOOK_READ_BYTES,
 };
 use crate::validation::validate_book_relative_path;
@@ -507,7 +509,7 @@ fn serve_pdf_from_books_dir(
     }
 
     let _permit = if *method == Method::GET {
-        match try_acquire_book_read_permit() {
+        match acquire_protocol_read_permit() {
             Some(permit) => Some(permit),
             None => {
                 return empty_error_response(
@@ -638,21 +640,28 @@ fn serve_epub_asset_from_books_dir(
     if validate_book_relative_path(&relative_epub).is_err() {
         return empty_error_response(StatusCode::NOT_FOUND, "EPUB inválido.", allowed_origin);
     }
-    let _permit = if *method == Method::GET {
-        match try_acquire_book_read_permit() {
-            Some(permit) => Some(permit),
-            None => {
-                return empty_error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Demasiadas lecturas concurrentes de libros. Reintenta en unos instantes.",
-                    allowed_origin,
-                );
-            }
-        }
+    let asset_res = if let Some(cached) =
+        try_get_cached_epub_raster_asset_from_books_dir(books_dir, &relative_epub, zip_path)
+    {
+        Ok(cached)
     } else {
-        None
+        let _permit = if *method == Method::GET {
+            match acquire_protocol_read_permit() {
+                Some(permit) => Some(permit),
+                None => {
+                    return empty_error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Demasiadas lecturas concurrentes de libros. Reintenta en unos instantes.",
+                        allowed_origin,
+                    );
+                }
+            }
+        } else {
+            None
+        };
+        read_epub_raster_asset_from_books_dir(books_dir, &relative_epub, zip_path)
     };
-    match read_epub_raster_asset_from_books_dir(books_dir, &relative_epub, zip_path) {
+    match asset_res {
         Ok((bytes, mime)) => {
             let len = bytes.len();
             let body = if *method == Method::HEAD {

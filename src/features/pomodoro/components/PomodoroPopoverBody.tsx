@@ -416,6 +416,10 @@ const PomodoroClockAndControls = memo(function PomodoroClockAndControls({
  * Isolated book `<select>` so ticking seconds never reconcile library options.
  */
 const PomodoroBookSelector = memo(function PomodoroBookSelector() {
+  const status = usePomodoroSessionStore((s) => s.status);
+  const phase = usePomodoroSessionStore((s) => s.phase);
+  const sessionItemId = usePomodoroSessionStore((s) => s.sessionItemId);
+  const sessionItemTitle = usePomodoroSessionStore((s) => s.sessionItemTitle);
   const readerBook = usePomodoroSessionStore((s) => s.readerBook);
   const manualBookOverrideInReader = usePomodoroSessionStore((s) => s.manualBookOverrideInReader);
   const linkedItemId = usePreferencesStore((s) => s.linkedItemId);
@@ -425,14 +429,22 @@ const PomodoroBookSelector = memo(function PomodoroBookSelector() {
   const bookOptionsQuery = usePomodoroBookOptions(true);
   const bookOptions = bookOptionsQuery.data ?? [];
 
-  const effectiveBook =
-    readerBook && !manualBookOverrideInReader
+  const isActiveFocusSession = status !== 'idle' && phase === 'focus';
+  const effectiveBook = isActiveFocusSession
+    ? sessionItemId && sessionItemTitle
+      ? { id: sessionItemId, title: sessionItemTitle }
+      : null
+    : readerBook && !manualBookOverrideInReader
       ? readerBook
       : linkedItemId && linkedItemTitle
         ? { id: linkedItemId, title: linkedItemTitle }
         : null;
 
-  const isAutoLinkedToReader = Boolean(readerBook && !manualBookOverrideInReader);
+  const isAutoLinkedToReader = Boolean(
+    readerBook &&
+    !manualBookOverrideInReader &&
+    (!isActiveFocusSession || effectiveBook?.id === readerBook.id),
+  );
   const effectiveBookInOptions =
     effectiveBook && bookOptions.some((b) => b.id === effectiveBook.id);
 

@@ -71,6 +71,15 @@ const PRESET_AUTHOR_SIZES: Record<CoverPresetTitleSize, string> = {
   xl: 'clamp(9.5px, 8.2cqw, 18px)',
 };
 
+function isLightHexColor(hex: string): boolean {
+  const clean = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return true;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b >= 150;
+}
+
 const META_SIZE = 'clamp(6.8px, 4.8cqw, 10.5px)';
 const STANDARD_PADDING = 'clamp(10px, 8.5cqw, 22px)';
 const BOOK_PADDING = 'clamp(11px, 9cqw, 23px)';
@@ -580,7 +589,7 @@ function renderResolvedCover({
               style={{
                 fontSize: META_SIZE,
                 backgroundColor: palette.accent,
-                color: '#141418',
+                color: isLightHexColor(palette.accent) ? '#141418' : '#f8f9fa',
               }}
             >
               {typeLabel}
@@ -1028,7 +1037,12 @@ function renderResolvedCover({
         )}
         style={{
           backgroundColor: palette.bg,
-          backgroundImage: `radial-gradient(circle at 86% 14%, ${palette.accent}55 0%, transparent 56%), linear-gradient(155deg, ${palette.surface} 0%, ${palette.bg} 78%)`,
+          backgroundImage: patternStyle.backgroundImage
+            ? `${patternStyle.backgroundImage}, radial-gradient(circle at 86% 14%, ${palette.accent}55 0%, transparent 56%), linear-gradient(155deg, ${palette.surface} 0%, ${palette.bg} 78%)`
+            : `radial-gradient(circle at 86% 14%, ${palette.accent}55 0%, transparent 56%), linear-gradient(155deg, ${palette.surface} 0%, ${palette.bg} 78%)`,
+          backgroundSize: patternStyle.backgroundSize
+            ? `${patternStyle.backgroundSize}, auto, auto`
+            : undefined,
           color: palette.ink,
           padding: compact ? 4 : STANDARD_PADDING,
         }}
@@ -1092,7 +1106,10 @@ function renderResolvedCover({
       >
         <div
           className="flex h-[22%] w-full items-end justify-between px-3 pb-2"
-          style={{ backgroundColor: palette.accent, color: '#111114' }}
+          style={{
+            backgroundColor: palette.accent,
+            color: isLightHexColor(palette.accent) ? '#141418' : '#f8f9fa',
+          }}
         >
           {!compact && config.showBadge ? (
             <>

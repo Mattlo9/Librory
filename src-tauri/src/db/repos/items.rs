@@ -22,9 +22,6 @@ use rusqlite::{
 use std::collections::{HashMap, HashSet};
 
 fn resolve_order_clause(sort_by: Option<&str>, recent_only: bool) -> &'static str {
-    if recent_only {
-        return "ORDER BY i.last_opened_at DESC";
-    }
     match sort_by {
         Some("title_asc") => "ORDER BY i.title COLLATE NOCASE ASC",
         Some("author_asc") => {
@@ -36,6 +33,7 @@ fn resolve_order_clause(sort_by: Option<&str>, recent_only: bool) -> &'static st
         Some("year_desc") => {
             "ORDER BY CASE WHEN i.publication_year IS NULL THEN 1 ELSE 0 END, i.publication_year DESC, i.title COLLATE NOCASE ASC"
         }
+        _ if recent_only => "ORDER BY i.last_opened_at DESC",
         _ => "ORDER BY i.created_at DESC",
     }
 }
@@ -850,7 +848,7 @@ pub fn save_reading_progress(
         ));
     }
     let input_page_count = match input.page_count {
-        Some(v) if v.is_finite() && v > 0.0 => Some(v.floor() as i64),
+        Some(v) if v.is_finite() && v >= 1.0 => Some(v.floor() as i64),
         Some(v) if !v.is_finite() => {
             return Err(AppError::validation(
                 "El total de páginas no es un número válido.",

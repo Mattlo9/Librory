@@ -33,7 +33,7 @@ import {
 } from '@/features/search/hooks/useBookContentSearch';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { isItemReadableLocally } from '@/lib/itemGuards';
-import { ITEM_TYPE_SINGULAR } from '@/lib/text';
+import { ITEM_TYPE_SINGULAR, sanitizeFtsQuery } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import {
   pauseIndexing,
@@ -280,8 +280,34 @@ function VirtualizedBookSearchResults({
   onOpenInReader: (itemId: string, page?: number, searchQuery?: string) => void;
 }) {
   const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
   const count = viewMode === 'grouped' ? groupedHits.length : hits.length;
   const gapPx = viewMode === 'grouped' ? BOOK_SEARCH_ROW_GAP_PX : BOOK_SEARCH_FLAT_GAP_PX;
+
+  useEffect(() => {
+    const el = listContainerRef.current;
+    const scroller = el?.closest('.overflow-y-auto') as HTMLElement | null;
+    if (!el || !scroller) return;
+
+    const updateMargin = () => {
+      const next = Math.max(
+        0,
+        Math.round(
+          el.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top +
+            scroller.scrollTop,
+        ),
+      );
+      setScrollMargin((prev) => (prev === next ? prev : next));
+    };
+
+    updateMargin();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateMargin);
+    observer.observe(scroller);
+    if (el.parentElement) observer.observe(el.parentElement);
+    return () => observer.disconnect();
+  }, [count, viewMode]);
 
   const virtualizer = useVirtualizer({
     count,
@@ -293,6 +319,7 @@ function VirtualizedBookSearchResults({
         : (hits[index]?.section_id ?? index),
     estimateSize: () => (viewMode === 'grouped' ? 240 : 108),
     overscan: 4,
+    scrollMargin,
   });
 
   const virtualRows = virtualizer.getVirtualItems();
@@ -308,6 +335,7 @@ function VirtualizedBookSearchResults({
     >
       {virtualRows.map((virtualRow) => {
         const isLast = virtualRow.index >= count - 1;
+        const rowOffset = virtualRow.start - virtualizer.options.scrollMargin;
         if (viewMode === 'grouped') {
           const group = groupedHits[virtualRow.index];
           if (!group) return null;
@@ -321,7 +349,7 @@ function VirtualizedBookSearchResults({
                 top: 0,
                 left: 0,
                 width: '100%',
-                transform: `translateY(${virtualRow.start}px)`,
+                transform: `translateY(${rowOffset}px)`,
                 paddingBottom: isLast ? undefined : `${gapPx}px`,
               }}
             >
@@ -350,7 +378,7 @@ function VirtualizedBookSearchResults({
               top: 0,
               left: 0,
               width: '100%',
-              transform: `translateY(${virtualRow.start}px)`,
+              transform: `translateY(${rowOffset}px)`,
               paddingBottom: isLast ? undefined : `${gapPx}px`,
             }}
           >
@@ -420,8 +448,9 @@ export function BookSearchView({ onOpenItem, onOpenInReader }: BookSearchViewPro
   );
 
   const pages = searchQuery.data?.pages;
+  const hasValidFtsQuery = sanitizeFtsQuery(trimmedQuery).length > 0;
   const hits = useMemo<BookContentSearchHit[]>(() => {
-    if (trimmedQuery.length === 0 || !pages || pages.length === 0) {
+    if (!hasValidFtsQuery || !pages || pages.length === 0) {
       return EMPTY_BOOK_HITS;
     }
     const seenIds = new Set<number>();
@@ -435,10 +464,10 @@ export function BookSearchView({ onOpenItem, onOpenInReader }: BookSearchViewPro
       }
     }
     return combined;
-  }, [pages, trimmedQuery.length]);
+  }, [hasValidFtsQuery, pages]);
 
   const latestPage =
-    trimmedQuery.length > 0 && pages && pages.length > 0 ? pages[pages.length - 1] : undefined;
+    hasValidFtsQuery && pages && pages.length > 0 ? pages[pages.length - 1] : undefined;
   const totalHits = latestPage?.totalHits ?? 0;
   const matchedBooks = latestPage?.matchedBooks ?? 0;
 

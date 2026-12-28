@@ -199,6 +199,8 @@ impl ApprovedImportPaths {
         ensure_not_symlink(raw_path)?;
         let canonical = fs::canonicalize(raw_path)
             .map_err(|_| "No se pudo acceder al archivo seleccionado.".to_string())?;
+        ensure_not_symlink(&canonical)?;
+        reject_unsafe_os_path(&canonical)?;
 
         let mut guard = self
             .inner
@@ -394,8 +396,12 @@ pub async fn pick_importable_files_service(
                     && ensure_not_symlink(&path_buf).is_ok()
                 {
                     if let Ok(canonical) = fs::canonicalize(&path_buf) {
-                        resolved.push(path_buf.to_string_lossy().to_string());
-                        canonical_bufs.push(canonical);
+                        if ensure_not_symlink(&canonical).is_ok()
+                            && reject_unsafe_os_path(&canonical).is_ok()
+                        {
+                            resolved.push(path_buf.to_string_lossy().to_string());
+                            canonical_bufs.push(canonical);
+                        }
                     }
                 }
             }

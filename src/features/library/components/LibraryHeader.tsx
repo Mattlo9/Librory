@@ -35,7 +35,7 @@ import { ThemeMenu } from '@/components/ui/theme-menu';
 import { PomodoroWidget } from '@/features/pomodoro/components/PomodoroWidget';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { SORT_OPTION_LABELS } from '@/lib/text';
+import { SORT_OPTION_LABELS, SORT_OPTIONS } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { useNavigationStore } from '@/store/navigationStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
@@ -53,20 +53,11 @@ interface LibraryHeaderProps {
   onPreloadListView?: () => void;
 }
 
-const SORT_OPTIONS: SortOption[] = [
-  'created_desc',
-  'title_asc',
-  'author_asc',
-  'rating_desc',
-  'year_desc',
-];
-
 function clearLiveCoverVars(): void {
   if (typeof document === 'undefined') return;
   const rootStyle = document.documentElement.style;
   rootStyle.removeProperty('--cover-w-live');
   rootStyle.removeProperty('--list-cover-w-live');
-  rootStyle.removeProperty('--list-row-h-live');
 }
 
 function applyLiveCoverVar(isListMode: boolean, size: number): void {
@@ -74,7 +65,6 @@ function applyLiveCoverVar(isListMode: boolean, size: number): void {
   const rootStyle = document.documentElement.style;
   if (isListMode) {
     rootStyle.setProperty('--list-cover-w-live', `${size}px`);
-    rootStyle.setProperty('--list-row-h-live', `${Math.round(size * 1.5 + 22)}px`);
   } else {
     rootStyle.setProperty('--cover-w-live', `${size}px`);
   }

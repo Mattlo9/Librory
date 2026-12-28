@@ -85,7 +85,7 @@ function BulkImportBody({
     }
     return Array.from(byId.entries())
       .map(([id, title]) => ({ id, title }))
-      .sort((a, b) => TITLE_COLLATOR.compare(a.title, b.title));
+      .toSorted((a, b) => TITLE_COLLATOR.compare(a.title, b.title));
   }, [allHighlights]);
 
   const visibleHighlights = useMemo(() => {

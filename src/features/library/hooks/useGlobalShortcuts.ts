@@ -160,6 +160,9 @@ export function useGlobalShortcuts(
       ) {
         const targetSection = ALT_SHORTCUT_TO_SECTION[event.key];
         if (targetSection) {
+          if (useNavigationStore.getState().readerTarget !== null) {
+            return;
+          }
           event.preventDefault();
           useNavigationStore.getState().navigate(targetSection);
         }

@@ -158,7 +158,7 @@ pub async fn write_cover_webp(
     state: tauri::State<'_, DbState>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<String, String> {
-    let permit = storage::try_acquire_cover_write_permit().ok_or_else(|| {
+    let permit = storage::acquire_cover_write_permit().ok_or_else(|| {
         "Demasiadas escrituras concurrentes de portadas. Reintenta en unos instantes.".to_string()
     })?;
     let item_id = request

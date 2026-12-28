@@ -36,6 +36,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
 
       - name: Cache Bun dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -226,10 +228,10 @@ jobs:
                 gh api --method DELETE "repos/${GH_REPO}/releases/assets/${ASSET_ID}" >/dev/null
               done <<< "$EXISTING_ASSET_IDS"
             fi
-            if [ -f "$NOTES_FILE" ]; then
-              gh api --method PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" \
-                -f body="$BODY_TEXT" >/dev/null
-            fi
+            gh api --method PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" \
+              -f target_commitish="$COMMIT_SHA" \
+              -f name="Librory ${TAG}" \
+              -f body="$BODY_TEXT" >/dev/null
           else
             RELEASE_ID=$(gh api --method POST "repos/${GH_REPO}/releases" \
               -f tag_name="$TAG" \
@@ -307,6 +309,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
 
       - name: Cache Bun dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

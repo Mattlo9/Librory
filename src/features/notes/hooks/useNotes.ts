@@ -197,7 +197,7 @@ export function useSearchNotesFts(
     queryKey: queryKeys.searchNotesFts(normalized, folder, itemId, unlinkedOnly, limit),
     queryFn: () => searchNotesFts(query, { folder, itemId, unlinkedOnly, limit }),
     enabled: tauriActive && enabled && normalized.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: normalized.length > 0 ? keepPreviousData : undefined,
     gcTime: FTS_GC_TIME,
   });
 }
@@ -313,6 +313,13 @@ export function useUpdateNote() {
           invalidations.push(
             queryClient.invalidateQueries({
               queryKey: queryKeys.noteBacklinksRoot,
+            }),
+          );
+        } else if (variables.patch.content !== undefined) {
+          invalidations.push(
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.noteBacklinksRoot,
+              refetchType: 'none',
             }),
           );
         }

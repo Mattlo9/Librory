@@ -8,6 +8,8 @@ interface UpdateNoticeBannerProps {
   tauriActive: boolean;
 }
 
+let hasScheduledStartupCheck = false;
+
 /**
  * Checks for app updates shortly after startup and shows a floating banner
  * when a new version is available, downloading, or encounters an error.
@@ -30,8 +32,13 @@ export const UpdateNoticeBanner = memo(function UpdateNoticeBanner({
     if (!tauriActive) return;
     void loadCurrentVersion();
 
+    if (hasScheduledStartupCheck) return;
+    hasScheduledStartupCheck = true;
+
     const timerId = window.setTimeout(() => {
-      void checkForUpdates({ silent: true });
+      if (useUpdaterStore.getState().status === 'idle') {
+        void checkForUpdates({ silent: true });
+      }
     }, 4000);
 
     return () => window.clearTimeout(timerId);

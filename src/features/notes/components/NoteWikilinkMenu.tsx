@@ -68,6 +68,7 @@ export const NoteWikilinkMenu = memo(function NoteWikilinkMenu({
                 id={`${id}-option-${index}`}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={isActive}
                 onMouseDown={(e) => {
                   // Keep focus and selection inside the textarea until replacement completes.

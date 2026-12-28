@@ -113,6 +113,10 @@ describe('Pomodoro Phase 0 reliability and deletion cleanup', () => {
     // Below 60s returns null
     expect(usePomodoroSessionStore.getState().preparePartialSession(startMs + 30_000)).toBe(null);
 
+    // Advance normal heartbeats (< POMODORO_SLEEP_GAP_MS) before reading 3 minutes elapsed.
+    expect(usePomodoroSessionStore.getState().tick(startMs + 60_000)).toBe(null);
+    expect(usePomodoroSessionStore.getState().tick(startMs + 120_000)).toBe(null);
+
     // At 3 minutes, preparePartialSession pauses and returns payload without clearing session
     const snap = usePomodoroSessionStore.getState().preparePartialSession(startMs + 180_000);
     expect(snap).not.toBe(null);
@@ -136,6 +140,16 @@ describe('Pomodoro Phase 0 reliability and deletion cleanup', () => {
     usePomodoroSessionStore.getState().commitPartialSession(snap!.elapsedMinutes);
     expect(usePomodoroSessionStore.getState().status).toBe('idle');
     expect(usePomodoroSessionStore.getState().notice?.kind).toBe('saved_partial');
+
+    // A sleep-gap jump (> POMODORO_SLEEP_GAP_MS without ticks) must clamp to pre-sleep elapsed time.
+    resetPomodoroStoreForTest();
+    usePomodoroSessionStore.getState().start();
+    const sleepStart = usePomodoroSessionStore.getState().lastTickMs!;
+    expect(usePomodoroSessionStore.getState().tick(sleepStart + 65_000)).toBe(null);
+    const sleepSnap = usePomodoroSessionStore
+      .getState()
+      .preparePartialSession(sleepStart + 3 * 60 * 60 * 1000);
+    expect(sleepSnap?.payload.duration_seconds).toBe(65);
 
     resetPomodoroStoreForTest();
   });

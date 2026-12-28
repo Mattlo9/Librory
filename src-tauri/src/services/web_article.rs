@@ -7,7 +7,6 @@ use crate::validation::{
     validate_web_fetch_url,
 };
 use futures_util::stream::{self, StreamExt};
-use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use quick_xml::XmlVersion;
@@ -473,18 +472,69 @@ fn decode_windows_1252(bytes: &[u8]) -> String {
     out
 }
 
+fn extract_meta_charset(bytes: &[u8]) -> Option<String> {
+    let scan_len = bytes.len().min(4096);
+    let head = String::from_utf8_lossy(&bytes[..scan_len]).to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(rel) = head[pos..].find("<meta") {
+        let start = pos + rel;
+        let after = start + 5;
+        let next_ch = head.as_bytes().get(after).copied();
+        if !matches!(next_ch, Some(b' ' | b'\t' | b'\r' | b'\n' | b'/')) {
+            pos = after;
+            continue;
+        }
+        let Some(end_rel) = head[after..].find('>') else {
+            break;
+        };
+        let tag = &head[after..after + end_rel];
+        if let Some(cs_idx) = tag.find("charset") {
+            let tail = tag[cs_idx + 7..].trim_start();
+            if let Some(after_eq) = tail.strip_prefix('=') {
+                let val_start = after_eq.trim_start();
+                let unquoted = val_start
+                    .strip_prefix('"')
+                    .or_else(|| val_start.strip_prefix('\''))
+                    .unwrap_or(val_start);
+                let token: String = unquoted
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                    .collect();
+                if !token.is_empty() {
+                    return Some(token);
+                }
+            }
+        }
+        pos = after + end_rel + 1;
+    }
+    None
+}
+
+fn is_latin_or_cp1252_charset(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("iso-8859-1")
+        || lower.contains("iso8859-1")
+        || lower.contains("latin1")
+        || lower.contains("latin-1")
+        || lower.contains("windows-1252")
+        || lower.contains("cp1252")
+}
+
 fn decode_html_bytes(bytes: &[u8], content_type: &str) -> String {
-    let ct_lower = content_type.to_ascii_lowercase();
-    let is_latin_declared = ct_lower.contains("iso-8859-1")
-        || ct_lower.contains("latin1")
-        || ct_lower.contains("windows-1252")
-        || ct_lower.contains("cp1252");
-    if is_latin_declared {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(&bytes[3..]).into_owned();
+    }
+    if is_latin_or_cp1252_charset(content_type) {
         return decode_windows_1252(bytes);
+    }
+    if let Some(meta_charset) = extract_meta_charset(bytes) {
+        if is_latin_or_cp1252_charset(&meta_charset) {
+            return decode_windows_1252(bytes);
+        }
     }
     match std::str::from_utf8(bytes) {
         Ok(utf8) => utf8.to_string(),
-        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+        Err(_) => decode_windows_1252(bytes),
     }
 }
 
@@ -708,27 +758,7 @@ fn parse_bounded_signed_int(raw: &str, min: i32, max: i32) -> Option<String> {
 }
 
 fn decode_safe_article_entity(name: &str) -> Option<&'static str> {
-    if let Some(pre) = resolve_predefined_entity(name) {
-        return Some(pre);
-    }
-    match name {
-        "nbsp" | "ensp" | "emsp" | "thinsp" => Some(" "),
-        "ndash" => Some("\u{2013}"),
-        "mdash" => Some("\u{2014}"),
-        "lsquo" => Some("\u{2018}"),
-        "rsquo" => Some("\u{2019}"),
-        "ldquo" => Some("\u{201C}"),
-        "rdquo" => Some("\u{201D}"),
-        "hellip" => Some("\u{2026}"),
-        "laquo" => Some("\u{00AB}"),
-        "raquo" => Some("\u{00BB}"),
-        "copy" => Some("\u{00A9}"),
-        "reg" => Some("\u{00AE}"),
-        "trade" => Some("\u{2122}"),
-        "bull" => Some("\u{2022}"),
-        "middot" => Some("\u{00B7}"),
-        _ => None,
-    }
+    crate::services::epub::decode_named_html_entity(name)
 }
 
 fn push_escaped_general_ref(out: &mut String, r: &quick_xml::events::BytesRef<'_>) {
@@ -2190,5 +2220,30 @@ mod tests {
         assert!(!clean.contains("evil:"));
         assert!(!clean.contains("x:a"));
         assert!(clean.contains("ok"));
+    }
+
+    #[test]
+    fn decode_html_bytes_honors_meta_charset_and_windows_1252_fallback() {
+        let html_meta =
+            b"<html><head><meta charset=\"windows-1252\"></head><body>Espa\xf1a \x93caf\xe9\x94</body></html>";
+        let decoded = decode_html_bytes(html_meta, "text/html");
+        assert!(decoded.contains("España \u{201C}café\u{201D}"));
+        assert!(!decoded.contains('\u{FFFD}'));
+
+        let html_no_meta = b"<p>Epistemolog\xeda en Espa\xf1a</p>";
+        let fallback = decode_html_bytes(html_no_meta, "text/html");
+        assert_eq!(fallback, "<p>Epistemología en España</p>");
+
+        let html_bom = b"\xEF\xBB\xBF<p>Hola \xc3\xa1</p>";
+        assert_eq!(decode_html_bytes(html_bom, "text/html"), "<p>Hola á</p>");
+
+        let mut image_map = HashMap::new();
+        let _ = &mut image_map;
+        let entities = sanitize_article_body_xhtml(
+            "<p>Espa&ntilde;a &amp; &iquest;caf&eacute;?</p>",
+            &image_map,
+        )
+        .unwrap();
+        assert!(entities.contains("España &amp; ¿café?"));
     }
 }

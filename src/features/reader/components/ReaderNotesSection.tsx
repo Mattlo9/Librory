@@ -75,6 +75,7 @@ export function ReaderNotesSection({
   const [draft, setDraft] = useState<ReaderNoteDraft | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('edit');
   const [notePendingDelete, setNotePendingDelete] = useState<NoteWithItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const draftRef = useRef<ReaderNoteDraft | null>(null);
@@ -174,6 +175,21 @@ export function ReaderNotesSection({
       return;
     }
     if (draftRef.current && draftRef.current.id === selectedNote.id) {
+      const noteIsClean =
+        getNoteStatus(selectedNote.id) === 'saved' && !getPendingPatch(selectedNote.id);
+      if (
+        noteIsClean &&
+        (draftRef.current.title !== selectedNote.title ||
+          draftRef.current.content !== selectedNote.content)
+      ) {
+        const reconciled: ReaderNoteDraft = {
+          id: selectedNote.id,
+          title: selectedNote.title,
+          content: selectedNote.content,
+        };
+        draftRef.current = reconciled;
+        setDraft(reconciled);
+      }
       return;
     }
     const pendingPatch = getPendingPatch(selectedNote.id);
@@ -584,6 +600,7 @@ export function ReaderNotesSection({
         onOpenChange={(open) => {
           if (!open && !deleteNoteMutation.isPending) {
             setNotePendingDelete(null);
+            setDeleteError(null);
           }
         }}
         title="Eliminar nota"
@@ -592,15 +609,25 @@ export function ReaderNotesSection({
             ? `Se eliminará permanentemente la nota "${notePendingDelete.title}".`
             : ''
         }
+        errorMessage={deleteError}
         isPending={deleteNoteMutation.isPending}
         onConfirm={async () => {
           if (!notePendingDelete) return;
           const deleteId = notePendingDelete.id;
-          await discardAndWait(deleteId);
-          await deleteNoteMutation.mutateAsync(deleteId);
-          setNotePendingDelete(null);
-          if (selectedNoteId === deleteId) {
-            setSelectedNoteId(null);
+          const savedPatch = getPendingPatch(deleteId);
+          setDeleteError(null);
+          try {
+            await discardAndWait(deleteId);
+            await deleteNoteMutation.mutateAsync(deleteId);
+            setNotePendingDelete(null);
+            if (selectedNoteId === deleteId) {
+              setSelectedNoteId(null);
+            }
+          } catch (err) {
+            if (savedPatch) {
+              scheduleSave(deleteId, savedPatch);
+            }
+            setDeleteError(err instanceof Error ? err.message : 'No se pudo eliminar la nota.');
           }
         }}
       />

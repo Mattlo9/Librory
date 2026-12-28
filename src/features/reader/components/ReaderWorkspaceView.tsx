@@ -587,6 +587,7 @@ export function ReaderWorkspaceView({ onClose }: ReaderWorkspaceViewProps) {
                     jumpNonce={mountedTab.jumpNonce}
                     paneRole="primary"
                     isFocused={isTabActive && (!splitOpen || focusedPane === 'primary')}
+                    isVisible={isTabActive}
                     embedded
                     compact={splitOpen}
                     syncReadingProgress

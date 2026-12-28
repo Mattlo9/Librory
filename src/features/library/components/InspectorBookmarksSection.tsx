@@ -78,7 +78,7 @@ export const InspectorBookmarksSection = memo(function InspectorBookmarksSection
                   title="Eliminar marcador"
                   disabled={deleteBookmark.isPending}
                   onClick={() =>
-                    void deleteBookmark.mutateAsync({
+                    deleteBookmark.mutate({
                       id: entry.id,
                       itemId: item.id,
                     })

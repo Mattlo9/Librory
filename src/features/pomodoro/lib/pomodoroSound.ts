@@ -16,7 +16,10 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioContext;
 }
 
-async function resumeWithTimeout(ctx: AudioContext): Promise<boolean> {
+async function resumeWithTimeout(
+  ctx: AudioContext,
+  isStillCurrent: () => boolean,
+): Promise<boolean> {
   if (ctx.state === 'running') {
     return true;
   }
@@ -25,11 +28,22 @@ async function resumeWithTimeout(ctx: AudioContext): Promise<boolean> {
   }
 
   let timeoutId: number | null = null;
+  let timedOut = false;
+  let resumePromise: Promise<void>;
+  try {
+    resumePromise = Promise.resolve(ctx.resume());
+  } catch {
+    return false;
+  }
+
   try {
     await Promise.race([
-      ctx.resume(),
+      resumePromise,
       new Promise<void>((resolve) => {
-        timeoutId = window.setTimeout(resolve, RESUME_TIMEOUT_MS);
+        timeoutId = window.setTimeout(() => {
+          timedOut = true;
+          resolve();
+        }, RESUME_TIMEOUT_MS);
       }),
     ]);
   } catch {
@@ -38,6 +52,16 @@ async function resumeWithTimeout(ctx: AudioContext): Promise<boolean> {
     if (timeoutId !== null) {
       window.clearTimeout(timeoutId);
     }
+  }
+
+  if (timedOut) {
+    void resumePromise
+      .then(() => {
+        if (ctx.state === 'running' && isStillCurrent()) {
+          void ctx.suspend().catch(() => {});
+        }
+      })
+      .catch(() => {});
   }
 
   return (ctx.state as AudioContextState) === 'running';
@@ -96,7 +120,7 @@ export async function playPomodoroChime(kind: 'focus_complete' | 'break_complete
       suspendTimerId = null;
     }
 
-    const ready = await resumeWithTimeout(ctx);
+    const ready = await resumeWithTimeout(ctx, () => generation === chimeGeneration);
     if (!ready || generation !== chimeGeneration) {
       return;
     }

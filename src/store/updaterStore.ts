@@ -176,7 +176,14 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       });
     } catch (error) {
       if (silent) {
-        set({ status: 'idle', errorMessage: null });
+        await releasePendingUpdate();
+        set({
+          status: 'idle',
+          availableVersion: null,
+          releaseNotes: null,
+          downloadProgress: null,
+          errorMessage: null,
+        });
         return;
       }
       const message = extractErrorMessage(error, 'No se pudo comprobar si hay actualizaciones.');
@@ -229,7 +236,20 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
       pendingUpdate = null;
       set({ status: 'ready', downloadProgress: 100 });
-      await updaterDeps.relaunch();
+      try {
+        await updaterDeps.relaunch();
+      } catch (relaunchError) {
+        const relaunchMessage = extractErrorMessage(
+          relaunchError,
+          'Actualización instalada. Reinicia Librory manualmente para aplicarla.',
+        );
+        set({
+          status: 'ready',
+          downloadProgress: 100,
+          errorMessage: relaunchMessage,
+          dismissed: false,
+        });
+      }
     } catch (error) {
       const message = extractErrorMessage(
         error,

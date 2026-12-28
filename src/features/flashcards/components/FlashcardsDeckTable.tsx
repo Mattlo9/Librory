@@ -282,7 +282,9 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
   const resetFlashcard = useResetFlashcardProgress();
   const deleteFlashcard = useDeleteFlashcard();
   const [cardToDelete, setCardToDelete] = useState<FlashcardWithItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [cardToReset, setCardToReset] = useState<FlashcardWithItem | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -536,15 +538,26 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
       <ConfirmDialog
         open={Boolean(cardToDelete)}
         onOpenChange={(open) => {
-          if (!open) setCardToDelete(null);
+          if (!open && !deleteFlashcard.isPending) {
+            setCardToDelete(null);
+            setDeleteError(null);
+          }
         }}
         title="Eliminar flashcard"
         description="Se eliminará la tarjeta y su historial de repaso. El subrayado original en el libro no se verá afectado."
+        errorMessage={deleteError}
         isPending={deleteFlashcard.isPending}
         onConfirm={async () => {
           if (!cardToDelete) return;
-          await deleteFlashcard.mutateAsync(cardToDelete.id);
-          setCardToDelete(null);
+          setDeleteError(null);
+          try {
+            await deleteFlashcard.mutateAsync(cardToDelete.id);
+            setCardToDelete(null);
+          } catch (err) {
+            setDeleteError(
+              err instanceof Error ? err.message : 'No se pudo eliminar la flashcard.',
+            );
+          }
         }}
       />
 
@@ -553,18 +566,25 @@ export const FlashcardsDeckTable = memo(function FlashcardsDeckTable({
         onOpenChange={(open) => {
           if (!open && !resetFlashcard.isPending) {
             setCardToReset(null);
+            setResetError(null);
           }
         }}
         title="Reiniciar progreso SM-2"
         description="La tarjeta volverá a estado Nueva con intervalo, repeticiones y facilidad reiniciados para hoy. Esta acción no se puede deshacer."
+        errorMessage={resetError}
         isPending={resetFlashcard.isPending}
         onConfirm={async () => {
           if (!cardToReset) return;
           const resetId = cardToReset.id;
           setPendingId(resetId);
+          setResetError(null);
           try {
             await resetFlashcard.mutateAsync({ id: resetId, localDate });
             setCardToReset(null);
+          } catch (err) {
+            setResetError(
+              err instanceof Error ? err.message : 'No se pudo reiniciar la flashcard.',
+            );
           } finally {
             setPendingId((prev) => (prev === resetId ? null : prev));
           }

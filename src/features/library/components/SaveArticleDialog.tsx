@@ -148,7 +148,11 @@ function SaveArticleDialogContent({
   shelves,
   tags,
   onClose,
-}: SaveArticleDialogProps & { onClose: () => void }) {
+  onBusyChange,
+}: SaveArticleDialogProps & {
+  onClose: () => void;
+  onBusyChange: (busy: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const openReader = useNavigationStore((s) => s.openReader);
 
@@ -197,12 +201,22 @@ function SaveArticleDialogContent({
     }
   }, []);
 
+  const isBusy = isSaving || isExtracting;
+  const isMountedRef = useRef(true);
+
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       previewRequestIdRef.current += 1;
       revokeCoverObjectUrl();
     };
   }, [revokeCoverObjectUrl]);
+
+  useEffect(() => {
+    onBusyChange(isBusy);
+    return () => onBusyChange(false);
+  }, [isBusy, onBusyChange]);
 
   const handlePasteUrlFromClipboard = useCallback(async () => {
     setPasteError(null);
@@ -410,14 +424,20 @@ function SaveArticleDialogContent({
           : []),
       ]);
 
-      onClose();
-      if (openAfterSave) {
-        openReader(result.item.id);
+      if (isMountedRef.current) {
+        onClose();
+        if (openAfterSave) {
+          openReader(result.item.id);
+        }
       }
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
+      if (isMountedRef.current) {
+        setSaveError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setIsSaving(false);
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -429,7 +449,10 @@ function SaveArticleDialogContent({
   const domain = article ? getDisplayDomain(article.sourceUrl) : '';
 
   return (
-    <DialogContent className="max-h-[90vh] overflow-y-auto border-border bg-card p-6 sm:max-w-[600px]">
+    <DialogContent
+      showCloseButton={!isBusy}
+      className="max-h-[90vh] overflow-y-auto border-border bg-card p-6 sm:max-w-[600px]"
+    >
       <DialogHeader className="space-y-1">
         <DialogTitle className="flex items-center gap-2 text-base font-semibold tracking-tight">
           <Globe className="size-4 text-accent-brand" />
@@ -981,15 +1004,27 @@ export const SaveArticleDialog = memo(function SaveArticleDialog({
 }: SaveArticleDialogProps) {
   const open = useNavigationStore((s) => s.saveArticleDialogOpen);
   const setOpen = useNavigationStore((s) => s.setSaveArticleDialogOpen);
+  const [isBusy, setIsBusy] = useState(false);
 
   const handleClose = useCallback(() => {
     setOpen(false);
   }, [setOpen]);
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && isBusy) return;
+        setOpen(next);
+      }}
+    >
       {open ? (
-        <SaveArticleDialogContent shelves={shelves} tags={tags} onClose={handleClose} />
+        <SaveArticleDialogContent
+          shelves={shelves}
+          tags={tags}
+          onClose={handleClose}
+          onBusyChange={setIsBusy}
+        />
       ) : null}
     </Dialog>
   );

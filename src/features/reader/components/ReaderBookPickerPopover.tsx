@@ -64,7 +64,7 @@ export const ReaderBookPickerPopover = memo(function ReaderBookPickerPopover({
     });
   }, [itemsQuery.data, query]);
 
-  const handleSelect = (item: { id: string; title: string }) => {
+  const handleSelect = (item: { id: string; title: string; file_format?: FileFormat }) => {
     setOpen(false);
     setQuery('');
     onSelect(item);
@@ -103,6 +103,7 @@ export const ReaderBookPickerPopover = memo(function ReaderBookPickerPopover({
                     handleSelect({
                       id: sameDocumentOption.itemId,
                       title: sameDocumentOption.title,
+                      file_format: sameDocumentOption.fileFormat,
                     })
                   }
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
@@ -139,7 +140,13 @@ export const ReaderBookPickerPopover = memo(function ReaderBookPickerPopover({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => handleSelect({ id: item.id, title: item.title })}
+                    onClick={() =>
+                      handleSelect({
+                        id: item.id,
+                        title: item.title,
+                        file_format: item.file_format,
+                      })
+                    }
                     className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
                   >
                     <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />

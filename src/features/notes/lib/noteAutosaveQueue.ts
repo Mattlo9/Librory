@@ -123,7 +123,7 @@ export class NoteAutosaveQueue {
     this.onStatusChange?.(this.computeGlobalStatus());
   }
 
-  private computeGlobalStatus(): NoteAutosaveStatus {
+  computeGlobalStatus(): NoteAutosaveStatus {
     if (this.inFlightById.size > 0) return 'saving';
     if (this.errorById.size > 0) return 'error';
     if (this.dirtyById.size > 0) return 'pending';
