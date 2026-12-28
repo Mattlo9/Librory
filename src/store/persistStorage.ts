@@ -176,13 +176,14 @@ export function createDedupLocalStorage<T>(options?: DedupLocalStorageOptions): 
       if (!storage) return;
 
       const valueCache = getValueCache(storage);
+      const pending = pendingWritesByStorage.get(storage);
       if (valueCache.get(name) === value) {
+        pending?.delete(name);
         return;
       }
 
       const serialized = JSON.stringify(value);
       const cache = getStorageCache(storage);
-      const pending = pendingWritesByStorage.get(storage);
       if (!pending?.has(name) && cache.get(name) === serialized) {
         valueCache.set(name, value);
         return;
@@ -201,6 +202,7 @@ export function createDedupLocalStorage<T>(options?: DedupLocalStorageOptions): 
         return;
       }
 
+      pending?.delete(name);
       try {
         storage.setItem(name, serialized);
         cache.set(name, serialized);

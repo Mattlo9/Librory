@@ -38,12 +38,15 @@ function decodeBase64Strict(value, label) {
   return bytes;
 }
 
-function decodeMinisignEnvelope(rawValue, label) {
+function decodeMinisignEnvelope(rawValue, label, { requireBase64 = false } = {}) {
   if (typeof rawValue !== 'string' || !rawValue.trim()) {
     throw new Error(`Missing or empty ${label}.`);
   }
   const trimmed = rawValue.trim();
   if (trimmed.startsWith('untrusted comment:')) {
+    if (requireBase64) {
+      throw new Error(`Expected base64-encoded ${label}, received raw minisign text.`);
+    }
     return trimmed;
   }
   const compact = trimmed.replace(/\r?\n/g, '');
@@ -144,11 +147,8 @@ export function verifyMinisignSignature({ signatureText, expectedPubkeyBase64, e
       throw new Error(`Invalid expectedVersion for minisign verification: "${expectedVersion}".`);
     }
     const targetVersion = expectedVersion.trim();
-    // Matches tauri-plugin-updater's tab-delimited `version:` lookup, falling back to
-    // whitespace-delimited tokens when trusted comment contains no tabs.
-    const fields = trustedComment.includes('\t')
-      ? trustedComment.split('\t')
-      : trustedComment.split(/\s+/);
+    // Match tauri-plugin-updater's strict tab-delimited `version:` lookup (no whitespace fallback).
+    const fields = trustedComment.split('\t');
     const versionFields = fields.filter((field) => field.startsWith('version:'));
     if (versionFields.length !== 1 || versionFields[0] !== `version:${targetVersion}`) {
       throw new Error(
@@ -340,6 +340,7 @@ export function buildLatestJsonManifest({
   const primaryAssigned = new Set();
   const fallbackAssigned = new Set();
 
+  const sigAssets = [];
   for (const asset of assets) {
     if (!asset.name.endsWith('.sig')) continue;
     const targetName = asset.name.slice(0, -4);
@@ -347,10 +348,15 @@ export function buildLatestJsonManifest({
     if (!targetAsset) {
       throw new Error(`Signature "${asset.name}" has no matching binary asset "${targetName}".`);
     }
-
     const { isPrimary, keys: candidateKeys } = resolvePlatformEntries(targetName);
     if (candidateKeys.length === 0) continue;
+    sigAssets.push({ asset, targetName, targetAsset, isPrimary, candidateKeys });
+  }
 
+  // Always evaluate primary assets before fallback assets so resolution is order-independent.
+  sigAssets.sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
+
+  for (const { asset, targetName, targetAsset, isPrimary, candidateKeys } of sigAssets) {
     const assignedKeys = [];
     for (const key of candidateKeys) {
       if (isPrimary) {
@@ -377,15 +383,19 @@ export function buildLatestJsonManifest({
 
     if (assignedKeys.length === 0) continue;
 
-    const signature = readSignature(signaturesByName, asset.name);
-    if (!signature) {
+    const rawSignature = readSignature(signaturesByName, asset.name);
+    if (!rawSignature) {
       throw new Error(`Signature asset "${asset.name}" is empty or missing.`);
     }
+    const normalizedSignature = rawSignature.trim().startsWith('untrusted comment:')
+      ? Buffer.from(rawSignature.trim(), 'utf8').toString('base64')
+      : rawSignature.trim().replace(/\r?\n/g, '');
 
     if (expectedPubkey !== undefined && expectedPubkey !== '') {
+      decodeBase64Strict(normalizedSignature, `signature "${asset.name}"`);
       try {
         verifyMinisignSignature({
-          signatureText: signature,
+          signatureText: normalizedSignature,
           expectedPubkeyBase64: expectedPubkey,
           expectedVersion: trimmedVersion,
         });
@@ -405,7 +415,7 @@ export function buildLatestJsonManifest({
     });
 
     for (const key of assignedKeys) {
-      platforms[key] = { signature, url };
+      platforms[key] = { signature: normalizedSignature, url };
     }
   }
 

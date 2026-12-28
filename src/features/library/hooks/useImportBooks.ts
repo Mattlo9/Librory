@@ -14,6 +14,7 @@ const IDLE_PROGRESS: ImportBatchProgress = {
 export function useImportBooks(enabled: boolean) {
   const queryClient = useQueryClient();
   const isRunningRef = useRef(false);
+  const isPickingRef = useRef(false);
 
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [draggedCount, setDraggedCount] = useState(0);
@@ -77,13 +78,30 @@ export function useImportBooks(enabled: boolean) {
   );
 
   const importFromDialog = useCallback(async () => {
-    if (!enabled || isRunningRef.current) {
+    if (!enabled || isRunningRef.current || isPickingRef.current) {
       return;
     }
 
-    const selectedPaths = await pickImportableFiles();
-    if (selectedPaths.length > 0) {
-      await importPaths(selectedPaths);
+    isPickingRef.current = true;
+    try {
+      const selectedPaths = await pickImportableFiles();
+      if (selectedPaths.length > 0) {
+        await importPaths(selectedPaths);
+      }
+    } catch (err) {
+      setSummary({
+        imported: [],
+        duplicates: [],
+        unsupported: [],
+        errors: [
+          {
+            filename: 'Importación',
+            reason: err instanceof Error ? err.message : 'No se pudieron importar los archivos.',
+          },
+        ],
+      });
+    } finally {
+      isPickingRef.current = false;
     }
   }, [enabled, importPaths]);
 
@@ -92,7 +110,11 @@ export function useImportBooks(enabled: boolean) {
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setIsDraggingFiles(false);
+      setDraggedCount(0);
+      return;
+    }
 
     let disposed = false;
     let unlisten: (() => void) | null = null;
@@ -123,6 +145,8 @@ export function useImportBooks(enabled: boolean) {
 
     return () => {
       disposed = true;
+      setIsDraggingFiles(false);
+      setDraggedCount(0);
       unlisten?.();
     };
   }, [enabled, importPaths]);

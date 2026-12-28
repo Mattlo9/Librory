@@ -194,6 +194,53 @@ export function stripComments(source, options = {}) {
       continue;
     }
 
+    // Regex literal (JS/TS) so `/*`, `//`, `'`, `"` inside `/.../` never corrupt comment stripping.
+    if (!isRust && ch === '/' && next !== '/' && next !== '*') {
+      let back = out.length - 1;
+      while (back >= 0 && /\s/.test(out[back])) back -= 1;
+      const prevChar = back >= 0 ? out[back] : '';
+      const prevWordMatch = /[A-Za-z0-9_$]+$/.exec(out.slice(0, back + 1));
+      const prevWord = prevWordMatch?.[0] ?? '';
+      const canStartRegex =
+        back < 0 ||
+        '(=,:;[!&|?+-*~%^<>({'.includes(prevChar) ||
+        prevWord === 'return' ||
+        prevWord === 'throw' ||
+        prevWord === 'case' ||
+        prevWord === 'typeof' ||
+        prevWord === 'void' ||
+        prevWord === 'in' ||
+        prevWord === 'of';
+      if (canStartRegex) {
+        let j = i + 1;
+        let inCharClass = false;
+        let closed = false;
+        while (j < len && source[j] !== '\n' && source[j] !== '\r') {
+          const rch = source[j];
+          if (rch === '\\') {
+            j += 2;
+            continue;
+          }
+          if (rch === '[') {
+            inCharClass = true;
+          } else if (rch === ']') {
+            inCharClass = false;
+          } else if (rch === '/' && !inCharClass) {
+            j += 1;
+            while (j < len && /[a-z]/i.test(source[j])) j += 1;
+            closed = true;
+            break;
+          }
+          j += 1;
+        }
+        if (closed) {
+          out += source.slice(i, j);
+          i = j;
+          continue;
+        }
+      }
+    }
+
     out += ch;
     i += 1;
   }
@@ -375,8 +422,8 @@ export function findRawIpcBypasses(rootDir = ROOT_DIR) {
   const violations = [];
 
   const staticImportRe =
-    /\b(?:import|export)\s+([\s\S]*?)\s+from\s+['"]@tauri-apps\/api\/core['"]/g;
-  const dynamicImportRe = /\b(?:import|require)\s*\(\s*['"]@tauri-apps\/api\/core['"]\s*\)/g;
+    /\b(?:import|export)\s+([^;'"`]+?)\s+from\s+['"]@tauri-apps\/api\/core['"]/g;
+  const dynamicImportRe = /\b(?:import|require)\s*\(\s*['"]@tauri-apps\/api\/core['"]\s*\)/;
   const tauriInternalsRe =
     /\b__TAURI_INTERNALS__\b|\b__TAURI__\s*(?:\.\s*core|\[\s*['"]core['"]\s*\])/;
 
@@ -414,8 +461,20 @@ export function findRawIpcBypasses(rootDir = ROOT_DIR) {
 }
 
 export function verifyCapabilitiesConfig(rootDir = ROOT_DIR) {
-  const capPath = path.join(rootDir, 'src-tauri/capabilities/default.json');
+  const capDir = path.join(rootDir, 'src-tauri/capabilities');
+  const capPath = path.join(capDir, 'default.json');
   const problems = [];
+
+  if (existsSync(capDir)) {
+    const extraCaps = readdirSync(capDir, { withFileTypes: true })
+      .filter((entry) => entry.name !== 'default.json')
+      .map((entry) => entry.name);
+    if (extraCaps.length > 0) {
+      problems.push(
+        `Unexpected extra capability files in src-tauri/capabilities/: ${extraCaps.join(', ')}`,
+      );
+    }
+  }
 
   let cap;
   try {

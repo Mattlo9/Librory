@@ -27,6 +27,10 @@ export type SmartCoverFitMode = 'fill' | 'contain-blur';
 const MAX_FIT_CACHE = 2000;
 const smartFitCache = new Map<string, SmartCoverFitMode>();
 
+export function clearSmartCoverFitCache(): void {
+  smartFitCache.clear();
+}
+
 /**
  * Picks 'fill' for images close to the standard 2:3 ratio so they sit edge-to-edge cleanly,
  * and 'contain-blur' for wide/square/very tall covers so text is never destructively clipped.

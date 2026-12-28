@@ -647,10 +647,24 @@ const MarkdownBlock = memo(function MarkdownBlock({
         const parsed = parseListLine(rawLine);
         if (parsed) entries.push(parsed);
       }
-      const first = entries[0];
-      if (!first) return null;
-      const { list } = buildListTree(entries, 0, first.ordered, first.indent);
-      return renderListNode(list, `list-${startLine}`, inlineOpts);
+      if (entries.length === 0) return null;
+      const lists: ListNode[] = [];
+      let cursor = 0;
+      while (cursor < entries.length) {
+        const current = entries[cursor]!;
+        const { list, nextIdx } = buildListTree(entries, cursor, current.ordered, current.indent);
+        lists.push(list);
+        if (nextIdx <= cursor) break;
+        cursor = nextIdx;
+      }
+      if (lists.length === 1) {
+        return renderListNode(lists[0]!, `list-${startLine}`, inlineOpts);
+      }
+      return (
+        <>
+          {lists.map((list, idx) => renderListNode(list, `list-${startLine}-${idx}`, inlineOpts))}
+        </>
+      );
     }
 
     case 'p':

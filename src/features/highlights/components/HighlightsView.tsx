@@ -41,6 +41,7 @@ import {
   useUpdateHighlight,
 } from '@/features/highlights/hooks/useHighlights';
 import { useCompileHighlightsToNote } from '@/features/notes/hooks/useCompileHighlightsToNote';
+import { listHighlightsByItem } from '@/services/highlightRepository';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   formatHighlightAsMarkdown,
@@ -256,6 +257,7 @@ export function HighlightsView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [highlightToDelete, setHighlightToDelete] = useState<HighlightWithItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [flashcardSource, setFlashcardSource] = useState<FlashcardHighlightSource | null>(null);
 
   const allHighlightsQuery = useHighlightsList(!isFtsActive);
@@ -300,7 +302,7 @@ export function HighlightsView({
         byId.set(h.item_id, { id: h.item_id, title: h.item_title });
       }
     }
-    return Array.from(byId.values()).sort((a, b) =>
+    return Array.from(byId.values()).toSorted((a, b) =>
       RESOURCE_TITLE_COLLATOR.compare(a.title, b.title),
     );
   }, [allHighlights]);
@@ -510,12 +512,34 @@ export function HighlightsView({
                 onClick={() => {
                   const first = selectedBookHighlights[0];
                   if (!first) return;
-                  void compileToNote({
-                    itemId: first.item_id,
-                    title: first.item_title,
-                    author: first.item_author,
-                    highlights: selectedBookHighlights,
-                  });
+                  const targetItemId = first.item_id;
+                  const targetTitle = first.item_title;
+                  const targetAuthor = first.item_author;
+                  void (async () => {
+                    const freshHighlights = await listHighlightsByItem(targetItemId).catch(
+                      () => null,
+                    );
+                    const toCompile: HighlightWithItem[] =
+                      freshHighlights && freshHighlights.length > 0
+                        ? freshHighlights.map((h) => ({
+                            ...h,
+                            item_title: targetTitle,
+                            item_author: targetAuthor,
+                            item_type: first.item_type,
+                            item_file_format: first.item_file_format,
+                            item_file_path: first.item_file_path,
+                          }))
+                        : selectedBookHighlights;
+                    if (freshHighlights && freshHighlights.length === 0) {
+                      return;
+                    }
+                    await compileToNote({
+                      itemId: targetItemId,
+                      title: targetTitle,
+                      author: targetAuthor,
+                      highlights: toCompile,
+                    });
+                  })();
                 }}
                 className="h-6 gap-1 px-2 text-[11px]"
               >
@@ -596,15 +620,26 @@ export function HighlightsView({
       <ConfirmDialog
         open={Boolean(highlightToDelete)}
         onOpenChange={(open) => {
-          if (!open) setHighlightToDelete(null);
+          if (!open && !deleteHighlight.isPending) {
+            setHighlightToDelete(null);
+            setDeleteError(null);
+          }
         }}
         title="Eliminar subrayado"
         description="Esta cita y su nota asociada se eliminarán permanentemente."
+        errorMessage={deleteError}
         isPending={deleteHighlight.isPending}
         onConfirm={async () => {
           if (!highlightToDelete) return;
-          await deleteHighlight.mutateAsync(highlightToDelete.id);
-          setHighlightToDelete(null);
+          setDeleteError(null);
+          try {
+            await deleteHighlight.mutateAsync(highlightToDelete.id);
+            setHighlightToDelete(null);
+          } catch (err) {
+            setDeleteError(
+              err instanceof Error ? err.message : 'No se pudo eliminar el subrayado.',
+            );
+          }
         }}
       />
 

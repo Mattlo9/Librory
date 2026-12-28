@@ -1,5 +1,5 @@
 import { Check, Eye, PenLine, X } from 'lucide-react';
-import { useId, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MarkdownPreview } from '@/components/ui/markdown-preview';
@@ -52,8 +52,10 @@ export function HighlightEditorForm({
   );
   const [noteTab, setNoteTab] = useState<'write' | 'preview'>('write');
   const [localError, setLocalError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   async function submitValues() {
+    if (submittingRef.current) return;
     const trimmedQuote = quoteText.trim();
     if (!trimmedQuote) {
       setLocalError('Escribe o selecciona una cita para guardar el subrayado.');
@@ -70,6 +72,7 @@ export function HighlightEditorForm({
       parsedPage = maxPage && maxPage > 0 ? Math.min(maxPage, candidate) : candidate;
     }
 
+    submittingRef.current = true;
     setLocalError(null);
     try {
       await onSubmit({
@@ -80,6 +83,8 @@ export function HighlightEditorForm({
       });
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : String(error));
+    } finally {
+      submittingRef.current = false;
     }
   }
 
@@ -89,6 +94,7 @@ export function HighlightEditorForm({
   }
 
   function handleShortcutKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.repeat) return;
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       void submitValues();

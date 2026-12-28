@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isTauriRuntime } from '@/ipc/client';
+import { collectDescendantShelfIds } from '@/lib/shelfTree';
 import {
   invalidateShelfMembership,
   invalidateShelfMutation,
@@ -139,15 +140,14 @@ export function useDeleteShelf() {
   return useMutation({
     mutationFn: (id: string) => deleteShelf(id),
     onSuccess: (_data, id) => {
-      usePreferencesStore.getState().removeExpandedShelfId(id);
-      const navState = useNavigationStore.getState();
-      if (
-        typeof navState.activeSection === 'object' &&
-        navState.activeSection.kind === 'shelf' &&
-        navState.activeSection.shelfId === id
-      ) {
-        navState.navigate('all');
+      const cachedShelves = queryClient.getQueryData<ShelfWithCount[]>(queryKeys.shelves) ?? [];
+      const descendantIds = collectDescendantShelfIds(cachedShelves, id);
+      const removedIds = Array.from(new Set([id, ...descendantIds]));
+      const prefs = usePreferencesStore.getState();
+      for (const removedId of removedIds) {
+        prefs.removeExpandedShelfId(removedId);
       }
+      useNavigationStore.getState().pruneDeletedShelves(removedIds);
       void invalidateShelfMutation(queryClient, { deletedShelf: true });
     },
   });
@@ -250,14 +250,7 @@ export function useDeleteTag() {
   return useMutation({
     mutationFn: (id: string) => deleteTag(id),
     onSuccess: (_data, id) => {
-      const navState = useNavigationStore.getState();
-      if (
-        typeof navState.activeSection === 'object' &&
-        navState.activeSection.kind === 'tag' &&
-        navState.activeSection.tagId === id
-      ) {
-        navState.navigate('all');
-      }
+      useNavigationStore.getState().pruneDeletedTag(id);
       void invalidateTagMutation(queryClient, { deletedTag: true });
     },
   });

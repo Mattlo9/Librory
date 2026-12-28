@@ -473,13 +473,40 @@ fn resolve_zip_relative_path(base_file_path: &str, href: &str) -> Result<String,
     let decoded = percent_decode_href(path_part).replace('\\', "/");
     let normalized_base = base_file_path.replace('\\', "/");
     let trimmed_base = normalized_base.trim_start_matches('/');
-    let mut base_parts: Vec<String> = match trimmed_base.rfind('/') {
-        Some(idx) => trimmed_base[..idx]
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect(),
-        None => Vec::new(),
+    if decoded.is_empty() && !trimmed_base.is_empty() {
+        let mut self_parts: Vec<String> = Vec::new();
+        for seg in trimmed_base.split('/') {
+            if seg.is_empty() || seg == "." {
+                continue;
+            }
+            if seg == ".." {
+                if self_parts.pop().is_none() {
+                    return Err(AppError::validation(
+                        "Ruta interna de EPUB escapa de la raíz del archivo.",
+                    ));
+                }
+            } else {
+                if seg.contains('\0') {
+                    return Err(AppError::validation(
+                        "Ruta interna de EPUB contiene caracteres prohibidos.",
+                    ));
+                }
+                self_parts.push(seg.to_string());
+            }
+        }
+        return Ok(self_parts.join("/"));
+    }
+    let mut base_parts: Vec<String> = if decoded.starts_with('/') {
+        Vec::new()
+    } else {
+        match trimmed_base.rfind('/') {
+            Some(idx) => trimmed_base[..idx]
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+            None => Vec::new(),
+        }
     };
 
     for seg in decoded.split('/') {
@@ -682,29 +709,202 @@ pub fn detect_raster_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-fn decode_named_html_entity(name: &str) -> Option<&'static str> {
+/// Strictly sorted HTML4 Latin-1 & typographic named entity table for binary search.
+const HTML4_NAMED_ENTITIES: &[(&str, &str)] = &[
+    ("AElig", "\u{00C6}"),
+    ("Aacute", "\u{00C1}"),
+    ("Acirc", "\u{00C2}"),
+    ("Agrave", "\u{00C0}"),
+    ("Alpha", "\u{0391}"),
+    ("Aring", "\u{00C5}"),
+    ("Atilde", "\u{00C3}"),
+    ("Auml", "\u{00C4}"),
+    ("Beta", "\u{0392}"),
+    ("Ccedil", "\u{00C7}"),
+    ("Chi", "\u{03A7}"),
+    ("Dagger", "\u{2021}"),
+    ("Delta", "\u{0394}"),
+    ("ETH", "\u{00D0}"),
+    ("Eacute", "\u{00C9}"),
+    ("Ecirc", "\u{00CA}"),
+    ("Egrave", "\u{00C8}"),
+    ("Epsilon", "\u{0395}"),
+    ("Eta", "\u{0397}"),
+    ("Euml", "\u{00CB}"),
+    ("Gamma", "\u{0393}"),
+    ("Iacute", "\u{00CD}"),
+    ("Icirc", "\u{00CE}"),
+    ("Igrave", "\u{00CC}"),
+    ("Iota", "\u{0399}"),
+    ("Iuml", "\u{00CF}"),
+    ("Kappa", "\u{039A}"),
+    ("Lambda", "\u{039B}"),
+    ("Mu", "\u{039C}"),
+    ("Ntilde", "\u{00D1}"),
+    ("Nu", "\u{039D}"),
+    ("OElig", "\u{0152}"),
+    ("Oacute", "\u{00D3}"),
+    ("Ocirc", "\u{00D4}"),
+    ("Ograve", "\u{00D2}"),
+    ("Omega", "\u{03A9}"),
+    ("Omicron", "\u{039F}"),
+    ("Oslash", "\u{00D8}"),
+    ("Otilde", "\u{00D5}"),
+    ("Ouml", "\u{00D6}"),
+    ("Phi", "\u{03A6}"),
+    ("Pi", "\u{03A0}"),
+    ("Prime", "\u{2033}"),
+    ("Psi", "\u{03A8}"),
+    ("Rho", "\u{03A1}"),
+    ("Scaron", "\u{0160}"),
+    ("Sigma", "\u{03A3}"),
+    ("THORN", "\u{00DE}"),
+    ("Tau", "\u{03A4}"),
+    ("Theta", "\u{0398}"),
+    ("Uacute", "\u{00DA}"),
+    ("Ucirc", "\u{00DB}"),
+    ("Ugrave", "\u{00D9}"),
+    ("Upsilon", "\u{03A5}"),
+    ("Uuml", "\u{00DC}"),
+    ("Xi", "\u{039E}"),
+    ("Yacute", "\u{00DD}"),
+    ("Yuml", "\u{0178}"),
+    ("Zeta", "\u{0396}"),
+    ("aacute", "\u{00E1}"),
+    ("acirc", "\u{00E2}"),
+    ("acute", "\u{00B4}"),
+    ("aelig", "\u{00E6}"),
+    ("agrave", "\u{00E0}"),
+    ("alpha", "\u{03B1}"),
+    ("aring", "\u{00E5}"),
+    ("atilde", "\u{00E3}"),
+    ("auml", "\u{00E4}"),
+    ("bdquo", "\u{201E}"),
+    ("beta", "\u{03B2}"),
+    ("brvbar", "\u{00A6}"),
+    ("bull", "\u{2022}"),
+    ("ccedil", "\u{00E7}"),
+    ("cedil", "\u{00B8}"),
+    ("cent", "\u{00A2}"),
+    ("chi", "\u{03C7}"),
+    ("circ", "\u{02C6}"),
+    ("copy", "\u{00A9}"),
+    ("curren", "\u{00A4}"),
+    ("dagger", "\u{2020}"),
+    ("darr", "\u{2193}"),
+    ("deg", "\u{00B0}"),
+    ("delta", "\u{03B4}"),
+    ("divide", "\u{00F7}"),
+    ("eacute", "\u{00E9}"),
+    ("ecirc", "\u{00EA}"),
+    ("egrave", "\u{00E8}"),
+    ("emsp", " "),
+    ("ensp", " "),
+    ("epsilon", "\u{03B5}"),
+    ("equiv", "\u{2261}"),
+    ("eta", "\u{03B7}"),
+    ("eth", "\u{00F0}"),
+    ("euml", "\u{00EB}"),
+    ("euro", "\u{20AC}"),
+    ("frac12", "\u{00BD}"),
+    ("frac14", "\u{00BC}"),
+    ("frac34", "\u{00BE}"),
+    ("gamma", "\u{03B3}"),
+    ("ge", "\u{2265}"),
+    ("harr", "\u{2194}"),
+    ("hellip", "\u{2026}"),
+    ("iacute", "\u{00ED}"),
+    ("icirc", "\u{00EE}"),
+    ("iexcl", "\u{00A1}"),
+    ("igrave", "\u{00EC}"),
+    ("infin", "\u{221E}"),
+    ("iota", "\u{03B9}"),
+    ("iquest", "\u{00BF}"),
+    ("iuml", "\u{00EF}"),
+    ("kappa", "\u{03BA}"),
+    ("lambda", "\u{03BB}"),
+    ("laquo", "\u{00AB}"),
+    ("larr", "\u{2190}"),
+    ("ldquo", "\u{201C}"),
+    ("le", "\u{2264}"),
+    ("lsaquo", "\u{2039}"),
+    ("lsquo", "\u{2018}"),
+    ("macr", "\u{00AF}"),
+    ("mdash", "\u{2014}"),
+    ("micro", "\u{00B5}"),
+    ("middot", "\u{00B7}"),
+    ("minus", "\u{2212}"),
+    ("mu", "\u{03BC}"),
+    ("nbsp", " "),
+    ("ndash", "\u{2013}"),
+    ("ne", "\u{2260}"),
+    ("not", "\u{00AC}"),
+    ("ntilde", "\u{00F1}"),
+    ("nu", "\u{03BD}"),
+    ("oacute", "\u{00F3}"),
+    ("ocirc", "\u{00F4}"),
+    ("oelig", "\u{0153}"),
+    ("ograve", "\u{00F2}"),
+    ("omega", "\u{03C9}"),
+    ("omicron", "\u{03BF}"),
+    ("ordf", "\u{00AA}"),
+    ("ordm", "\u{00BA}"),
+    ("oslash", "\u{00F8}"),
+    ("otilde", "\u{00F5}"),
+    ("ouml", "\u{00F6}"),
+    ("para", "\u{00B6}"),
+    ("permil", "\u{2030}"),
+    ("phi", "\u{03C6}"),
+    ("pi", "\u{03C0}"),
+    ("plusmn", "\u{00B1}"),
+    ("pound", "\u{00A3}"),
+    ("prime", "\u{2032}"),
+    ("psi", "\u{03C8}"),
+    ("raquo", "\u{00BB}"),
+    ("rarr", "\u{2192}"),
+    ("rdquo", "\u{201D}"),
+    ("reg", "\u{00AE}"),
+    ("rho", "\u{03C1}"),
+    ("rsaquo", "\u{203A}"),
+    ("rsquo", "\u{2019}"),
+    ("sbquo", "\u{201A}"),
+    ("scaron", "\u{0161}"),
+    ("sect", "\u{00A7}"),
+    ("shy", "\u{00AD}"),
+    ("sigma", "\u{03C3}"),
+    ("sup1", "\u{00B9}"),
+    ("sup2", "\u{00B2}"),
+    ("sup3", "\u{00B3}"),
+    ("szlig", "\u{00DF}"),
+    ("tau", "\u{03C4}"),
+    ("theta", "\u{03B8}"),
+    ("thinsp", " "),
+    ("thorn", "\u{00FE}"),
+    ("tilde", "\u{02DC}"),
+    ("times", "\u{00D7}"),
+    ("trade", "\u{2122}"),
+    ("uacute", "\u{00FA}"),
+    ("uarr", "\u{2191}"),
+    ("ucirc", "\u{00FB}"),
+    ("ugrave", "\u{00F9}"),
+    ("uml", "\u{00A8}"),
+    ("upsilon", "\u{03C5}"),
+    ("uuml", "\u{00FC}"),
+    ("xi", "\u{03BE}"),
+    ("yacute", "\u{00FD}"),
+    ("yen", "\u{00A5}"),
+    ("yuml", "\u{00FF}"),
+    ("zeta", "\u{03B6}"),
+];
+
+pub(crate) fn decode_named_html_entity(name: &str) -> Option<&'static str> {
     if let Some(pre) = resolve_predefined_entity(name) {
         return Some(pre);
     }
-    match name {
-        "nbsp" => Some(" "),
-        "ndash" => Some("\u{2013}"),
-        "mdash" => Some("\u{2014}"),
-        "lsquo" => Some("\u{2018}"),
-        "rsquo" => Some("\u{2019}"),
-        "ldquo" => Some("\u{201C}"),
-        "rdquo" => Some("\u{201D}"),
-        "hellip" => Some("\u{2026}"),
-        "laquo" => Some("\u{00AB}"),
-        "raquo" => Some("\u{00BB}"),
-        "copy" => Some("\u{00A9}"),
-        "reg" => Some("\u{00AE}"),
-        "trade" => Some("\u{2122}"),
-        "bull" => Some("\u{2022}"),
-        "middot" => Some("\u{00B7}"),
-        "ensp" | "emsp" | "thinsp" => Some(" "),
-        _ => None,
-    }
+    HTML4_NAMED_ENTITIES
+        .binary_search_by_key(&name, |&(k, _)| k)
+        .ok()
+        .map(|idx| HTML4_NAMED_ENTITIES[idx].1)
 }
 
 fn push_ref_text(out: &mut String, r: &quick_xml::events::BytesRef<'_>) {
@@ -1032,8 +1232,17 @@ fn find_opf_path(
     archive: &mut ZipArchive<File>,
     lookup: &HashMap<String, String>,
 ) -> Result<String, AppError> {
-    if let Ok(Some(opf_path)) = find_container_opf_path(archive, lookup) {
-        return Ok(opf_path);
+    if let Ok(Some(raw_opf)) = find_container_opf_path(archive, lookup) {
+        let raw_key = normalize_zip_key(&raw_opf);
+        if lookup.contains_key(&raw_key) {
+            return Ok(raw_opf);
+        }
+        if let Ok(resolved) = resolve_zip_relative_path("", &raw_opf) {
+            let resolved_key = normalize_zip_key(&resolved);
+            if lookup.contains_key(&resolved_key) {
+                return Ok(resolved);
+            }
+        }
     }
 
     // Fallback scan for single-OPF packages whose container.xml is absent/malformed
@@ -1193,10 +1402,6 @@ fn parse_nav_toc(
                         capture_label = true;
                         label_buf.clear();
                     }
-                    "span" if in_li && current_href.is_none() && !capture_label => {
-                        capture_label = true;
-                        label_buf.clear();
-                    }
                     _ => {}
                 }
             }
@@ -1220,7 +1425,7 @@ fn parse_nav_toc(
                         in_li = false;
                         current_href = None;
                     }
-                    "a" | "span" if capture_label => {
+                    "a" if capture_label => {
                         let label = collapse_whitespace(&label_buf, 200);
                         if let Some(href) = current_href.take() {
                             let depth = (ol_depth.saturating_sub(1)).min(MAX_EPUB_TOC_DEPTH) as i64;
@@ -1258,6 +1463,9 @@ fn parse_nav_toc(
             }
             Ok(Event::Text(t)) if capture_label => {
                 label_buf.push_str(&t.xml10_content());
+            }
+            Ok(Event::CData(c)) if capture_label => {
+                label_buf.push_str(c.as_ref());
             }
             Ok(Event::GeneralRef(r)) if capture_label => {
                 push_ref_text(&mut label_buf, &r);
@@ -1392,6 +1600,9 @@ fn parse_ncx_toc(
             }
             Ok(Event::Text(t)) if in_text => {
                 text_buf.push_str(&t.xml10_content());
+            }
+            Ok(Event::CData(c)) if in_text => {
+                text_buf.push_str(c.as_ref());
             }
             Ok(Event::GeneralRef(r)) if in_text => {
                 push_ref_text(&mut text_buf, &r);
@@ -1677,11 +1888,15 @@ fn parse_epub_package(
     // Resolve raster cover candidate without extracting chapters
     let cover_candidate = manifest_order
         .iter()
-        .find(|it| it.properties.split_whitespace().any(|p| p == "cover-image"))
+        .find(|it| {
+            it.properties.split_whitespace().any(|p| p == "cover-image")
+                && is_raster_extension_or_mime(&it.zip_path, &it.media_type)
+        })
         .or_else(|| {
             cover_meta_id
                 .as_ref()
                 .and_then(|cid| manifest_by_id.get(cid))
+                .filter(|it| is_raster_extension_or_mime(&it.zip_path, &it.media_type))
         })
         .or_else(|| {
             manifest_order.iter().find(|it| {
@@ -2002,6 +2217,37 @@ fn read_raster_asset_from_session(
     }
 
     Ok((bytes, mime))
+}
+
+pub(crate) fn try_get_cached_epub_raster_asset_from_books_dir(
+    books_dir: &Path,
+    relative_epub: &str,
+    zip_path: &str,
+) -> Option<(Vec<u8>, &'static str)> {
+    let clean_zip_path = validate_direct_zip_path(zip_path).ok()?;
+    let lower = clean_zip_path.to_ascii_lowercase();
+    if lower.ends_with(".svg") || lower.ends_with(".svgz") {
+        return None;
+    }
+    let (stem, ext) = validate_book_relative_path(relative_epub).ok()?;
+    let candidate = books_dir.join(format!("{stem}.{ext}"));
+    let meta = fs::symlink_metadata(&candidate).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    let canonical = fs::canonicalize(&candidate).ok()?;
+    let canonical_key = normalize_path_cache_key(&canonical);
+    let zip_key = normalize_zip_key(&clean_zip_path);
+    let file_len = meta.len();
+    let mtime_nanos = file_mtime_nanos(&meta);
+
+    let mut cache = epub_session_cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let (shared, mime) = cache
+        .assets
+        .get(&canonical_key, &zip_key, file_len, mtime_nanos)?;
+    Some((shared.to_vec(), mime))
 }
 
 pub(crate) fn read_epub_raster_asset_from_books_dir(
@@ -2773,5 +3019,108 @@ mod tests {
             ],
         );
         assert!(validate_epub_archive_structure(&bomb).is_err());
+    }
+
+    #[test]
+    fn html4_entities_table_is_sorted_and_resolves_spanish_latin1() {
+        for pair in HTML4_NAMED_ENTITIES.windows(2) {
+            assert!(
+                pair[0].0 < pair[1].0,
+                "HTML4_NAMED_ENTITIES out of order: {} >= {}",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+        assert_eq!(decode_named_html_entity("ntilde"), Some("ñ"));
+        assert_eq!(decode_named_html_entity("iacute"), Some("í"));
+        assert_eq!(decode_named_html_entity("iquest"), Some("¿"));
+        assert_eq!(decode_named_html_entity("aacute"), Some("á"));
+        assert_eq!(decode_named_html_entity("amp"), Some("&"));
+        assert_eq!(
+            extract_html_plain_text(
+                "<p>Epistemolog&iacute;a en Espa&ntilde;a &iquest;s&iacute;?</p>",
+                200
+            ),
+            "Epistemología en España ¿sí?"
+        );
+    }
+
+    #[test]
+    fn resolve_zip_relative_path_handles_fragment_and_root_relative_hrefs() {
+        assert_eq!(
+            resolve_zip_relative_path("OEBPS/nav.xhtml", "#sec1").unwrap(),
+            "OEBPS/nav.xhtml"
+        );
+        assert_eq!(
+            resolve_zip_relative_path("OEBPS/nav.xhtml", "/OEBPS/text/ch1.xhtml").unwrap(),
+            "OEBPS/text/ch1.xhtml"
+        );
+        assert_eq!(
+            resolve_zip_relative_path("OEBPS/content.opf", "text/My%20Ch1.xhtml").unwrap(),
+            "OEBPS/text/My Ch1.xhtml"
+        );
+    }
+
+    #[test]
+    fn nav_toc_and_ncx_preserve_nested_spans_and_cdata_and_skip_non_raster_cover() {
+        let mut ch_map = HashMap::new();
+        ch_map.insert("oebps/c1.xhtml".to_string(), 0i64);
+        ch_map.insert("oebps/c2.xhtml".to_string(), 1i64);
+        ch_map.insert("oebps/c3.xhtml".to_string(), 2i64);
+
+        let nav = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+          <body><nav epub:type="toc"><ol>
+            <li><a href="c1.xhtml"><span class="num">1.</span> Intro</a></li>
+            <li><a href="c2.xhtml"><span class="icon"></span>Chapter 2</a></li>
+            <li><span><a href="c3.xhtml"><![CDATA[A & B]]></a></span></li>
+          </ol></nav></body></html>"#;
+        let nav_entries = parse_nav_toc(nav, "OEBPS/nav.xhtml", &ch_map);
+        assert_eq!(nav_entries.len(), 3);
+        assert_eq!(nav_entries[0].label, "1. Intro");
+        assert_eq!(nav_entries[1].label, "Chapter 2");
+        assert_eq!(nav_entries[2].label, "A & B");
+
+        let ncx = r#"<ncx><navMap><navPoint id="p1" playOrder="1">
+          <navLabel><text><![CDATA[Sección & Notas]]></text></navLabel>
+          <content src="c1.xhtml"/>
+        </navPoint></navMap></ncx>"#;
+        let ncx_entries = parse_ncx_toc(ncx, "OEBPS/toc.ncx", &ch_map);
+        assert_eq!(ncx_entries.len(), 1);
+        assert_eq!(ncx_entries[0].label, "Sección & Notas");
+
+        let dir = TempDirGuard::new("opf_encoded_and_cover");
+        let books_dir = dir.0.join("books");
+        fs::create_dir_all(&books_dir).unwrap();
+        let epub_path = books_dir.join("encoded.epub");
+        let container = br#"<container><rootfiles><rootfile full-path="My%20Book/content.opf"/></rootfiles></container>"#;
+        let opf = br#"<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:title>Test</dc:title>
+            <meta name="cover" content="cover-xhtml"/>
+          </metadata>
+          <manifest>
+            <item id="cover-xhtml" href="cover.xhtml" media-type="application/xhtml+xml"/>
+            <item id="cover-img" href="images/cover.png" media-type="image/png"/>
+            <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+          </manifest>
+          <spine><itemref idref="c1"/></spine>
+        </package>"#;
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        write_test_epub(
+            &epub_path,
+            &[
+                ("META-INF/container.xml", container),
+                ("My Book/content.opf", opf),
+                (
+                    "My Book/cover.xhtml",
+                    b"<html><body><img src='images/cover.png'/></body></html>",
+                ),
+                ("My Book/images/cover.png", png),
+                ("My Book/c1.xhtml", b"<html><body><p>Hola</p></body></html>"),
+            ],
+        );
+        let parsed = extract_epub_metadata(&books_dir, "books/encoded.epub").unwrap();
+        assert_eq!(parsed.title.as_deref(), Some("Test"));
+        assert!(parsed.has_cover);
     }
 }

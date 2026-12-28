@@ -965,6 +965,15 @@ pub fn configure_and_migrate_connection(conn: &mut Connection) -> Result<(), App
         rows.into_iter().collect()
     };
 
+    let latest = latest_schema_version();
+    if let Some(&max_applied) = existing_migrations.keys().max() {
+        if max_applied > latest {
+            return Err(AppError::validation(format!(
+                "La base de datos requiere una versión más reciente de Librory (esquema v{max_applied})."
+            )));
+        }
+    }
+
     let mut applied_v10 = false;
 
     for spec in migration_specs() {
@@ -1184,5 +1193,17 @@ mod tests {
         conn.execute("DELETE FROM _sqlx_migrations WHERE version = 2", [])
             .unwrap();
         assert!(verify_migration_compatibility(&conn).is_err());
+
+        // Newer schema version than binary supports must be rejected on startup too
+        let mut future_conn = Connection::open_in_memory().unwrap();
+        configure_and_migrate_connection(&mut future_conn).unwrap();
+        future_conn
+            .execute(
+                "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+                 VALUES (99, 'future_migration', 1, X'00', 0)",
+                [],
+            )
+            .unwrap();
+        assert!(configure_and_migrate_connection(&mut future_conn).is_err());
     }
 }

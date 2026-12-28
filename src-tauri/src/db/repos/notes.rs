@@ -170,13 +170,14 @@ pub fn search_notes_fts(
         Some("__root__") | Some("") => Some(String::new()),
         Some(f) => Some(f.to_string()),
     };
-    let unlinked_flag: i64 = if unlinked_only { 1 } else { 0 };
-    let filter_item_id = if unlinked_only {
+    let trimmed_item_id = item_id.map(str::trim);
+    let effective_unlinked = unlinked_only || trimmed_item_id == Some("__none__");
+    let unlinked_flag: i64 = if effective_unlinked { 1 } else { 0 };
+    let filter_item_id = if effective_unlinked {
         None
     } else {
-        item_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != "all" && *s != "__none__")
+        trimmed_item_id
+            .filter(|s| !s.is_empty() && *s != "all")
             .map(str::to_string)
     };
     let safe_limit = clamp_limit(limit, 50, 200);

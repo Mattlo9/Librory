@@ -278,7 +278,6 @@ function ensureEpubWorkerLoop(): Promise<void> {
                 currentUnit: 0,
                 totalUnits: 0,
               }),
-          lastError: null,
         });
 
         try {
@@ -384,11 +383,22 @@ function ensurePdfWorkerLoop(): Promise<void> {
         pdfPoolState.extract = mod.extractPdfTextSections;
         pdfPoolState.release = mod.releasePooledPdfEngine;
         pdfPoolState.engine = mod.acquirePooledPdfEngine();
+      } else if (!pdfPoolState.engine) {
+        const mod = await import('@/services/pdfProcessor');
+        pdfPoolState.release = mod.releasePooledPdfEngine;
+        pdfPoolState.engine = mod.acquirePooledPdfEngine();
       }
       return {
         extractPdfTextSections: pdfPoolState.extract,
         engine: pdfPoolState.engine ?? undefined,
       };
+    };
+
+    const releaseHeldPdfEngine = () => {
+      if (pdfPoolState.engine) {
+        pdfPoolState.release?.(pdfPoolState.engine);
+        pdfPoolState.engine = null;
+      }
     };
 
     try {
@@ -401,6 +411,9 @@ function ensurePdfWorkerLoop(): Promise<void> {
       }
 
       while (pdfQueue.length > 0 && isCurrentGeneration(myGeneration)) {
+        if (snapshot.isPaused || snapshot.pausedForReader) {
+          releaseHeldPdfEngine();
+        }
         const canContinue = await waitWhilePaused(myGeneration);
         if (!canContinue || myGeneration !== runGeneration) break;
 
@@ -441,7 +454,6 @@ function ensurePdfWorkerLoop(): Promise<void> {
           currentItemTitle: candidate.title,
           currentUnit: 0,
           totalUnits: 0,
-          lastError: null,
         });
 
         try {
@@ -731,15 +743,25 @@ export function removeBooksFromQueue(ids: readonly string[]): void {
     removeFromQueueList(epubQueue, removedSet) + removeFromQueueList(pdfQueue, removedSet);
 
   if (removedQueued > 0) {
-    totalInBatch = Math.max(completedInBatch + totalQueuedCount(), totalInBatch - removedQueued);
+    totalInBatch = Math.max(
+      completedInBatch + failedInBatch + totalQueuedCount(),
+      totalInBatch - removedQueued,
+    );
     syncStoreProgress({});
   }
 
+  let removedActive = 0;
   if (activeEpubItem && removedSet.has(activeEpubItem.id)) {
+    removedActive += 1;
     currentEpubAbortController?.abort();
   }
   if (activePdfItem && removedSet.has(activePdfItem.id)) {
+    removedActive += 1;
     currentPdfAbortController?.abort();
+  }
+  if (removedActive > 0) {
+    totalInBatch = Math.max(0, totalInBatch - removedActive);
+    syncStoreProgress({});
   }
 }
 

@@ -17,7 +17,7 @@ function getSortablePageNumber(pageNumber: number | null): number | null {
 export function sortHighlightsForNote<T extends Pick<Highlight, 'page_number' | 'created_at'>>(
   highlights: readonly T[],
 ): T[] {
-  return [...highlights].sort((a, b) => {
+  return [...highlights].toSorted((a, b) => {
     const pageA = getSortablePageNumber(a.page_number);
     const pageB = getSortablePageNumber(b.page_number);
 

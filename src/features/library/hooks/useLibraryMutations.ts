@@ -193,6 +193,10 @@ export function useCreateItem() {
   });
 }
 
+function isRatingDescQuery(query: { queryKey: readonly unknown[] }): boolean {
+  return query.queryKey[5] === 'rating_desc';
+}
+
 export function useUpdateItem() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -272,17 +276,33 @@ export function useUpdateItem() {
           queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewSnapshotRoot }),
           queryClient.invalidateQueries({ queryKey: queryKeys.itemsRoot }),
         );
-      } else if (hasFavorite) {
-        invalidations.push(
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.libraryViewSnapshotRoot,
-            predicate: isFavoritesViewQuery,
-          }),
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.itemsRoot,
-            predicate: isFavoritesViewQuery,
-          }),
-        );
+      } else {
+        if (hasFavorite) {
+          invalidations.push(
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.libraryViewSnapshotRoot,
+              predicate: isFavoritesViewQuery,
+            }),
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.itemsRoot,
+              predicate: isFavoritesViewQuery,
+            }),
+          );
+        }
+        if (hasRating && sortBy !== 'rating_desc') {
+          invalidations.push(
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.libraryViewSnapshotRoot,
+              predicate: isRatingDescQuery,
+              refetchType: 'none',
+            }),
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.itemsRoot,
+              predicate: isRatingDescQuery,
+              refetchType: 'none',
+            }),
+          );
+        }
       }
 
       // Skip typeCounts / statusCounts refetches when only is_favorite or rating changes.
@@ -360,6 +380,10 @@ export function useUpdateItem() {
             refetchType: 'none',
           }),
           queryClient.invalidateQueries({
+            queryKey: queryKeys.storageUsage,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
             queryKey: queryKeys.searchBookOptions,
             refetchType: 'none',
           }),
@@ -368,6 +392,10 @@ export function useUpdateItem() {
         invalidations.push(
           queryClient.invalidateQueries({
             queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.storageUsage,
             refetchType: 'none',
           }),
           queryClient.invalidateQueries({
@@ -414,6 +442,10 @@ export function useUpdateItem() {
             queryKey: queryKeys.bookContentSearchRoot,
             refetchType: 'none',
           }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.storageUsage,
+            refetchType: 'none',
+          }),
         );
       }
 
@@ -444,7 +476,7 @@ export function useDeleteItem() {
         ? data.map((row) => row.file_path).filter(Boolean)
         : undefined;
       cleanupStoresAfterItemDeletion([id], filePaths);
-      void invalidateItemsDelete(queryClient, [id]);
+      void invalidateItemsDelete(queryClient, [id], useNavigationStore.getState().activeSection);
     },
   });
 }
@@ -494,7 +526,7 @@ export function useBulkDeleteItems() {
         ? data.map((row) => row.file_path).filter(Boolean)
         : undefined;
       cleanupStoresAfterItemDeletion(ids, filePaths);
-      void invalidateItemsDelete(queryClient, ids);
+      void invalidateItemsDelete(queryClient, ids, useNavigationStore.getState().activeSection);
     },
   });
 }
@@ -577,6 +609,10 @@ export function useRegenerateItemCover() {
             queryKey: queryKeys.bookContentSearchRoot,
             refetchType: 'none',
           }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.storageUsage,
+            refetchType: 'none',
+          }),
         ]);
       } else {
         void Promise.all([
@@ -609,6 +645,10 @@ export function useSaveCustomItemCover() {
           }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.storageUsage,
             refetchType: 'none',
           }),
         ]);
@@ -651,6 +691,10 @@ export function useApplyItemCoverPreset() {
             queryKey: queryKeys.bookContentSearchRoot,
             refetchType: 'none',
           }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.storageUsage,
+            refetchType: 'none',
+          }),
         ]);
       } else {
         void Promise.all([
@@ -683,6 +727,10 @@ export function useClearItemCover() {
           }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.bookContentSearchRoot,
+            refetchType: 'none',
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.storageUsage,
             refetchType: 'none',
           }),
         ]);

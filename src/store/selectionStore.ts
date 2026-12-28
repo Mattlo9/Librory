@@ -32,9 +32,11 @@ export const useSelectionStore = create<SelectionState>((set, get) => ({
     set((state) => {
       const exists = state.selectedItemIds.includes(id);
       if (exists) {
+        const remaining = state.selectedItemIds.filter((entry) => entry !== id);
         return {
-          selectedItemIds: state.selectedItemIds.filter((entry) => entry !== id),
-          lastSelectedItemId: id,
+          selectionMode: remaining.length > 0,
+          selectedItemIds: remaining,
+          lastSelectedItemId: remaining[remaining.length - 1] ?? null,
         };
       }
       return {
@@ -93,11 +95,14 @@ export const useSelectionStore = create<SelectionState>((set, get) => ({
       const remaining = state.selectedItemIds.filter((id) => !deletedSet.has(id));
       if (remaining.length === state.selectedItemIds.length) return state;
       return {
+        selectionMode: remaining.length > 0 ? state.selectionMode : false,
         selectedItemIds: remaining,
         lastSelectedItemId:
-          state.lastSelectedItemId && deletedSet.has(state.lastSelectedItemId)
+          remaining.length === 0
             ? null
-            : state.lastSelectedItemId,
+            : state.lastSelectedItemId && deletedSet.has(state.lastSelectedItemId)
+              ? (remaining[remaining.length - 1] ?? null)
+              : state.lastSelectedItemId,
       };
     });
   },

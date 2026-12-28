@@ -58,6 +58,14 @@ export const SHELF_CATEGORY_LABELS: Record<ShelfCategory, string> = {
   custom: 'Personalizada',
 };
 
+export const SORT_OPTIONS: readonly SortOption[] = [
+  'created_desc',
+  'title_asc',
+  'author_asc',
+  'rating_desc',
+  'year_desc',
+];
+
 export const SORT_OPTION_LABELS: Record<SortOption, string> = {
   created_desc: 'Más recientes primero',
   title_asc: 'Título (A–Z)',

@@ -188,7 +188,10 @@ function FlashcardEditorForm({
     });
   }
 
+  const submittingRef = useRef(false);
+
   async function submitForm() {
+    if (submittingRef.current) return;
     const trimmedFront = frontMarkdown.trim();
     if (!trimmedFront) {
       setErrorMessage('Escribe el contenido del anverso de la flashcard.');
@@ -210,6 +213,7 @@ function FlashcardEditorForm({
       parsedPage = candidate;
     }
 
+    submittingRef.current = true;
     setErrorMessage(null);
     try {
       let saved: FlashcardWithItem | null = null;
@@ -241,6 +245,8 @@ function FlashcardEditorForm({
       onClose();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      submittingRef.current = false;
     }
   }
 
@@ -250,6 +256,7 @@ function FlashcardEditorForm({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.repeat) return;
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       void submitForm();
@@ -305,7 +312,7 @@ function FlashcardEditorForm({
           aria-label="Tipo de flashcard"
           className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-secondary/45 p-1"
         >
-          {FLASHCARD_TYPES.map((typeOption) => {
+          {FLASHCARD_TYPES.map((typeOption, index) => {
             const active = cardType === typeOption;
             return (
               <button
@@ -313,7 +320,26 @@ function FlashcardEditorForm({
                 type="button"
                 role="radio"
                 aria-checked={active}
+                tabIndex={active ? 0 : -1}
                 onClick={() => handleSelectType(typeOption)}
+                onKeyDown={(event) => {
+                  let nextIndex: number | null = null;
+                  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+                    nextIndex = (index + 1) % FLASHCARD_TYPES.length;
+                  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+                    nextIndex = (index - 1 + FLASHCARD_TYPES.length) % FLASHCARD_TYPES.length;
+                  }
+                  if (nextIndex !== null) {
+                    event.preventDefault();
+                    const nextType = FLASHCARD_TYPES[nextIndex]!;
+                    handleSelectType(nextType);
+                    const nextBtn =
+                      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                        '[role="radio"]',
+                      )[nextIndex];
+                    nextBtn?.focus();
+                  }
+                }}
                 className={cn(
                   'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
                   active

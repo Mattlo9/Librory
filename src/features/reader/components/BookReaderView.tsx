@@ -28,6 +28,7 @@ interface BookReaderViewProps {
   jumpNonce?: number;
   paneRole?: 'primary' | 'secondary';
   isFocused?: boolean;
+  isVisible?: boolean;
   embedded?: boolean;
   compact?: boolean;
   syncReadingProgress?: boolean;
@@ -62,6 +63,7 @@ export function BookReaderView({
   jumpNonce,
   paneRole = 'primary',
   isFocused = true,
+  isVisible = true,
   embedded = false,
   compact = false,
   syncReadingProgress = true,
@@ -144,6 +146,7 @@ export function BookReaderView({
           jumpNonce={jumpNonce}
           paneRole={paneRole}
           isFocused={isFocused}
+          isVisible={isVisible}
           embedded={embedded}
           compact={compact}
           syncReadingProgress={syncReadingProgress}

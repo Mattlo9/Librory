@@ -480,7 +480,7 @@ export function useSearchItemsFts(query: string, enabled: boolean) {
     queryKey: queryKeys.searchFts(normalized),
     queryFn: () => searchItemsFts(query, 25),
     enabled: tauriActive && enabled && normalized.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: normalized.length > 0 ? keepPreviousData : undefined,
     gcTime: FTS_GC_TIME,
   });
 }
@@ -519,7 +519,7 @@ export function useCommandPaletteSearch(
         contentLimit,
       }),
     enabled: tauriActive && enabled && normalized.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: normalized.length > 0 ? keepPreviousData : undefined,
     gcTime: FTS_GC_TIME,
   });
 }

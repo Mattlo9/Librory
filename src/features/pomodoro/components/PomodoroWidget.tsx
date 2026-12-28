@@ -40,6 +40,7 @@ export const PomodoroWidget = memo(function PomodoroWidget({
   const status = usePomodoroSessionStore((s) => s.status);
   const phase = usePomodoroSessionStore((s) => s.phase);
   const remainingSeconds = usePomodoroSessionStore((s) => s.remainingSeconds);
+  const sessionItemTitle = usePomodoroSessionStore((s) => s.sessionItemTitle);
 
   const handleClose = useCallback(() => {
     setOpen(false);
@@ -54,7 +55,13 @@ export const PomodoroWidget = memo(function PomodoroWidget({
     phase === 'focus' ? 'Enfoque' : phase === 'short_break' ? 'Descanso corto' : 'Descanso largo';
 
   const effectiveBook =
-    status === 'idle' ? null : usePomodoroSessionStore.getState().getEffectiveBook();
+    status === 'idle'
+      ? null
+      : isFocus
+        ? sessionItemTitle
+          ? { title: sessionItemTitle }
+          : null
+        : usePomodoroSessionStore.getState().getEffectiveBook();
   const triggerTitle =
     status === 'idle'
       ? 'Abrir temporizador Pomodoro'

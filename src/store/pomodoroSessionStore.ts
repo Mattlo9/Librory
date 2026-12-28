@@ -69,6 +69,7 @@ export interface PomodoroSessionState {
   setReaderBook: (book: PomodoroBookRef | null) => void;
   setLinkedBook: (book: PomodoroBookRef | null) => void;
   clearDeletedBooks: (deletedIds: readonly string[]) => void;
+  clearActiveBookLinks: () => void;
   syncBookTitle: (itemId: string, title: string) => void;
   applyPreset: (focusMinutes: number, shortBreakMinutes: number, longBreakMinutes: number) => void;
   setCustomPhaseDuration: (totalSeconds: number) => void;
@@ -115,19 +116,37 @@ function resolveEffectiveBook(
   return null;
 }
 
+function resolveEffectiveNowMs(
+  state: Pick<PomodoroSessionState, 'lastTickMs' | 'segmentStartedMs' | 'targetEndMs'>,
+  nowMs: number,
+): number {
+  const isSleepGap =
+    (state.lastTickMs !== null && nowMs - state.lastTickMs > POMODORO_SLEEP_GAP_MS) ||
+    (state.targetEndMs !== null && nowMs - state.targetEndMs > POMODORO_SLEEP_GAP_MS);
+  if (!isSleepGap) return nowMs;
+  return state.lastTickMs ?? state.segmentStartedMs ?? nowMs;
+}
+
 function computeElapsedFocusSeconds(
   state: Pick<
     PomodoroSessionState,
-    'phase' | 'status' | 'plannedSeconds' | 'accumulatedSeconds' | 'segmentStartedMs'
+    | 'phase'
+    | 'status'
+    | 'plannedSeconds'
+    | 'accumulatedSeconds'
+    | 'segmentStartedMs'
+    | 'lastTickMs'
+    | 'targetEndMs'
   >,
   nowMs: number,
 ): number {
   if (state.phase !== 'focus' || state.status === 'idle') {
     return 0;
   }
+  const effectiveNowMs = resolveEffectiveNowMs(state, nowMs);
   const liveDelta =
     state.status === 'running' && state.segmentStartedMs !== null
-      ? Math.max(0, Math.floor((nowMs - state.segmentStartedMs) / 1000))
+      ? Math.max(0, Math.floor((effectiveNowMs - state.segmentStartedMs) / 1000))
       : 0;
   return Math.min(state.plannedSeconds, state.accumulatedSeconds + liveDelta);
 }
@@ -208,11 +227,14 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
     const state = get();
     if (state.status !== 'running') return;
 
-    const nowMs = Date.now();
+    const effectiveNowMs = resolveEffectiveNowMs(state, Date.now());
     const maxRemaining = Math.max(1, state.plannedSeconds - state.accumulatedSeconds);
     const nextRemaining =
       state.targetEndMs !== null
-        ? Math.min(maxRemaining, Math.max(1, Math.round((state.targetEndMs - nowMs) / 1000)))
+        ? Math.min(
+            maxRemaining,
+            Math.max(1, Math.round((state.targetEndMs - effectiveNowMs) / 1000)),
+          )
         : Math.min(maxRemaining, Math.max(1, state.remainingSeconds));
     const nextAccumulated = Math.min(
       state.plannedSeconds,
@@ -512,19 +534,21 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
 
   preparePartialSession: (nowMs = Date.now()) => {
     const state = get();
+    const effectiveNowMs = resolveEffectiveNowMs(state, nowMs);
     const elapsed = computeElapsedFocusSeconds(state, nowMs);
     if (state.phase !== 'focus' || state.status === 'idle' || elapsed < 60) {
       return null;
     }
 
-    const endedDate = new Date(nowMs);
+    const endedDate = new Date(effectiveNowMs);
     const payload: CreateStudySessionInput = {
       item_id: state.sessionItemId,
       phase: 'focus',
       planned_seconds: state.plannedSeconds,
       duration_seconds: elapsed,
       completed: false,
-      started_at: state.sessionStartedAtIso ?? new Date(nowMs - elapsed * 1000).toISOString(),
+      started_at:
+        state.sessionStartedAtIso ?? new Date(effectiveNowMs - elapsed * 1000).toISOString(),
       ended_at: endedDate.toISOString(),
       local_date: state.sessionLocalDate ?? formatLocalDateKey(endedDate),
       local_hour: state.sessionLocalHour ?? endedDate.getHours(),
@@ -616,6 +640,16 @@ export const usePomodoroSessionStore = create<PomodoroSessionState>((set, get) =
     if (Object.keys(updates).length > 0) {
       set(updates);
     }
+  },
+
+  clearActiveBookLinks: () => {
+    usePreferencesStore.getState().setLinkedBookPref(null);
+    set({
+      sessionItemId: null,
+      sessionItemTitle: null,
+      readerBook: null,
+      manualBookOverrideInReader: false,
+    });
   },
 
   clearDeletedBooks: (deletedIds) => {

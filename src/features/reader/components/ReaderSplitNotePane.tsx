@@ -93,6 +93,7 @@ export function ReaderSplitNotePane({
   const [draft, setDraft] = useState<NoteDraft | null>(null);
   const [tagInput, setTagInput] = useState('');
   const [notePendingDelete, setNotePendingDelete] = useState<NoteMetaWithItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
@@ -285,6 +286,26 @@ export function ReaderSplitNotePane({
       return;
     }
     if (draftRef.current && draftRef.current.id === selectedNote.id) {
+      const noteIsClean =
+        getNoteStatus(selectedNote.id) === 'saved' && !getPendingPatch(selectedNote.id);
+      if (
+        noteIsClean &&
+        (draftRef.current.title !== selectedNote.title ||
+          draftRef.current.content !== selectedNote.content ||
+          draftRef.current.folder !== selectedNote.folder ||
+          draftRef.current.itemId !== selectedNote.item_id)
+      ) {
+        const reconciled: NoteDraft = {
+          id: selectedNote.id,
+          title: selectedNote.title,
+          content: selectedNote.content,
+          folder: selectedNote.folder,
+          tags: selectedNote.tags,
+          itemId: selectedNote.item_id,
+        };
+        draftRef.current = reconciled;
+        setDraft(reconciled);
+      }
       return;
     }
     const pendingPatch = getPendingPatch(selectedNote.id);
@@ -311,11 +332,12 @@ export function ReaderSplitNotePane({
       const f = note.folder.trim();
       if (f) set.add(f);
     }
-    return Array.from(set).sort(FOLDER_COLLATOR.compare);
+    return Array.from(set).toSorted(FOLDER_COLLATOR.compare);
   }, [allNotes]);
 
   const titleLookup = useMemo(() => {
     const map = new Map<string, NoteMetaWithItem>();
+    const bookMap = new Map<string, PomodoroBookOption>();
     const titles = new Set<string>();
     for (const note of allNotes) {
       const key = note.title.trim().toLowerCase();
@@ -324,8 +346,15 @@ export function ReaderSplitNotePane({
         if (!map.has(key)) map.set(key, note);
       }
     }
-    return { map, titles };
-  }, [allNotes]);
+    for (const book of bookOptions) {
+      const key = book.title.trim().toLowerCase();
+      if (key) {
+        titles.add(key);
+        if (!bookMap.has(key)) bookMap.set(key, book);
+      }
+    }
+    return { map, bookMap, titles };
+  }, [allNotes, bookOptions]);
 
   const { bookLinkedNotes, otherVaultNotes } = useMemo(() => {
     if (!pickerOpen) {
@@ -436,6 +465,14 @@ export function ReaderSplitNotePane({
     if (!pendingSplitNoteQuote || notesMetaQuery.isLoading) return;
     if (lastConsumedQuoteIdRef.current === pendingSplitNoteQuote.id) return;
     if (noteId && noteDetailQuery.isLoading) return;
+    if (
+      noteId === null &&
+      primaryItemId &&
+      autoSelectedForItemRef.current !== primaryItemId &&
+      allNotes.some((n) => n.item_id === primaryItemId)
+    ) {
+      return;
+    }
 
     lastConsumedQuoteIdRef.current = pendingSplitNoteQuote.id;
     const lines = pendingSplitNoteQuote.quote
@@ -471,6 +508,7 @@ export function ReaderSplitNotePane({
       showFeedback('Nueva nota creada con la cita.');
     });
   }, [
+    allNotes,
     consumeSplitNoteQuote,
     handleCreateNote,
     noteDetailQuery.isLoading,
@@ -485,16 +523,29 @@ export function ReaderSplitNotePane({
 
   const handleWikilinkClick = useCallback(
     (target: string) => {
-      const match = titleLookup.map.get(target.trim().toLowerCase());
+      const normalized = target.trim().toLowerCase();
+      const match = titleLookup.map.get(normalized);
       if (match) {
         selectNote(match.id);
+        return;
+      }
+      const bookMatch = titleLookup.bookMap.get(normalized);
+      if (bookMatch) {
+        onOpenItemInInspector(bookMatch.id);
         return;
       }
       void handleCreateNote(target).then(() => {
         showFeedback(`Nota creada: [[${target}]]`);
       });
     },
-    [handleCreateNote, selectNote, showFeedback, titleLookup.map],
+    [
+      handleCreateNote,
+      onOpenItemInInspector,
+      selectNote,
+      showFeedback,
+      titleLookup.bookMap,
+      titleLookup.map,
+    ],
   );
 
   const handleToggleChecklist = useCallback(
@@ -797,7 +848,25 @@ export function ReaderSplitNotePane({
         </div>
       </div>
 
-      {notesMetaQuery.isLoading || (noteId && (!selectedNote || !draft || draft.id !== noteId)) ? (
+      {noteDetailQuery.isError && noteId && (!selectedNote || !draft || draft.id !== noteId) ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="max-w-sm space-y-2 rounded-xl border border-border bg-secondary/20 px-5 py-6 text-center">
+            <p className="text-sm font-semibold text-foreground">No se pudo cargar la nota</p>
+            <p className="text-xs text-muted-foreground">
+              Comprueba tu biblioteca local e inténtalo de nuevo.
+            </p>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => void noteDetailQuery.refetch()}
+            >
+              Reintentar
+            </Button>
+          </div>
+        </div>
+      ) : notesMetaQuery.isLoading ||
+        (noteId && (!selectedNote || !draft || draft.id !== noteId)) ? (
         <div className="flex-1 space-y-3 p-5">
           <Skeleton className="h-8 w-52" />
           <Skeleton className="h-9 w-full rounded-md" />
@@ -898,6 +967,7 @@ export function ReaderSplitNotePane({
         onOpenChange={(open) => {
           if (!open && !deleteNoteMutation.isPending) {
             setNotePendingDelete(null);
+            setDeleteError(null);
           }
         }}
         title="Eliminar nota"
@@ -906,16 +976,26 @@ export function ReaderSplitNotePane({
             ? `Se eliminará permanentemente la nota "${notePendingDelete.title}".`
             : ''
         }
+        errorMessage={deleteError}
         isPending={deleteNoteMutation.isPending}
         onConfirm={async () => {
           if (!notePendingDelete) return;
           const deleteId = notePendingDelete.id;
-          await discardAndWait(deleteId);
-          await deleteNoteMutation.mutateAsync(deleteId);
-          setNotePendingDelete(null);
-          if (noteId === deleteId) {
-            draftRef.current = null;
-            onSelectNoteId(null);
+          const savedPatch = getPendingPatch(deleteId);
+          setDeleteError(null);
+          try {
+            await discardAndWait(deleteId);
+            await deleteNoteMutation.mutateAsync(deleteId);
+            setNotePendingDelete(null);
+            if (noteId === deleteId) {
+              draftRef.current = null;
+              onSelectNoteId(null);
+            }
+          } catch (err) {
+            if (savedPatch) {
+              scheduleSave(deleteId, savedPatch);
+            }
+            setDeleteError(err instanceof Error ? err.message : 'No se pudo eliminar la nota.');
           }
         }}
       />

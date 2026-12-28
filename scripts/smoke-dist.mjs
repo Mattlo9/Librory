@@ -60,7 +60,7 @@ function normalizeLocalAssetHref(href) {
 
 function extractTagHrefs(html, tagName, attrName, relFilter) {
   const tagRegex = new RegExp(`<${tagName}\\b[^>]*>`, 'gi');
-  const attrRegex = new RegExp(`\\b${attrName}\\s*=\\s*["']([^"']+)["']`, 'i');
+  const attrRegex = new RegExp(`(?:^|\\s)${attrName}\\s*=\\s*["']([^"']+)["']`, 'i');
   const relRegex = /\brel\s*=\s*["']([^"']+)["']/i;
   const hrefs = [];
 
@@ -224,6 +224,18 @@ export function verifyDistBundle(distDir, mode = 'generic', budgetOverrides = {}
   const modulePreloadJs = measureHrefs(modulePreloadHrefs, 'modulepreload JS');
   const entryCss = measureHrefs(cssHrefs, 'entry CSS');
   measureHrefs(fontPreloadHrefs, 'font preload');
+  // Verify non-assets local scripts (e.g. /theme-init.js) exist physically without counting them as entry JS.
+  const otherLocalScripts = allScriptHrefs.filter(
+    (h) => !normalizeLocalAssetHref(h).startsWith('assets/'),
+  );
+  measureHrefs(otherLocalScripts, 'local script');
+
+  if (entryJs.files.length === 0) {
+    throw new Error(`Expected at least one entry JS script under assets/ in ${indexHtmlPath}`);
+  }
+  if (entryCss.files.length === 0) {
+    throw new Error(`Expected at least one entry CSS stylesheet under assets/ in ${indexHtmlPath}`);
+  }
 
   const initialJsFiles = [...entryJs.files, ...modulePreloadJs.files];
   const initialJsBytes = entryJs.bytes + modulePreloadJs.bytes;

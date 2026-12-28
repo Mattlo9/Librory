@@ -84,16 +84,24 @@ export function invalidateBookImport(queryClient: QueryClient): Promise<void[]> 
       queryKey: queryKeys.commandPaletteSearchRoot,
       refetchType: 'none',
     }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.storageUsage,
+      refetchType: 'none',
+    }),
   ]);
 }
 
 export function invalidateItemsDelete(
   queryClient: QueryClient,
   deletedIds?: readonly string[],
+  activeSection?: unknown,
 ): Promise<void[]> {
   if (deletedIds && deletedIds.length > 0) {
     removeItemsFromCaches(queryClient, deletedIds);
   }
+
+  const refFor = (section: string): 'active' | 'none' =>
+    activeSection === section ? 'active' : 'none';
 
   return Promise.all([
     // Active library aggregates & views
@@ -105,30 +113,34 @@ export function invalidateItemsDelete(
     queryClient.invalidateQueries({ queryKey: queryKeys.shelves }),
     queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
     queryClient.invalidateQueries({ queryKey: queryKeys.hasSample }),
-    // Stale-on-visit for secondary tabs (never trigger background refetch storms)
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.storageUsage,
+      refetchType: 'none',
+    }),
+    // Stale-on-visit for unmounted secondary tabs; active refetch only for the currently mounted view.
     queryClient.invalidateQueries({
       queryKey: queryKeys.readingStats,
-      refetchType: 'none',
+      refetchType: refFor('stats'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.activityStatsRoot,
-      refetchType: 'none',
+      refetchType: refFor('stats'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.studyStatsRoot,
-      refetchType: 'none',
+      refetchType: refFor('stats'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.pomodoroBookOptions,
-      refetchType: 'none',
+      refetchType: refFor('review'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.searchBookOptions,
-      refetchType: 'none',
+      refetchType: refFor('search'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.bookIndexSummary,
-      refetchType: 'none',
+      refetchType: refFor('search'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.bookContentSearchRoot,
@@ -144,11 +156,11 @@ export function invalidateItemsDelete(
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.highlights,
-      refetchType: 'none',
+      refetchType: refFor('highlights'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.searchHighlightsFtsRoot,
-      refetchType: 'none',
+      refetchType: refFor('highlights'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.bookmarks,
@@ -160,39 +172,40 @@ export function invalidateItemsDelete(
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.notesMeta,
-      refetchType: 'none',
+      refetchType: refFor('notes'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.notes,
-      refetchType: 'none',
+      refetchType: refFor('notes'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.noteDetailRoot,
-      refetchType: 'none',
+      refetchType: refFor('notes'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.noteBacklinksRoot,
-      refetchType: 'none',
+      refetchType: refFor('notes'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardsRoot,
-      refetchType: 'none',
+      refetchType: refFor('review'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.dueFlashcardsRoot,
-      refetchType: 'none',
+      refetchType: refFor('review'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardStatsRoot,
-      refetchType: 'none',
+      refetchType: refFor('review'),
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.flashcardHighlightIds,
-      refetchType: 'none',
+      refetchType:
+        refFor('highlights') === 'active' || refFor('review') === 'active' ? 'active' : 'none',
     }),
     queryClient.invalidateQueries({
       queryKey: queryKeys.searchFlashcardsFtsRoot,
-      refetchType: 'none',
+      refetchType: refFor('review'),
     }),
   ]);
 }
@@ -500,8 +513,14 @@ export function invalidateStudySessionMutation(queryClient: QueryClient): Promis
   });
 }
 
-export function invalidateSampleLibraryMutation(queryClient: QueryClient): Promise<void> {
-  return queryClient.invalidateQueries({ queryKey: queryKeys.all });
+export function invalidateSampleLibraryMutation(queryClient: QueryClient): Promise<void[]> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.all }),
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.storageUsage,
+      refetchType: 'none',
+    }),
+  ]);
 }
 
 export function invalidateBookIndexed(queryClient: QueryClient, itemId: string): Promise<void[]> {

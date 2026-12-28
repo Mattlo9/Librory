@@ -148,7 +148,7 @@ export function useSearchFlashcardsFts(
         limit,
       }),
     enabled: tauriActive && enabled && normalized.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: normalized.length > 0 ? keepPreviousData : undefined,
     gcTime: FTS_GC_TIME,
   });
 }
@@ -214,11 +214,17 @@ export function useDeleteFlashcard() {
   });
 }
 
+let inFlightReviewCount = 0;
+let reviewMutationSeq = 0;
+
 export function useReviewFlashcard() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: ReviewFlashcardInput) => reviewFlashcard(input),
     onMutate: (variables) => {
+      inFlightReviewCount += 1;
+      reviewMutationSeq += 1;
+      const startedSeq = reviewMutationSeq;
       const statsKey = queryKeys.flashcardStats(variables.local_date);
       const navCountsKey = queryKeys.navCounts(variables.local_date);
 
@@ -269,6 +275,7 @@ export function useReviewFlashcard() {
       }
 
       return {
+        startedSeq,
         previousStats,
         previousNavCounts,
         previousFlashcards,
@@ -311,6 +318,16 @@ export function useReviewFlashcard() {
     },
     onError: (_err, variables, context) => {
       if (!context) return;
+      // Avoid overwriting concurrent successful reviews with a stale pre-mutation snapshot.
+      if (context.startedSeq !== reviewMutationSeq) {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.dueFlashcardsRoot }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.flashcardStatsRoot }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.navCountsRoot }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.flashcardsRoot }),
+        ]);
+        return;
+      }
       if (context.previousStats !== undefined) {
         queryClient.setQueryData(
           queryKeys.flashcardStats(variables.local_date),
@@ -328,6 +345,14 @@ export function useReviewFlashcard() {
       }
       for (const [key, data] of context.previousDueQueries) {
         queryClient.setQueryData(key, data);
+      }
+    },
+    onSettled: (_data, _error, variables) => {
+      inFlightReviewCount = Math.max(0, inFlightReviewCount - 1);
+      if (inFlightReviewCount === 0) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.flashcardStats(variables.local_date),
+        });
       }
     },
   });

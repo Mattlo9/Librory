@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::Manager;
 
@@ -20,10 +20,15 @@ pub const MAX_BOOK_READ_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
 pub const MAX_COVER_WRITE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const MAX_USER_COVER_READ_BYTES: u64 = 15 * 1024 * 1024; // 15 MiB
 pub(crate) const MAX_CONCURRENT_BOOK_READS: usize = 4;
+pub(crate) const MAX_CONCURRENT_PROTOCOL_READS: usize = 16;
 pub(crate) const MAX_CONCURRENT_COVER_WRITES: usize = 4;
+const BOOK_READ_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(15);
+const PROTOCOL_READ_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+const COVER_WRITE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) struct ConcurrencyLimiter {
-    active: AtomicUsize,
+    active: Mutex<usize>,
+    cvar: Condvar,
     max: usize,
 }
 
@@ -33,47 +38,73 @@ pub(crate) struct ConcurrencyPermit<'a> {
 
 impl Drop for ConcurrencyPermit<'_> {
     fn drop(&mut self) {
-        self.limiter.active.fetch_sub(1, Ordering::AcqRel);
+        let mut active = self
+            .limiter
+            .active
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *active = active.saturating_sub(1);
+        self.limiter.cvar.notify_one();
     }
 }
 
 impl ConcurrencyLimiter {
     pub(crate) const fn new(max: usize) -> Self {
         Self {
-            active: AtomicUsize::new(0),
+            active: Mutex::new(0),
+            cvar: Condvar::new(),
             max,
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn try_acquire(&self) -> Option<ConcurrencyPermit<'_>> {
-        let mut current = self.active.load(Ordering::Acquire);
-        loop {
-            if current >= self.max {
+        let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
+        if *active >= self.max {
+            return None;
+        }
+        *active += 1;
+        Some(ConcurrencyPermit { limiter: self })
+    }
+
+    pub(crate) fn acquire_timeout(&self, timeout: Duration) -> Option<ConcurrencyPermit<'_>> {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
+        while *active >= self.max {
+            let now = std::time::Instant::now();
+            if now >= deadline {
                 return None;
             }
-            match self.active.compare_exchange_weak(
-                current,
-                current + 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return Some(ConcurrencyPermit { limiter: self }),
-                Err(observed) => current = observed,
+            let (next, wait_res) = self
+                .cvar
+                .wait_timeout(active, deadline - now)
+                .unwrap_or_else(|p| p.into_inner());
+            active = next;
+            if wait_res.timed_out() && *active >= self.max {
+                return None;
             }
         }
+        *active += 1;
+        Some(ConcurrencyPermit { limiter: self })
     }
 }
 
 static BOOK_READ_LIMITER: ConcurrencyLimiter = ConcurrencyLimiter::new(MAX_CONCURRENT_BOOK_READS);
+static PROTOCOL_READ_LIMITER: ConcurrencyLimiter =
+    ConcurrencyLimiter::new(MAX_CONCURRENT_PROTOCOL_READS);
 static COVER_WRITE_LIMITER: ConcurrencyLimiter =
     ConcurrencyLimiter::new(MAX_CONCURRENT_COVER_WRITES);
 
-pub(crate) fn try_acquire_book_read_permit() -> Option<ConcurrencyPermit<'static>> {
-    BOOK_READ_LIMITER.try_acquire()
+pub(crate) fn acquire_book_read_permit() -> Option<ConcurrencyPermit<'static>> {
+    BOOK_READ_LIMITER.acquire_timeout(BOOK_READ_ACQUIRE_TIMEOUT)
 }
 
-pub(crate) fn try_acquire_cover_write_permit() -> Option<ConcurrencyPermit<'static>> {
-    COVER_WRITE_LIMITER.try_acquire()
+pub(crate) fn acquire_protocol_read_permit() -> Option<ConcurrencyPermit<'static>> {
+    PROTOCOL_READ_LIMITER.acquire_timeout(PROTOCOL_READ_ACQUIRE_TIMEOUT)
+}
+
+pub(crate) fn acquire_cover_write_permit() -> Option<ConcurrencyPermit<'static>> {
+    COVER_WRITE_LIMITER.acquire_timeout(COVER_WRITE_ACQUIRE_TIMEOUT)
 }
 
 /// Creates a new file exclusively (`create_new`), applying mode `0o600` at creation time on Unix.
@@ -415,7 +446,7 @@ pub fn get_storage_diagnostics(app: &tauri::AppHandle) -> Result<StorageDiagnost
 }
 
 pub fn read_book_file_from_dir(books_dir: &Path, relative_path: &str) -> Result<Vec<u8>, String> {
-    let _permit = try_acquire_book_read_permit().ok_or_else(|| {
+    let _permit = acquire_book_read_permit().ok_or_else(|| {
         "Demasiadas lecturas concurrentes de libros. Reintenta en unos instantes.".to_string()
     })?;
     let (stem, ext) = validate_book_relative_path(relative_path)?;
@@ -1010,6 +1041,17 @@ mod tests {
         assert!(limiter.try_acquire().is_none());
         drop(p1);
         assert!(limiter.try_acquire().is_some());
+
+        // acquire_timeout blocks until a permit is released instead of rejecting immediately
+        let wait_limiter = std::sync::Arc::new(ConcurrencyLimiter::new(1));
+        let held = wait_limiter.try_acquire().unwrap();
+        let cloned = std::sync::Arc::clone(&wait_limiter);
+        let waiter = std::thread::spawn(move || {
+            cloned.acquire_timeout(Duration::from_millis(500)).is_some()
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        drop(held);
+        assert!(waiter.join().unwrap());
 
         let root = TempTestDir::new("private_file");
         let path = root.0.join("secret.part");

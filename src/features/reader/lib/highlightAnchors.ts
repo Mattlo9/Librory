@@ -239,9 +239,17 @@ interface TextSegmentEntry {
   end: number;
 }
 
+interface ProjectedTextIndex {
+  text: string;
+  starts: number[];
+  ends: number[];
+}
+
 export interface EpubTextIndex {
   segments: TextSegmentEntry[];
   fullText: string;
+  wsNormalized?: ProjectedTextIndex;
+  wsCompact?: ProjectedTextIndex;
 }
 
 interface CachedEpubTextIndex {
@@ -306,10 +314,10 @@ function buildRangeFromOffsets(
   let endSeg: TextSegmentEntry | null = null;
 
   for (const seg of segments) {
-    if (!startSeg && startOffset >= seg.start && startOffset <= seg.end) {
+    if (!startSeg && startOffset >= seg.start && startOffset < seg.end) {
       startSeg = seg;
     }
-    if (endOffset >= seg.start && endOffset <= seg.end) {
+    if (endOffset > seg.start && endOffset <= seg.end) {
       endSeg = seg;
       break;
     }
@@ -399,6 +407,104 @@ export function captureEpubSelectionAnchor(
   });
 }
 
+function getOrBuildWsNormalizedProjection(index: EpubTextIndex): ProjectedTextIndex {
+  if (index.wsNormalized) return index.wsNormalized;
+  const raw = index.fullText;
+  const chars: string[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let inWs = true;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (/\s/.test(ch)) {
+      if (!inWs) {
+        chars.push(' ');
+        starts.push(i);
+        ends.push(i + 1);
+        inWs = true;
+      } else if (ends.length > 0) {
+        ends[ends.length - 1] = i + 1;
+      }
+    } else {
+      chars.push(ch);
+      starts.push(i);
+      ends.push(i + 1);
+      inWs = false;
+    }
+  }
+  while (chars.length > 0 && chars[chars.length - 1] === ' ') {
+    chars.pop();
+    starts.pop();
+    ends.pop();
+  }
+  const projection = { text: chars.join(''), starts, ends };
+  index.wsNormalized = projection;
+  return projection;
+}
+
+function getOrBuildWsCompactProjection(index: EpubTextIndex): ProjectedTextIndex {
+  if (index.wsCompact) return index.wsCompact;
+  const raw = index.fullText;
+  const chars: string[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (!/\s/.test(ch)) {
+      chars.push(ch);
+      starts.push(i);
+      ends.push(i + 1);
+    }
+  }
+  const projection = { text: chars.join(''), starts, ends };
+  index.wsCompact = projection;
+  return projection;
+}
+
+function findBestProjectedMatch(
+  projection: ProjectedTextIndex,
+  needle: string,
+  fullText: string,
+  anchor: EpubHighlightAnchor | null,
+): { start: number; end: number } | null {
+  if (!needle || projection.text.length < needle.length) return null;
+  let bestStart = -1;
+  let bestEnd = -1;
+  let bestScore = -1;
+  let searchFrom = 0;
+
+  while (searchFrom < projection.text.length) {
+    const found = projection.text.indexOf(needle, searchFrom);
+    if (found < 0) break;
+    const rawStart = projection.starts[found] ?? -1;
+    const rawEnd = projection.ends[found + needle.length - 1] ?? -1;
+    if (rawStart >= 0 && rawEnd > rawStart) {
+      let score = 1;
+      if (anchor) {
+        const candPrefix = fullText.slice(Math.max(0, rawStart - MAX_EPUB_CONTEXT_CHARS), rawStart);
+        const candSuffix = fullText.slice(rawEnd, rawEnd + MAX_EPUB_CONTEXT_CHARS);
+        if (anchor.prefix && candPrefix.endsWith(anchor.prefix.slice(-12))) {
+          score += 4;
+        }
+        if (anchor.suffix && candSuffix.startsWith(anchor.suffix.slice(0, 12))) {
+          score += 4;
+        }
+        score -= Math.abs(rawStart - anchor.start) / Math.max(1, fullText.length);
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestStart = rawStart;
+        bestEnd = rawEnd;
+      }
+    }
+    searchFrom = found + Math.max(1, needle.length);
+  }
+
+  return bestStart >= 0 && bestEnd > bestStart ? { start: bestStart, end: bestEnd } : null;
+}
+
 export function resolveEpubAnchorRange(
   container: HTMLElement,
   anchor: EpubHighlightAnchor | null,
@@ -408,21 +514,29 @@ export function resolveEpubAnchorRange(
   const cleanQuote = normalizeWs(quoteText);
   if (!cleanQuote) return null;
 
-  const { segments, fullText } = prebuiltIndex ?? collectTextSegments(container);
+  const textIndex = prebuiltIndex ?? collectTextSegments(container);
+  const { segments, fullText } = textIndex;
   if (!fullText) return null;
 
   const doc = container.ownerDocument;
+  const compactQuote = cleanQuote.replace(/\s+/g, '');
 
   if (anchor && anchor.end <= fullText.length) {
-    const slice = normalizeWs(fullText.slice(anchor.start, anchor.end));
-    if (slice === cleanQuote || slice.includes(cleanQuote)) {
+    const rawSlice = fullText.slice(anchor.start, anchor.end);
+    const slice = normalizeWs(rawSlice);
+    const compactSlice = rawSlice.replace(/\s+/g, '');
+    if (
+      slice === cleanQuote ||
+      slice.includes(cleanQuote) ||
+      (compactQuote.length > 0 && compactSlice === compactQuote)
+    ) {
       const exactRange = buildRangeFromOffsets(doc, segments, anchor.start, anchor.end);
       if (exactRange) return exactRange;
     }
   }
 
   // Fallback fuzzy match when HTML offsets shift slightly across revisions:
-  // search exact quote_text or prefix/suffix disambiguation.
+  // search exact quote_text, whitespace-normalized projection, then compact projection.
   const searchNeedle = quoteText.trim();
   if (searchNeedle.length >= 2) {
     let bestStart = -1;
@@ -459,6 +573,30 @@ export function resolveEpubAnchorRange(
 
     if (bestStart >= 0) {
       return buildRangeFromOffsets(doc, segments, bestStart, bestStart + searchNeedle.length);
+    }
+  }
+
+  if (cleanQuote.length >= 2) {
+    const normalizedMatch = findBestProjectedMatch(
+      getOrBuildWsNormalizedProjection(textIndex),
+      cleanQuote,
+      fullText,
+      anchor,
+    );
+    if (normalizedMatch) {
+      return buildRangeFromOffsets(doc, segments, normalizedMatch.start, normalizedMatch.end);
+    }
+  }
+
+  if (compactQuote.length >= 2) {
+    const compactMatch = findBestProjectedMatch(
+      getOrBuildWsCompactProjection(textIndex),
+      compactQuote,
+      fullText,
+      anchor,
+    );
+    if (compactMatch) {
+      return buildRangeFromOffsets(doc, segments, compactMatch.start, compactMatch.end);
     }
   }
 

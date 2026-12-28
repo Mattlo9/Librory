@@ -629,9 +629,17 @@ describe('ItemInspectorModal unmount-after-close cleanup', () => {
             );
           });
 
-          // After 250ms (+ buffer), lastLoadedItem clears and all sub-queries have 0 observers.
           await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 320));
+            const deadline = Date.now() + 1500;
+            while (Date.now() < deadline) {
+              const hlObs =
+                queryClient
+                  .getQueryCache()
+                  .find({ queryKey: queryKeys.itemHighlights('insp-1') })
+                  ?.getObserversCount() ?? 0;
+              if (hlObs === 0) break;
+              await new Promise((resolve) => setTimeout(resolve, 40));
+            }
           });
 
           expect(
@@ -759,13 +767,16 @@ describe('CommandPalette single-IPC consolidated search', () => {
             }
           });
 
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 220));
+          });
           const deadline = Date.now() + 1500;
           while (
             Date.now() < deadline &&
             !(win.document.body.textContent ?? '').includes('Sistemas Distribuidos')
           ) {
             await act(async () => {
-              await new Promise((resolve) => setTimeout(resolve, 25));
+              await new Promise((resolve) => setTimeout(resolve, 35));
             });
           }
 

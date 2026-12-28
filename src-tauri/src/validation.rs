@@ -890,7 +890,7 @@ pub fn normalize_optional_item_timestamp(raw: &str) -> Result<Option<String>, St
     let hour = (rest[0] - b'0') * 10 + (rest[1] - b'0');
     let minute = (rest[3] - b'0') * 10 + (rest[4] - b'0');
     let second = (rest[6] - b'0') * 10 + (rest[7] - b'0');
-    if hour > 23 || minute > 59 || second > 60 {
+    if hour > 23 || minute > 59 || second > 59 {
         return Err("Hora fuera de rango válido en la marca de tiempo.".to_string());
     }
     let mut idx = 8usize;
@@ -925,7 +925,7 @@ pub fn normalize_optional_item_timestamp(raw: &str) -> Result<Option<String>, St
                 }
                 let tz_hour = (tz[0] - b'0') * 10 + (tz[1] - b'0');
                 let tz_min = (tz[3] - b'0') * 10 + (tz[4] - b'0');
-                if tz_hour > 23 || tz_min > 59 {
+                if tz_hour > 14 || tz_min > 59 {
                     return Err("Desplazamiento de zona horaria fuera de rango.".to_string());
                 }
             }
@@ -1265,8 +1265,16 @@ mod tests {
             Some("2026-12-27T15:56:59.123Z".to_string())
         );
         assert_eq!(
-            normalize_optional_item_timestamp("2026-12-27T23:59:60+05:30").unwrap(),
-            Some("2026-12-27T23:59:60+05:30".to_string())
+            normalize_optional_item_timestamp("2026-12-27T23:59:59+05:30").unwrap(),
+            Some("2026-12-27T23:59:59+05:30".to_string())
+        );
+        assert_eq!(
+            normalize_optional_item_timestamp("2026-12-27T12:00:00+14:00").unwrap(),
+            Some("2026-12-27T12:00:00+14:00".to_string())
+        );
+        assert_eq!(
+            normalize_optional_item_timestamp("2026-12-27T12:00:00-14:00").unwrap(),
+            Some("2026-12-27T12:00:00-14:00".to_string())
         );
         assert_eq!(
             normalize_optional_item_timestamp("2026-12-27 08:30:00").unwrap(),
@@ -1277,8 +1285,11 @@ mod tests {
         assert!(normalize_optional_item_timestamp("2026-12-27Tgarbage").is_err());
         assert!(normalize_optional_item_timestamp("2026-12-27T24:00:00Z").is_err());
         assert!(normalize_optional_item_timestamp("2026-12-27T12:60:00Z").is_err());
+        assert!(normalize_optional_item_timestamp("2026-12-27T23:59:60+05:30").is_err());
         assert!(normalize_optional_item_timestamp("2026-12-27T12:00:61Z").is_err());
         assert!(normalize_optional_item_timestamp("2026-12-27T12:00:00.Z").is_err());
+        assert!(normalize_optional_item_timestamp("2026-12-27T12:00:00+15:00").is_err());
+        assert!(normalize_optional_item_timestamp("2026-12-27T12:00:00-15:00").is_err());
         assert!(normalize_optional_item_timestamp("2026-12-27T12:00:00+24:00").is_err());
         assert!(normalize_optional_item_timestamp("2026-12-27T12:00:00Zextra").is_err());
 

@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -214,6 +215,8 @@ function AppShellInner() {
   const { isImporting, importFromDialog } = useImportTrigger();
 
   const activeSection = useNavigationStore((s) => s.activeSection);
+  const isSecondaryView = isSecondarySection(activeSection);
+  const sectionKey = getNavigationSectionKey(activeSection);
   const navigate = useNavigationStore((s) => s.navigate);
   const activeTypeFilter = useNavigationStore((s) => s.activeTypeFilter);
   const setActiveTypeFilter = useNavigationStore((s) => s.setActiveTypeFilter);
@@ -351,6 +354,22 @@ function AppShellInner() {
     [items, selectedIdsSet],
   );
   const selectionActive = selectionMode || selectedItems.length > 0;
+
+  useLayoutEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [sectionKey]);
+
+  const pruneSelection = useSelectionStore((s) => s.pruneSelection);
+  useEffect(() => {
+    if (isSecondaryView || isLibraryLoading || selectedItemIds.length === 0) return;
+    const visibleSet = new Set(items.map((entry) => entry.id));
+    const missingIds = selectedItemIds.filter((id) => !visibleSet.has(id));
+    if (missingIds.length > 0) {
+      pruneSelection(missingIds);
+    }
+  }, [isLibraryLoading, isSecondaryView, items, pruneSelection, selectedItemIds]);
 
   const handleSelectAllVisible = useCallback(() => {
     selectAllItems(orderedItemIdsRef.current);
@@ -527,8 +546,6 @@ function AppShellInner() {
   const isNotesView = activeSection === 'notes';
   const isStatsView = activeSection === 'stats';
   const isSettingsView = activeSection === 'settings';
-  const isSecondaryView = isSecondarySection(activeSection);
-  const sectionKey = getNavigationSectionKey(activeSection);
   const hasActiveFilters =
     activeTypeFilter !== 'all' || (activeSection !== 'inbox' && activeStatusFilter !== 'all');
   const showEmptyLibraryActions = navCounts.all === 0 && !hasActiveFilters;

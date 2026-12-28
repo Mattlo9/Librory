@@ -127,8 +127,7 @@ export const BulkActionBar = memo(function BulkActionBar({
 
   return (
     <>
-      <div
-        role="region"
+      <section
         aria-label="Acciones en lote"
         className="fixed bottom-5 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-border bg-popover/95 px-3.5 py-2 shadow-2xl backdrop-blur-md"
       >
@@ -290,7 +289,7 @@ export const BulkActionBar = memo(function BulkActionBar({
         >
           <X className="size-3.5" />
         </Button>
-      </div>
+      </section>
 
       <ConfirmDialog
         open={confirmDeleteOpen}

@@ -623,16 +623,19 @@ fn validate_and_index_zip(archive: &mut ZipArchive<File>) -> Result<ValidatedZip
                     ));
                 }
                 has_manifest = true;
+                let manifest_cap = declared_uncompressed.min(MAX_MANIFEST_BYTES);
                 let mut data = Vec::new();
                 entry
-                    .take(MAX_MANIFEST_BYTES + 1)
+                    .take(manifest_cap.saturating_add(1))
                     .read_to_end(&mut data)
                     .map_err(|_| {
                         AppError::validation("No se pudo leer manifest.json del respaldo.")
                     })?;
-                if data.len() as u64 > MAX_MANIFEST_BYTES {
+                if data.len() as u64 > MAX_MANIFEST_BYTES
+                    || data.len() as u64 != declared_uncompressed
+                {
                     return Err(AppError::validation(
-                        "El manifiesto del respaldo supera el tamaño máximo permitido.",
+                        "El manifiesto del respaldo supera o no coincide con el tamaño declarado.",
                     ));
                 }
                 manifest_bytes = Some(data);
@@ -774,7 +777,7 @@ fn format_safety_backup_timestamp(iso_utc: &str) -> String {
     format!("{date_part}-{time_part}")
 }
 
-fn create_safety_backup(pool: &DbState, app_config: &Path) -> Result<String, AppError> {
+fn create_safety_backup(pool: &DbState, app_config: &Path) -> Result<Option<String>, AppError> {
     let backups_dir = app_config.join("backups");
     fs::create_dir_all(&backups_dir)
         .map_err(|_| AppError::io("No se pudo crear la carpeta de copias de seguridad."))?;
@@ -784,7 +787,23 @@ fn create_safety_backup(pool: &DbState, app_config: &Path) -> Result<String, App
     let short_id = uuid::Uuid::new_v4().simple().to_string();
     let suffix = &short_id[..8];
     let target = backups_dir.join(format!("pre-restore-{stamp}-{suffix}.db"));
-    let report = backup_database_to_path(pool, &target)?;
+    let saved_path = match backup_database_to_path(pool, &target) {
+        Ok(report) => Some(report.path),
+        Err(_) => {
+            // Live DB may already be corrupted; attempt a best-effort raw copy so recovery is never blocked.
+            if let Some(live_db_path) = pool.db_path() {
+                if fs::copy(live_db_path, &target).is_ok() {
+                    restrict_file_permissions(&target);
+                    Some(strip_windows_verbatim_prefix(&target))
+                } else {
+                    let _ = fs::remove_file(&target);
+                    None
+                }
+            } else {
+                None
+            }
+        }
+    };
 
     // Prune oldest pre-restore snapshots keeping the newest MAX_SAFETY_BACKUPS.
     let mut snapshots: Vec<(String, PathBuf)> = fs::read_dir(&backups_dir)
@@ -806,7 +825,7 @@ fn create_safety_backup(pool: &DbState, app_config: &Path) -> Result<String, App
         let _ = retry_fs_op(|| fs::remove_file(&old_path));
     }
 
-    Ok(report.path)
+    Ok(saved_path)
 }
 
 /// Performs an online, WAL-consistent SQLite backup to `target_path` via a temporary sibling,
@@ -1163,8 +1182,12 @@ pub fn inspect_backup_file_in_dir(
                     .map_err(|_| AppError::validation("Falta library.db dentro del respaldo."))?;
                 let mut out_db = create_private_file_new(&tmp_db_path)
                     .map_err(|_| AppError::io("No se pudo extraer library.db temporalmente."))?;
-                let (actual_sha, actual_size, db_header) =
-                    hash_and_copy(&mut db_entry, &mut out_db, MAX_DB_BYTES, true)?;
+                let (actual_sha, actual_size, db_header) = hash_and_copy(
+                    &mut db_entry,
+                    &mut out_db,
+                    manifest.db_size_bytes.min(MAX_DB_BYTES),
+                    true,
+                )?;
                 out_db
                     .sync_all()
                     .map_err(|_| AppError::io("No se pudo sincronizar library.db temporal."))?;
@@ -1419,8 +1442,6 @@ pub fn restore_backup_from_entry(
     fs::create_dir_all(app_data)
         .map_err(|_| AppError::io("No se pudo acceder al directorio de datos."))?;
 
-    let safety_backup_path = Some(create_safety_backup(pool, app_config)?);
-
     let run_id = uuid::Uuid::new_v4();
     let staged_db_path = app_config.join(format!(".restore_db_stage_{run_id}.db"));
     let stage_root = app_data.join(format!(".restore_stage_{run_id}"));
@@ -1466,8 +1487,12 @@ pub fn restore_backup_from_entry(
                     })?;
                     let mut out_db = create_private_file_new(&staged_db_path)
                         .map_err(|_| AppError::io("No se pudo preparar library.db temporal."))?;
-                    let (sha, size, header) =
-                        hash_and_copy(&mut db_entry, &mut out_db, MAX_DB_BYTES, true)?;
+                    let (sha, size, header) = hash_and_copy(
+                        &mut db_entry,
+                        &mut out_db,
+                        manifest.db_size_bytes.min(MAX_DB_BYTES),
+                        true,
+                    )?;
                     out_db
                         .sync_all()
                         .map_err(|_| AppError::io("No se pudo sincronizar library.db temporal."))?;
@@ -1513,8 +1538,12 @@ pub fn restore_backup_from_entry(
                     })?;
                     let mut out_file = create_private_file_new(&dest_path)
                         .map_err(|_| AppError::io("No se pudo escribir un archivo restaurado."))?;
-                    let (sha, size, header) =
-                        hash_and_copy(&mut zip_entry, &mut out_file, max_bytes, true)?;
+                    let (sha, size, header) = hash_and_copy(
+                        &mut zip_entry,
+                        &mut out_file,
+                        expected.size_bytes.min(max_bytes),
+                        true,
+                    )?;
                     drop(out_file);
 
                     total_bytes_extracted = total_bytes_extracted.saturating_add(size);
@@ -1590,15 +1619,41 @@ pub fn restore_backup_from_entry(
         };
         remove_wal_sidecars(&staged_db_path)?;
 
+        // Create safety backup only AFTER the incoming backup has been fully staged and validated.
+        let safety_backup_path = create_safety_backup(pool, app_config).unwrap_or(None);
+
         if entry.kind == BackupArchiveKind::FullZip {
             let live_books = app_data.join("books");
             let live_covers = app_data.join("covers");
             let prev_books = prev_root.join("books");
             let prev_covers = prev_root.join("covers");
+            let books_swapped = std::cell::Cell::new(false);
+            let covers_swapped = std::cell::Cell::new(false);
 
             // Release cached PDF/EPUB file handles before renaming `books/` on Windows.
             epub::evict_all_cached_books();
             book_protocol::evict_all_cached_books();
+
+            let rollback_files = |books_did_swap: bool, covers_did_swap: bool| {
+                epub::evict_all_cached_books();
+                book_protocol::evict_all_cached_books();
+                if covers_did_swap {
+                    if live_covers.exists() {
+                        let _ = retry_fs_op(|| fs::rename(&live_covers, &staged_covers));
+                    }
+                    if prev_covers.exists() && !live_covers.exists() {
+                        let _ = retry_fs_op(|| fs::rename(&prev_covers, &live_covers));
+                    }
+                }
+                if books_did_swap {
+                    if live_books.exists() {
+                        let _ = retry_fs_op(|| fs::rename(&live_books, &staged_books));
+                    }
+                    if prev_books.exists() && !live_books.exists() {
+                        let _ = retry_fs_op(|| fs::rename(&prev_books, &live_books));
+                    }
+                }
+            };
 
             pool.replace_database_with_hook(
                 &staged_db_path,
@@ -1626,14 +1681,13 @@ pub fn restore_backup_from_entry(
                             "No se pudo colocar la carpeta restaurada de libros.",
                         ));
                     }
+                    books_swapped.set(true);
 
                     let mut moved_old_covers = false;
                     if live_covers.exists() {
                         if retry_fs_op(|| fs::rename(&live_covers, &prev_covers)).is_err() {
-                            let _ = retry_fs_op(|| fs::rename(&live_books, &staged_books));
-                            if moved_old_books {
-                                let _ = retry_fs_op(|| fs::rename(&prev_books, &live_books));
-                            }
+                            rollback_files(true, false);
+                            books_swapped.set(false);
                             return Err(AppError::io(
                                 "No se pudo apartar la carpeta actual de portadas.",
                             ));
@@ -1644,32 +1698,20 @@ pub fn restore_backup_from_entry(
                         if moved_old_covers {
                             let _ = retry_fs_op(|| fs::rename(&prev_covers, &live_covers));
                         }
-                        let _ = retry_fs_op(|| fs::rename(&live_books, &staged_books));
-                        if moved_old_books {
-                            let _ = retry_fs_op(|| fs::rename(&prev_books, &live_books));
-                        }
+                        rollback_files(true, false);
+                        books_swapped.set(false);
                         return Err(AppError::io(
                             "No se pudo colocar la carpeta restaurada de portadas.",
                         ));
                     }
+                    covers_swapped.set(true);
 
                     restrict_dir_permissions(&live_books);
                     restrict_dir_permissions(&live_covers);
                     Ok(())
                 },
                 || {
-                    if prev_books.exists() {
-                        if live_books.exists() {
-                            let _ = retry_fs_op(|| fs::rename(&live_books, &staged_books));
-                        }
-                        let _ = retry_fs_op(|| fs::rename(&prev_books, &live_books));
-                    }
-                    if prev_covers.exists() {
-                        if live_covers.exists() {
-                            let _ = retry_fs_op(|| fs::rename(&live_covers, &staged_covers));
-                        }
-                        let _ = retry_fs_op(|| fs::rename(&prev_covers, &live_covers));
-                    }
+                    rollback_files(books_swapped.get(), covers_swapped.get());
                 },
             )?;
 
@@ -1689,9 +1731,26 @@ pub fn restore_backup_from_entry(
     })();
 
     cleanup_stage();
-    if prev_root.exists() && restore_res.is_err() {
-        let _ = retry_fs_op(|| fs::remove_dir_all(&prev_root));
-    }
+    let restore_res = match restore_res {
+        Ok(report) => Ok(report),
+        Err(mut err) => {
+            if prev_root.exists() {
+                let has_preserved_files =
+                    prev_root.join("books").exists() || prev_root.join("covers").exists();
+                if has_preserved_files {
+                    err = AppError::io(format!(
+                        "{} Los archivos originales se conservaron en '{}'.",
+                        err.message,
+                        strip_windows_verbatim_prefix(&prev_root)
+                    ));
+                } else {
+                    // Non-recursive removal: only succeeds if `prev_root` is completely empty.
+                    let _ = fs::remove_dir(&prev_root);
+                }
+            }
+            Err(err)
+        }
+    };
     restore_res
 }
 

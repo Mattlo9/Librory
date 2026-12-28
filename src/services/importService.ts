@@ -480,16 +480,16 @@ export async function clearItemCover(item: LibraryItem): Promise<LibraryItem | n
   return updated;
 }
 
-export async function deleteItemAndFiles(id: string): Promise<void> {
-  await bulkDeleteItemsAndFiles([id]);
+export async function deleteItemAndFiles(id: string) {
+  return bulkDeleteItemsAndFiles([id]);
 }
 
-export async function bulkDeleteItemsAndFiles(ids: string[]): Promise<void> {
+export async function bulkDeleteItemsAndFiles(ids: string[]) {
   const uniqueIds = Array.from(new Set(ids));
-  if (uniqueIds.length === 0) return;
+  if (uniqueIds.length === 0) return [];
 
   // Rust executes DB cascade deletion + Windows-retry file cleanup + hash cleanup atomically.
-  await bulkDeleteItems(uniqueIds);
+  return bulkDeleteItems(uniqueIds);
 }
 
 export async function openBookExternally(item: LibraryItem): Promise<void> {

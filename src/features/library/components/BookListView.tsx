@@ -377,9 +377,8 @@ export const BookListView = memo(function BookListView({
     () =>
       ({
         '--list-cover-w': `var(--list-cover-w-live, ${listCoverSize}px)`,
-        '--list-row-h': `var(--list-row-h-live, ${rowHeight}px)`,
       }) as CSSProperties,
-    [listCoverSize, rowHeight],
+    [listCoverSize],
   );
 
   const virtualizer = useVirtualizer({
@@ -427,6 +426,7 @@ export const BookListView = memo(function BookListView({
             <div
               key={item.id}
               data-index={virtualRow.index}
+              ref={virtualizer.measureElement}
               className="border-b border-border/50"
               style={{
                 position: 'absolute',

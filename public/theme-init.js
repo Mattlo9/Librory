@@ -1,14 +1,18 @@
-function readStoredThemePreference(storageKey) {
-  const raw = window.localStorage.getItem(storageKey);
-  if (!raw) return undefined;
-  const parsed = JSON.parse(raw);
-  const candidate = parsed && parsed.state ? parsed.state.theme : undefined;
-  return candidate === 'light' || candidate === 'dark' || candidate === 'system'
-    ? candidate
-    : undefined;
-}
-
 (() => {
+  function readStoredThemePreference(storageKey) {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw) return undefined;
+      const parsed = JSON.parse(raw);
+      const candidate = parsed && parsed.state ? parsed.state.theme : undefined;
+      return candidate === 'light' || candidate === 'dark' || candidate === 'system'
+        ? candidate
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   let isDark = true;
   try {
     const theme =

@@ -241,13 +241,15 @@ fn collect_group_counts(
         .map_err(|err| AppError::from_sqlite("Error preparando agregación de actividad", err))?;
     let rows = stmt
         .query_map(params![since_iso], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))
         })
         .map_err(|err| AppError::from_sqlite("Error ejecutando agregación de actividad", err))?;
     for row in rows {
-        let (key, count) =
+        let (maybe_key, count) =
             row.map_err(|err| AppError::from_sqlite("Error leyendo bucket de actividad", err))?;
-        map.insert(key, count);
+        if let Some(key) = maybe_key {
+            map.insert(key, count);
+        }
     }
     Ok(map)
 }

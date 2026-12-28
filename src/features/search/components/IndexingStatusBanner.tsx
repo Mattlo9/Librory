@@ -44,9 +44,10 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
   }
 
   if (hasActiveQueue) {
+    const processedInBatch = completedInBatch + failedInBatch;
     const unitPct =
       totalUnits > 0 ? Math.min(100, Math.round((currentUnit / totalUnits) * 100)) : 0;
-    const batchPosition = Math.min(totalInBatch, completedInBatch + (isRunning ? 1 : 0));
+    const batchPosition = Math.min(totalInBatch, processedInBatch + (isRunning ? 1 : 0));
 
     return (
       <div
@@ -128,7 +129,7 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
                 totalUnits > 0
                   ? unitPct
                   : totalInBatch > 0
-                    ? Math.round((completedInBatch / totalInBatch) * 100)
+                    ? Math.round((processedInBatch / totalInBatch) * 100)
                     : 8
               }%`,
             }}
@@ -145,14 +146,16 @@ export const IndexingStatusBanner = memo(function IndexingStatusBanner() {
       className="pointer-events-auto w-[min(92vw,360px)] rounded-xl border border-border bg-card p-3.5 shadow-xl"
     >
       <div className="flex items-start gap-2.5">
-        {lastError && failedInBatch > 0 ? (
+        {lastError || failedInBatch > 0 ? (
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
         ) : (
           <BookOpenCheck className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
         )}
         <div className="min-w-0 flex-1 space-y-0.5">
           <p className="font-sans text-xs font-medium text-foreground">
-            {lastError ? 'Indexación completada con avisos' : 'Índice full-text actualizado'}
+            {lastError || failedInBatch > 0
+              ? 'Indexación completada con avisos'
+              : 'Índice full-text actualizado'}
           </p>
           <p className="line-clamp-2 text-[11px] text-muted-foreground">
             {lastError

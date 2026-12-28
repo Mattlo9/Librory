@@ -26,6 +26,46 @@ export function getNavigationSectionKey(section: NavigationSection): string {
 
 const MAX_HISTORY_ENTRIES = 50;
 
+function clearActiveReaderTabJump(): void {
+  const workspace = useReaderWorkspaceStore.getState();
+  if (workspace.activeTabId) {
+    workspace.clearTabJump(workspace.activeTabId);
+  }
+}
+
+function pruneHistoryByPredicate(
+  history: NavigationSection[],
+  historyIndex: number,
+  shouldRemove: (section: NavigationSection) => boolean,
+): { history: NavigationSection[]; historyIndex: number } {
+  const kept: NavigationSection[] = [];
+  let removedBeforeOrAtCursor = 0;
+
+  for (let i = 0; i < history.length; i += 1) {
+    const entry = history[i]!;
+    if (shouldRemove(entry)) {
+      if (i <= historyIndex) {
+        removedBeforeOrAtCursor += 1;
+      }
+      continue;
+    }
+    const prev = kept[kept.length - 1];
+    if (prev && isSameNavigationSection(prev, entry)) {
+      if (i <= historyIndex) {
+        removedBeforeOrAtCursor += 1;
+      }
+      continue;
+    }
+    kept.push(entry);
+  }
+
+  if (kept.length === 0) {
+    return { history: ['all'], historyIndex: 0 };
+  }
+  const nextIndex = Math.min(kept.length - 1, Math.max(0, historyIndex - removedBeforeOrAtCursor));
+  return { history: kept, historyIndex: nextIndex };
+}
+
 export interface NavigationState {
   activeSection: NavigationSection;
   history: NavigationSection[];
@@ -66,6 +106,9 @@ export interface NavigationState {
   ) => void;
   resumeReader: () => void;
   closeReader: () => void;
+  pruneDeletedShelves: (shelfIds: readonly string[]) => void;
+  pruneDeletedTag: (tagId: string) => void;
+  resetAfterRestore: () => void;
   openNote: (noteId: string) => void;
   clearPendingNoteId: () => void;
   setContentSearchQuery: (query: string) => void;
@@ -99,9 +142,13 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     const { activeSection, history, historyIndex, readerTarget } = get();
     if (isSameNavigationSection(activeSection, section)) {
       if (readerTarget !== null) {
+        clearActiveReaderTabJump();
         set({ readerTarget: null });
       }
       return;
+    }
+    if (readerTarget !== null) {
+      clearActiveReaderTabJump();
     }
     const nextHistory = history.slice(0, historyIndex + 1);
     nextHistory.push(section);
@@ -122,10 +169,13 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   setActiveSection: (section) => get().navigate(section),
 
   goBack: () => {
-    const { history, historyIndex } = get();
+    const { history, historyIndex, readerTarget } = get();
     if (historyIndex <= 0) return;
     const target = history[historyIndex - 1];
     if (!target) return;
+    if (readerTarget !== null) {
+      clearActiveReaderTabJump();
+    }
     set((state) => ({
       activeSection: target,
       historyIndex: historyIndex - 1,
@@ -136,10 +186,13 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   },
 
   goForward: () => {
-    const { history, historyIndex } = get();
+    const { history, historyIndex, readerTarget } = get();
     if (historyIndex >= history.length - 1) return;
     const target = history[historyIndex + 1];
     if (!target) return;
+    if (readerTarget !== null) {
+      clearActiveReaderTabJump();
+    }
     set((state) => ({
       activeSection: target,
       historyIndex: historyIndex + 1,
@@ -163,11 +216,15 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   setSaveArticleDialogOpen: (saveArticleDialogOpen) => set({ saveArticleDialogOpen }),
 
-  setSelectedItemId: (selectedItemId) =>
+  setSelectedItemId: (selectedItemId) => {
+    if (selectedItemId && get().readerTarget !== null) {
+      clearActiveReaderTabJump();
+    }
     set((state) => ({
       selectedItemId,
       readerTarget: selectedItemId ? null : state.readerTarget,
-    })),
+    }));
+  },
 
   setCoverEditorItemId: (coverEditorItemId) => set({ coverEditorItemId }),
 
@@ -253,14 +310,68 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   },
 
   closeReader: () => {
-    const workspace = useReaderWorkspaceStore.getState();
-    if (workspace.activeTabId) {
-      workspace.clearTabJump(workspace.activeTabId);
-    }
+    clearActiveReaderTabJump();
     set({ readerTarget: null });
   },
 
+  pruneDeletedShelves: (shelfIds) => {
+    if (shelfIds.length === 0) return;
+    const deletedSet = new Set(shelfIds);
+    const shouldRemove = (section: NavigationSection) =>
+      typeof section === 'object' && section.kind === 'shelf' && deletedSet.has(section.shelfId);
+    const state = get();
+    const { history, historyIndex } = pruneHistoryByPredicate(
+      state.history,
+      state.historyIndex,
+      shouldRemove,
+    );
+    const nextActive = shouldRemove(state.activeSection) ? 'all' : state.activeSection;
+    set({
+      history,
+      historyIndex,
+      activeSection: nextActive,
+    });
+  },
+
+  pruneDeletedTag: (tagId) => {
+    const shouldRemove = (section: NavigationSection) =>
+      typeof section === 'object' && section.kind === 'tag' && section.tagId === tagId;
+    const state = get();
+    const { history, historyIndex } = pruneHistoryByPredicate(
+      state.history,
+      state.historyIndex,
+      shouldRemove,
+    );
+    const nextActive = shouldRemove(state.activeSection) ? 'all' : state.activeSection;
+    set({
+      history,
+      historyIndex,
+      activeSection: nextActive,
+    });
+  },
+
+  resetAfterRestore: () => {
+    clearActiveReaderTabJump();
+    set({
+      activeSection: 'settings',
+      history: ['settings'],
+      historyIndex: 0,
+      selectedItemId: null,
+      coverEditorItemId: null,
+      readerTarget: null,
+      pendingNoteId: null,
+      contentSearchQuery: '',
+      contentSearchItemId: null,
+      commandPaletteOpen: false,
+      saveArticleDialogOpen: false,
+      pendingExternalUrl: null,
+    });
+  },
+
   openNote: (noteId) => {
+    if (get().readerTarget !== null) {
+      clearActiveReaderTabJump();
+    }
     set({
       pendingNoteId: noteId,
       selectedItemId: null,
@@ -279,6 +390,9 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   setContentSearchItemId: (contentSearchItemId) => set({ contentSearchItemId }),
 
   openContentSearch: (query, itemId) => {
+    if (get().readerTarget !== null) {
+      clearActiveReaderTabJump();
+    }
     set((state) => ({
       contentSearchQuery: query !== undefined ? query : state.contentSearchQuery,
       contentSearchItemId: itemId !== undefined ? itemId : state.contentSearchItemId,

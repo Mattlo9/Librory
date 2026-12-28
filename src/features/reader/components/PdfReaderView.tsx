@@ -721,7 +721,8 @@ function PdfViewerController({
   currentPageRef.current = currentPage;
   const pageListRef = useRef<ReturnType<typeof usePageList>>([]);
   const defaultOutlineTitleRef = useRef<string | null>(null);
-  const initialRestoreDoneRef = useRef(false);
+  const [initialRestoreDone, setInitialRestoreDone] = useState(false);
+  const pendingRestoreTargetRef = useRef<number | null>(null);
   const lastInitialPageKeyRef = useRef<string>(`${initialPage ?? ''}:${jumpNonce ?? 0}`);
   const lastAutoSearchRef = useRef<string>('');
   const composerDraftRef = useRef<ReaderHighlightDraft | null>(null);
@@ -730,7 +731,7 @@ function PdfViewerController({
   const { isSavingProgress, flushPendingProgress, toggleFinished } = useReaderProgress({
     item,
     enabled: syncReadingProgress,
-    ready: documentReady && initialRestoreDoneRef.current,
+    ready: documentReady && initialRestoreDone,
     currentPage,
     pageCount: numPages,
   });
@@ -746,26 +747,53 @@ function PdfViewerController({
     };
   }, []);
 
-  // Restore initial page once document layout is ready.
+  // Restore initial page once document layout is ready and wait for placement before saving progress.
   useEffect(() => {
-    if (!documentReady || initialRestoreDoneRef.current) return;
+    if (!documentReady) {
+      pendingRestoreTargetRef.current = null;
+      setInitialRestoreDone(false);
+      return;
+    }
+    if (initialRestoreDone) return;
+
     const startPage = clampPage(
       initialPage ?? (item.current_page > 0 ? item.current_page : 1),
       numPages,
     );
-    initialRestoreDoneRef.current = true;
     lastInitialPageKeyRef.current = `${initialPage ?? ''}:${jumpNonce ?? 0}`;
-    if (startPage > 1) {
+
+    if (startPage <= 1 || currentPage === startPage) {
+      pendingRestoreTargetRef.current = null;
+      setInitialRestoreDone(true);
+      return;
+    }
+
+    if (pendingRestoreTargetRef.current !== startPage) {
+      pendingRestoreTargetRef.current = startPage;
       stage.goToPage(startPage - 1, { behavior: 'instant' });
     }
-  }, [documentReady, initialPage, jumpNonce, item.current_page, numPages, stage]);
+
+    const fallbackTimer = window.setTimeout(() => {
+      setInitialRestoreDone(true);
+    }, 800);
+    return () => window.clearTimeout(fallbackTimer);
+  }, [
+    currentPage,
+    documentReady,
+    initialPage,
+    initialRestoreDone,
+    item.current_page,
+    jumpNonce,
+    numPages,
+    stage,
+  ]);
 
   // Follow subsequent `initialPage` / `jumpNonce` changes when jumping from search, bookmarks, or flashcards.
   useEffect(() => {
     const key = `${initialPage ?? ''}:${jumpNonce ?? 0}`;
     if (
       !documentReady ||
-      !initialRestoreDoneRef.current ||
+      !initialRestoreDone ||
       initialPage === undefined ||
       key === lastInitialPageKeyRef.current
     ) {
@@ -775,19 +803,24 @@ function PdfViewerController({
     stage.goToPage(clampPage(initialPage, numPages) - 1, {
       behavior: 'smooth',
     });
-  }, [documentReady, initialPage, jumpNonce, numPages, stage]);
+  }, [documentReady, initialPage, initialRestoreDone, jumpNonce, numPages, stage]);
 
   // Run initial in-document search when opened from full-text search results.
   useEffect(() => {
     const trimmed = initialSearchQuery?.trim() ?? '';
-    if (!documentReady || !trimmed || lastAutoSearchRef.current === trimmed) {
+    if (!trimmed) {
+      lastAutoSearchRef.current = '';
       return;
     }
-    lastAutoSearchRef.current = trimmed;
+    const autoKey = `${trimmed}:${jumpNonce ?? 0}`;
+    if (!documentReady || lastAutoSearchRef.current === autoKey) {
+      return;
+    }
+    lastAutoSearchRef.current = autoKey;
     setSearchOpen(true);
     setSearchInput(trimmed);
     void search.search({ text: trimmed }).catch(() => {});
-  }, [documentReady, initialSearchQuery, search]);
+  }, [documentReady, initialSearchQuery, jumpNonce, search]);
 
   const highlightsByPage = useMemo(() => {
     const map = new Map<number, ParsedPageHighlight[]>();
@@ -1028,7 +1061,7 @@ function PdfViewerController({
       }
 
       if (isEditableTarget(event.target)) {
-        if (event.key === 'Escape' && searchOpen) {
+        if (event.key === 'Escape' && searchOpen && event.target === searchInputRef.current) {
           setSearchOpen(false);
           search.clear();
         }
@@ -1255,6 +1288,7 @@ function PdfViewerController({
   ) : null;
 
   const handleCloseSearch = useCallback(() => {
+    lastAutoSearchRef.current = '';
     setSearchOpen(false);
     search.clear();
   }, [search]);

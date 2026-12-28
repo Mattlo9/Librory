@@ -4,7 +4,7 @@ import { isTauriRuntime } from '@/ipc/client';
 import { buildAssetUrlSync, getAppDataDir } from '@/services/fileService';
 
 let cachedAppDataDir: string | null = null;
-let appDataDirInFlight: Promise<string> | null = null;
+let appDataDirInFlight: Promise<string | null> | null = null;
 const appDataDirListeners = new Set<() => void>();
 
 let fetchAppDataDirImpl: () => Promise<string> = getAppDataDir;
@@ -34,9 +34,9 @@ function ensureAppDataDirLoaded(): void {
       appDataDirListeners.clear();
       return dir;
     })
-    .catch((error: unknown) => {
+    .catch(() => {
       appDataDirInFlight = null;
-      throw error;
+      return null;
     });
 }
 
@@ -91,6 +91,22 @@ export function bumpCoverNonce(coverPath: string | null | undefined): void {
 
   for (const listener of listeners) {
     listener();
+  }
+}
+
+/**
+ * Increments all tracked cover nonces (e.g. after a full backup restore replaces files on disk)
+ * so WebView re-fetches updated cover images instead of serving stale cached entries.
+ */
+export function bumpAllCoverNonces(): void {
+  const keys = new Set<string>([...coverNonces.keys(), ...listenersByPath.keys()]);
+  for (const key of keys) {
+    coverNonces.set(key, (coverNonces.get(key) ?? 0) + 1);
+    const listeners = listenersByPath.get(key);
+    if (!listeners) continue;
+    for (const listener of listeners) {
+      listener();
+    }
   }
 }
 

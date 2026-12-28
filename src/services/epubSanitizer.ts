@@ -410,10 +410,15 @@ export function sanitizeChapterMarkupToHtml(
     targetParent.appendChild(cleanEl);
   };
 
-  const rootChildren = sourceRoot.childNodes;
-  for (let i = 0, len = rootChildren.length; i < len; i += 1) {
-    const child = rootChildren[i];
-    if (child) walk(child, outputContainer, 0);
+  const rootLocalName = sourceRoot.localName.toLowerCase();
+  if (!doc.body && rootLocalName !== 'html' && rootLocalName !== 'body') {
+    walk(sourceRoot, outputContainer, 0);
+  } else {
+    const rootChildren = sourceRoot.childNodes;
+    for (let i = 0, len = rootChildren.length; i < len; i += 1) {
+      const child = rootChildren[i];
+      if (child) walk(child, outputContainer, 0);
+    }
   }
 
   return outputContainer.innerHTML;
